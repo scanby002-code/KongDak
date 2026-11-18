@@ -5,16 +5,27 @@ const { exec, spawn } = require('child_process');
 const si = require('systeminformation');
 
 // App identity & clean custom data directory
-app.setName('wStat');
-const customUserData = path.join(app.getPath('appData'), 'wStat');
-const legacyUserData = path.join(app.getPath('appData'), 'wStatus');
+app.setName('PulseDock');
+const customUserData = path.join(app.getPath('appData'), 'PulseDock');
+const legacyUserData1 = path.join(app.getPath('appData'), 'wStat');
+const legacyUserData2 = path.join(app.getPath('appData'), 'wStats');
+const legacyUserData3 = path.join(app.getPath('appData'), 'wStatus');
+
 if (!fs.existsSync(customUserData)) {
   try { 
     fs.mkdirSync(customUserData, { recursive: true });
-    // Migrate legacy config if exists
-    const legacyCfg = path.join(legacyUserData, 'wstatus-config.json');
-    if (fs.existsSync(legacyCfg)) {
-      fs.copyFileSync(legacyCfg, path.join(customUserData, 'wstat-config.json'));
+    // Migrate legacy config if exists (wStat, wStats, or wStatus)
+    const legacyCfg1 = path.join(legacyUserData1, 'wstat-config.json');
+    const legacyCfg2 = path.join(legacyUserData2, 'wstats-config.json');
+    const legacyCfg3 = path.join(legacyUserData3, 'wstatus-config.json');
+    const targetCfg = path.join(customUserData, 'pulsedock-config.json');
+
+    if (fs.existsSync(legacyCfg1)) {
+      fs.copyFileSync(legacyCfg1, targetCfg);
+    } else if (fs.existsSync(legacyCfg2)) {
+      fs.copyFileSync(legacyCfg2, targetCfg);
+    } else if (fs.existsSync(legacyCfg3)) {
+      fs.copyFileSync(legacyCfg3, targetCfg);
     }
   } catch (e) {}
 }
@@ -61,7 +72,7 @@ function closeFlyout() {
 const os = require('os');
 
 // Default configuration
-const configPath = path.join(app.getPath('userData'), 'wstat-config.json');
+const configPath = path.join(app.getPath('userData'), 'pulsedock-config.json');
 let config = {
   mode: 'taskbar', // default to taskbar docking
   theme: 'cyber-neon', // 'cyber-neon' | 'sapphire' | 'emerald' | 'stealth-dark'
@@ -97,10 +108,12 @@ function getAutoStartExecutablePath() {
   if (app.isPackaged) {
     return process.execPath;
   }
+  const pulseExe = path.join(__dirname, '..', 'PulseDock.exe');
+  if (fs.existsSync(pulseExe)) return pulseExe;
+  const wstatsExe = path.join(__dirname, '..', 'wStats.exe');
+  if (fs.existsSync(wstatsExe)) return wstatsExe;
   const rootExe = path.join(__dirname, '..', 'wStat.exe');
-  if (fs.existsSync(rootExe)) {
-    return rootExe;
-  }
+  if (fs.existsSync(rootExe)) return rootExe;
   return process.execPath;
 }
 
@@ -124,15 +137,14 @@ function setAutoStart(enable) {
   // 2. Windows Registry HKCU\Software\Microsoft\Windows\CurrentVersion\Run
   if (process.platform === 'win32') {
     if (config.autoStart) {
-      const regCmd = `reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "wStat" /t REG_SZ /d "\\"${exeTarget}\\"" /f`;
+      const regCmd = `reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "PulseDock" /t REG_SZ /d "\\"${exeTarget}\\"" /f`;
       exec(regCmd, (err) => {
         if (err) console.error('Failed to add registry run key:', err);
       });
     } else {
-      const regCmd = `reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "wStat" /f`;
-      exec(regCmd, () => {
-        // Ignore error if key does not exist
-      });
+      exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "PulseDock" /f', () => {});
+      exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "wStats" /f', () => {});
+      exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "wStat" /f', () => {});
     }
   }
 
@@ -147,8 +159,8 @@ function setAutoStart(enable) {
 
 function syncAutoStartState() {
   if (process.platform === 'win32') {
-    exec('reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "wStat"', (err, stdout) => {
-      const regExists = !err && stdout && stdout.includes('wStat');
+    exec('reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "PulseDock"', (err, stdout) => {
+      const regExists = !err && stdout && stdout.includes('PulseDock');
       if (regExists) {
         config.autoStart = true;
       } else if (config.autoStart) {
@@ -417,7 +429,7 @@ function createWindow() {
     const appIcon = fs.existsSync(icoPath) ? nativeImage.createFromPath(icoPath) : nativeImage.createFromPath(pngPath);
 
     mainWindow = new BrowserWindow({
-      title: 'wStat',
+      title: 'PulseDock',
       x: bounds.x,
       y: bounds.y,
       width: bounds.width,
@@ -508,13 +520,13 @@ function createTray() {
     const targetPath = fs.existsSync(trayIcoPath) ? trayIcoPath : (fs.existsSync(trayPngPath) ? trayPngPath : (fs.existsSync(icoPath) ? icoPath : pngPath));
     const icon = nativeImage.createFromPath(targetPath);
     tray = new Tray(icon);
-    tray.setToolTip('wStat - 실시간 시스템 상태 툴바');
+    tray.setToolTip('PulseDock - 실시간 시스템 상태 툴바');
 
     const updateContextMenu = () => {
       const isEn = config.lang === 'en';
       const contextMenu = Menu.buildFromTemplate([
         {
-          label: 'wStat v1.0',
+          label: 'PulseDock v1.0',
           enabled: false
         },
         { type: 'separator' },
@@ -612,7 +624,7 @@ function createTray() {
         },
         { type: 'separator' },
         {
-          label: isEn ? 'Quit wStat' : '종료 (Quit)',
+          label: isEn ? 'Quit PulseDock' : 'PulseDock 종료 (Quit)',
           click: () => {
             app.isQuitting = true;
             app.quit();
@@ -727,7 +739,7 @@ ipcMain.on('set-lang', (event, lang) => {
     saveConfig();
     if (tray) {
       // updateContextMenu will re-render tray menu
-      tray.setToolTip(lang === 'en' ? 'wStat - Windows Hardware Monitor' : 'wStat - 윈도우 작업표시줄 하드웨어 모니터');
+      tray.setToolTip(lang === 'en' ? 'PulseDock - Windows Hardware Monitor' : 'PulseDock - 윈도우 작업표시줄 하드웨어 모니터');
     }
   }
 });

@@ -1,8 +1,8 @@
 {
-  "name": "wstat",
-  "productName": "wStat",
+  "name": "pulsedock",
+  "productName": "PulseDock",
   "version": "1.0.0",
-  "description": "wStat - Premium Windows Status Monitor (Homage to iStat)",
+  "description": "PulseDock - Premium Windows Taskbar & System Status Monitor",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
@@ -15,9 +15,10 @@
     "status-bar",
     "istat-menus",
     "hardware-monitor",
-    "glassmorphism"
+    "glassmorphism",
+    "dock"
   ],
-  "author": "wStat Team",
+  "author": "PulseDock Team",
   "license": "MIT",
   "dependencies": {
     "systeminformation": "^5.23.6"
@@ -27,9 +28,9 @@
     "electron-builder": "^26.18.0"
   },
   "build": {
-    "appId": "com.wstat.app",
-    "productName": "wStat",
-    "copyright": "Copyright © 2026 wStat",
+    "appId": "com.pulsedock.app",
+    "productName": "PulseDock",
+    "copyright": "Copyright © 2026 PulseDock",
     "directories": {
       "output": "dist"
     },
@@ -73,7 +74,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "wStat",
+      "shortcutName": "PulseDock",
       "installerIcon": "icon.ico",
       "uninstallerIcon": "icon.ico",
       "installerHeaderIcon": "icon.ico",

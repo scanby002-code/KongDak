@@ -1,9 +1,9 @@
-// wStat - Internationalization (i18n) Module
+// PulseDock - Internationalization (i18n) Module
 // Supports Korean (ko) and English (en) with automatic system locale detection
 
 const I18N = {
   ko: {
-    brandDock: 'DOCK',
+    brandDock: 'PRO',
     themeLabel: '테마:',
     themeCyber: '사이버 네온',
     themeSapphire: '사파이어 블루',
@@ -70,7 +70,7 @@ const I18N = {
     trayAutoStart: '윈도우 시작 시 자동 실행'
   },
   en: {
-    brandDock: 'DOCK',
+    brandDock: 'PRO',
     themeLabel: 'Theme:',
     themeCyber: 'Cyber Neon',
     themeSapphire: 'Sapphire Blue',
