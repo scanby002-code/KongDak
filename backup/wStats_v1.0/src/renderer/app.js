@@ -1,0 +1,1058 @@
+// ==========================================================================
+// wStatus - Renderer Application Logic
+// ==========================================================================
+
+// State
+let isFlyoutOpen = false;
+let currentMode = 'taskbar';
+let isAlwaysOnTop = true;
+let currentRange = 'realtime'; // 'realtime' | '1m' | '10m' | '30m' | '1h'
+
+// Multi-range history buffers (60 data points per range)
+const MAX_HISTORY = 60;
+const historyBuffers = {
+  cpu: {
+    realtime: new Array(MAX_HISTORY).fill(25),
+    '1m': new Array(MAX_HISTORY).fill(25),
+    '10m': new Array(MAX_HISTORY).fill(25),
+    '30m': new Array(MAX_HISTORY).fill(25),
+    '1h': new Array(MAX_HISTORY).fill(25)
+  },
+  ram: {
+    realtime: new Array(MAX_HISTORY).fill(80),
+    '1m': new Array(MAX_HISTORY).fill(80),
+    '10m': new Array(MAX_HISTORY).fill(80),
+    '30m': new Array(MAX_HISTORY).fill(80),
+    '1h': new Array(MAX_HISTORY).fill(80)
+  },
+  netDown: {
+    realtime: new Array(MAX_HISTORY).fill(1024 * 5),
+    '1m': new Array(MAX_HISTORY).fill(1024 * 5),
+    '10m': new Array(MAX_HISTORY).fill(1024 * 5),
+    '30m': new Array(MAX_HISTORY).fill(1024 * 5),
+    '1h': new Array(MAX_HISTORY).fill(1024 * 5)
+  },
+  netUp: {
+    realtime: new Array(MAX_HISTORY).fill(1024 * 200),
+    '1m': new Array(MAX_HISTORY).fill(1024 * 200),
+    '10m': new Array(MAX_HISTORY).fill(1024 * 200),
+    '30m': new Array(MAX_HISTORY).fill(1024 * 200),
+    '1h': new Array(MAX_HISTORY).fill(1024 * 200)
+  }
+};
+
+let tickCount = 0;
+
+// DOM Elements - Pill Bar
+const appContainer = document.getElementById('app');
+const weatherDesc = document.getElementById('weather-desc');
+const weatherTemp = document.getElementById('weather-temp');
+const weatherIconBox = document.getElementById('weather-icon-box');
+
+const pillCpuVal = document.getElementById('pill-cpu-val');
+const pillCpuRing = document.getElementById('pill-cpu-ring');
+const pillRamVal = document.getElementById('pill-ram-val');
+const pillRamRing = document.getElementById('pill-ram-ring');
+const pillGpuVal = document.getElementById('pill-gpu-val');
+const pillGpuRing = document.getElementById('pill-gpu-ring');
+const pillNetDown = document.getElementById('pill-net-down');
+const pillNetUp = document.getElementById('pill-net-up');
+const netPulse = document.getElementById('net-pulse');
+
+// DOM Elements - Flyout Header & Controls
+const btnClose = document.getElementById('btn-close');
+const themeDots = document.querySelectorAll('.theme-dot');
+const rangePills = document.querySelectorAll('.range-pill');
+
+// DOM Elements - Cards & Badges
+const chartCpuVal = document.getElementById('chart-cpu-val');
+const chartCpuSpec = document.getElementById('chart-cpu-spec');
+const chartRamVal = document.getElementById('chart-ram-val');
+const chartRamSpec = document.getElementById('chart-ram-spec');
+const chartNetVal = document.getElementById('chart-net-val');
+
+const cardWeatherVal = document.getElementById('card-weather-val');
+const cardWeatherSub = document.getElementById('card-weather-sub');
+const cardWeatherIconBox = document.getElementById('card-weather-icon-box');
+
+const cardGpuName = document.getElementById('card-gpu-name');
+const cardGpuPercent = document.getElementById('card-gpu-percent');
+const barGpu = document.getElementById('bar-gpu');
+const cardGpuSub = document.getElementById('card-gpu-sub');
+
+const cardRamUsage = document.getElementById('card-ram-usage');
+const barRam = document.getElementById('bar-ram');
+const cardRamSub = document.getElementById('card-ram-sub');
+
+const cardDiskVal = document.getElementById('card-disk-val');
+const barDisk = document.getElementById('bar-disk');
+const cardDiskSub = document.getElementById('card-disk-sub');
+const cardStorage = document.getElementById('card-storage');
+const cardStorageName = document.getElementById('card-storage-name');
+const drivePicker = document.getElementById('drive-picker');
+const drivePickerList = document.getElementById('drive-picker-list');
+let availableDisks = [];
+let currentSelectedDrive = 'C:';
+
+function renderDrivePicker() {
+  if (!drivePickerList || availableDisks.length === 0) return;
+  drivePickerList.innerHTML = '';
+  availableDisks.forEach(d => {
+    const item = document.createElement('div');
+    const isAct = d.mount.toLowerCase() === currentSelectedDrive.toLowerCase();
+    item.className = `drive-item ${isAct ? 'active' : ''}`;
+    const freePct = Math.max(0, 100 - d.usePercent);
+    item.innerHTML = `
+      <span><strong>${d.mount}</strong> (${d.type || 'NTFS'})</span>
+      <span>${d.usedGB} / ${d.sizeGB} GB <small style="opacity:0.8;">(${freePct}% 여유)</small></span>
+    `;
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      currentSelectedDrive = d.mount;
+      localStorage.setItem('wstat_drive', d.mount);
+      if (cardStorageName) {
+        cardStorageName.textContent = typeof window.t === 'function'
+          ? window.t('storageCardName', { drive: d.mount })
+          : `저장공간 (${d.mount})`;
+      }
+      if (drivePicker) drivePicker.classList.remove('open');
+      if (window.api && window.api.setSelectedDrive) {
+        window.api.setSelectedDrive(d.mount);
+      }
+    });
+    drivePickerList.appendChild(item);
+  });
+}
+
+if (cardStorage && drivePicker) {
+  cardStorage.addEventListener('click', (e) => {
+    if (e.target.closest('.drive-picker-popover')) return;
+    drivePicker.classList.toggle('open');
+  });
+
+  window.addEventListener('click', (e) => {
+    if (!e.target.closest('#card-storage')) {
+      drivePicker.classList.remove('open');
+    }
+  });
+}
+
+const cardPingVal = document.getElementById('card-ping-val');
+const cardPingDesc = document.getElementById('card-ping-desc');
+const pingDot = document.getElementById('ping-dot');
+
+const procListTbody = document.getElementById('proc-list');
+
+// System summary footer elements
+const sumProcCount = document.getElementById('sum-proc-count');
+const sumThreadCount = document.getElementById('sum-thread-count');
+const sumUptime = document.getElementById('sum-uptime');
+
+// Canvases
+const canvasCpu = document.getElementById('canvas-cpu');
+const ctxCpu = canvasCpu.getContext('2d');
+const canvasRam = document.getElementById('canvas-ram');
+const ctxRam = canvasRam.getContext('2d');
+const canvasNet = document.getElementById('canvas-net');
+const ctxNet = canvasNet.getContext('2d');
+
+// Helper: Format bytes to human readable string
+function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return '0 B/s';
+  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
+  const i = Math.floor(Math.log(bytes) / Math.log(1024));
+  const val = (bytes / Math.pow(1024, i)).toFixed(i > 0 ? 1 : 0);
+  return `${val} ${units[i] || 'B/s'}`;
+}
+
+// Helper: Set SVG ring progress (0 to 100)
+const RING_CIRCUMFERENCE = 56.55; // 2 * PI * 9
+function setRingProgress(element, percent) {
+  if (!element) return;
+  const clamped = Math.max(0, Math.min(100, percent));
+  const offset = RING_CIRCUMFERENCE - (clamped / 100) * RING_CIRCUMFERENCE;
+  element.style.strokeDashoffset = offset;
+}
+
+// ==========================================================================
+// Sparkline Chart Rendering (Smooth Bézier Curves with Neon Gradients)
+// ==========================================================================
+function drawSparkline(ctx, width, height, data, maxVal, strokeColor, fillColor) {
+  ctx.clearRect(0, 0, width, height);
+
+  if (!data || data.length < 2) return;
+
+  const step = width / (data.length - 1);
+  const effectiveMax = Math.max(maxVal, ...data, 1);
+
+  ctx.beginPath();
+  ctx.moveTo(0, height - (data[0] / effectiveMax) * height);
+
+  for (let i = 0; i < data.length - 1; i++) {
+    const x0 = i * step;
+    const y0 = height - (data[i] / effectiveMax) * (height - 6);
+    const x1 = (i + 1) * step;
+    const y1 = height - (data[i + 1] / effectiveMax) * (height - 6);
+
+    const xc = (x0 + x1) / 2;
+    const yc = (y0 + y1) / 2;
+    ctx.quadraticCurveTo(x0, y0, xc, yc);
+  }
+
+  // Draw Stroke
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  // Draw Gradient Fill
+  ctx.lineTo(width, height);
+  ctx.lineTo(0, height);
+  ctx.closePath();
+
+  const gradient = ctx.createLinearGradient(0, 0, 0, height);
+  gradient.addColorStop(0, fillColor);
+  gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = gradient;
+  ctx.fill();
+}
+
+function hexToRgba(hex, alpha) {
+  if (!hex || typeof hex !== 'string') return `rgba(2, 132, 199, ${alpha})`;
+  let h = hex.trim();
+  if (h.startsWith('rgb')) return h;
+  if (!h.startsWith('#')) return `rgba(2, 132, 199, ${alpha})`;
+  let c = h.substring(1);
+  if (c.length === 3) c = c.split('').map(x => x + x).join('');
+  if (c.length !== 6) return `rgba(2, 132, 199, ${alpha})`;
+  const num = parseInt(c, 16);
+  return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${alpha})`;
+}
+
+function updateCharts() {
+  if (!isFlyoutOpen) return;
+
+  const range = currentRange;
+  const isLight = document.body.classList.contains('bg-light');
+  const compStyle = getComputedStyle(document.body);
+
+  const cpuColor = compStyle.getPropertyValue('--gauge-cpu').trim() || (isLight ? '#0284c7' : '#00f2fe');
+  const ramColor = compStyle.getPropertyValue('--gauge-ram').trim() || (isLight ? '#db2777' : '#f857a6');
+  const netColor = compStyle.getPropertyValue('--gauge-net').trim() || (isLight ? '#059669' : '#34d399');
+
+  const cpuStroke = cpuColor;
+  const cpuFill = hexToRgba(cpuColor, isLight ? 0.22 : 0.25);
+
+  const ramStroke = ramColor;
+  const ramFill = hexToRgba(ramColor, isLight ? 0.22 : 0.25);
+
+  const netStroke = netColor;
+  const netFill = hexToRgba(netColor, isLight ? 0.2 : 0.22);
+
+  // 1. CPU Chart
+  drawSparkline(
+    ctxCpu,
+    canvasCpu.width,
+    canvasCpu.height,
+    historyBuffers.cpu[range] || historyBuffers.cpu.realtime,
+    100,
+    cpuStroke,
+    cpuFill
+  );
+
+  // 2. RAM Chart
+  drawSparkline(
+    ctxRam,
+    canvasRam.width,
+    canvasRam.height,
+    historyBuffers.ram[range] || historyBuffers.ram.realtime,
+    100,
+    ramStroke,
+    ramFill
+  );
+
+  // 3. Network Chart (Download in mint/green, Upload in electric blue)
+  ctxNet.clearRect(0, 0, canvasNet.width, canvasNet.height);
+  const downData = historyBuffers.netDown[range] || historyBuffers.netDown.realtime;
+  const upData = historyBuffers.netUp[range] || historyBuffers.netUp.realtime;
+  const maxNet = Math.max(1024 * 100, ...downData, ...upData);
+
+  drawSparkline(
+    ctxNet,
+    canvasNet.width,
+    canvasNet.height,
+    downData,
+    maxNet,
+    netStroke,
+    netFill
+  );
+}
+
+// Time Range Switching Handler
+rangePills.forEach(pill => {
+  pill.addEventListener('click', () => {
+    rangePills.forEach(p => p.classList.remove('active'));
+    pill.classList.add('active');
+    currentRange = pill.getAttribute('data-range') || 'realtime';
+    updateCharts();
+  });
+});
+
+// ==========================================================================
+// Process Table: Sorting & Non-Jumping Live Updates
+// ==========================================================================
+let currentSortCol = 'cpu';
+let currentSortDir = 'desc'; // 'desc' | 'asc'
+let displayedProcesses = [];
+let isTableInitialized = false;
+
+function sortProcessArray(arr, col, dir) {
+  return arr.sort((a, b) => {
+    let diff = 0;
+    if (col === 'name') {
+      diff = a.name.localeCompare(b.name);
+    } else if (col === 'pid') {
+      diff = a.pid - b.pid;
+    } else if (col === 'cpu') {
+      diff = a.cpu - b.cpu;
+    } else if (col === 'mem') {
+      diff = a.mem - b.mem;
+    }
+    return dir === 'desc' ? -diff : diff;
+  });
+}
+
+function updateSortHeaders() {
+  document.querySelectorAll('.th-sortable').forEach(th => {
+    const col = th.getAttribute('data-sort');
+    const indicator = th.querySelector('.sort-indicator');
+    if (col === currentSortCol) {
+      th.classList.add('active-sort');
+      if (indicator) indicator.textContent = currentSortDir === 'desc' ? '▼' : '▲';
+    } else {
+      th.classList.remove('active-sort');
+      if (indicator) indicator.textContent = '';
+    }
+  });
+}
+
+// Header click-to-sort setup
+document.querySelectorAll('.th-sortable').forEach(th => {
+  th.addEventListener('click', () => {
+    const col = th.getAttribute('data-sort');
+    if (col === currentSortCol) {
+      currentSortDir = currentSortDir === 'desc' ? 'asc' : 'desc';
+    } else {
+      currentSortCol = col;
+      currentSortDir = 'desc';
+    }
+    updateSortHeaders();
+    if (displayedProcesses.length > 0) {
+      sortProcessArray(displayedProcesses, currentSortCol, currentSortDir);
+      renderProcessListTable();
+    }
+  });
+});
+
+// Render the 10 rows without wiping/jumping if rows match
+function renderProcessListTable() {
+  procListTbody.innerHTML = '';
+  const top10 = displayedProcesses.slice(0, 10);
+
+  top10.forEach(proc => {
+    const tr = document.createElement('tr');
+    tr.id = `proc-row-${proc.pid}`;
+    tr.setAttribute('data-pid', proc.pid);
+
+    let badgeHtml = '';
+    if (proc.roleShort) {
+      const badgeClass = proc.roleShort === '탭' ? 'badge-tab' : (proc.roleShort === 'GPU' ? 'badge-gpu' : '');
+      badgeHtml = `<span class="proc-role-badge ${badgeClass}" title="${proc.role}">${proc.roleShort}</span>`;
+    }
+
+    const terminateNote = proc.isSub 
+      ? '💡 종료 시 해당 서브 탭/서비스만 닫히며 전체 앱은 유지됩니다.' 
+      : '⚠️ 메인 프로세스입니다. 종료 시 프로그램 전체가 닫힙니다.';
+    const procTooltip = `[${proc.name}] PID: ${proc.pid}\n` +
+      (proc.role ? `구동 기능: ${proc.role}\n` : '') +
+      (proc.path ? `실행 경로: ${proc.path}\n` : '') +
+      `점유율: CPU ${proc.cpu}%, RAM ${proc.mem} MB\n` +
+      terminateNote;
+    tr.title = procTooltip;
+
+    const killText = typeof window.t === 'function' ? window.t('killBtn') : '종료';
+    tr.innerHTML = `
+      <td class="proc-name" title="${procTooltip}">
+        <span style="overflow:hidden; text-overflow:ellipsis;">${proc.name}</span>${badgeHtml}
+      </td>
+      <td class="proc-pid-cell">${proc.pid}</td>
+      <td class="proc-cpu">${proc.cpu}%</td>
+      <td class="proc-mem">${proc.mem} MB</td>
+      <td style="text-align: right; padding-right: 6px;">
+        <button class="kill-btn" data-pid="${proc.pid}" title="${killText}">${killText}</button>
+      </td>
+    `;
+
+    // Row selection on click
+    tr.addEventListener('click', (e) => {
+      if (e.target.closest('.kill-btn')) return;
+      const wasSelected = tr.classList.contains('selected');
+      procListTbody.querySelectorAll('tr').forEach(r => r.classList.remove('selected'));
+      if (!wasSelected) {
+        tr.classList.add('selected');
+      }
+    });
+
+    procListTbody.appendChild(tr);
+  });
+
+  // Attach kill click handlers
+  procListTbody.querySelectorAll('.kill-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const pid = parseInt(btn.getAttribute('data-pid'), 10);
+      const confirmMsg = typeof window.t === 'function' 
+        ? window.t('killConfirm', { pid }) 
+        : `PID [${pid}] 프로세스를 강제 종료하시겠습니까?`;
+      if (window.api && window.api.setModalOpen) window.api.setModalOpen(true);
+      const confirmed = confirm(confirmMsg);
+      if (window.api && window.api.setModalOpen) window.api.setModalOpen(false);
+      if (confirmed && window.api) {
+        const res = await window.api.killProcess(pid);
+        if (res.success) {
+          btn.parentElement.parentElement.style.opacity = '0.3';
+          btn.textContent = typeof window.t === 'function' ? window.t('killKilled') : '종료됨';
+        } else {
+          const failMsg = typeof window.t === 'function'
+            ? window.t('killFailed', { err: res.error })
+            : `종료 실패: ${res.error}`;
+          if (window.api && window.api.setModalOpen) window.api.setModalOpen(true);
+          alert(failMsg);
+          if (window.api && window.api.setModalOpen) window.api.setModalOpen(false);
+        }
+      }
+    });
+  });
+
+  if (typeof fitFlyoutHeight === 'function') {
+    fitFlyoutHeight();
+  }
+}
+
+// Update process values in place WITHOUT re-sorting rows!
+function handleIncomingProcesses(newList) {
+  if (!isTableInitialized || displayedProcesses.length === 0) {
+    // Initial sort
+    displayedProcesses = newList.slice(0, 15);
+    sortProcessArray(displayedProcesses, currentSortCol, currentSortDir);
+    renderProcessListTable();
+    isTableInitialized = true;
+    return;
+  }
+
+  // Update existing row values in-place so rows NEVER jump under cursor!
+  const newMap = new Map();
+  newList.forEach(p => newMap.set(p.pid, p));
+
+  let needsRerender = false;
+  displayedProcesses.forEach((p, idx) => {
+    if (newMap.has(p.pid)) {
+      const updated = newMap.get(p.pid);
+      p.cpu = updated.cpu;
+      p.mem = updated.mem;
+      if (updated.role) p.role = updated.role;
+      if (updated.roleShort) p.roleShort = updated.roleShort;
+      if (updated.path) p.path = updated.path;
+      if (updated.isSub !== undefined) p.isSub = updated.isSub;
+
+      // Update DOM cells directly
+      const row = document.getElementById(`proc-row-${p.pid}`);
+      if (row) {
+        const cpuCell = row.querySelector('.proc-cpu');
+        const memCell = row.querySelector('.proc-mem');
+        if (cpuCell) cpuCell.textContent = `${p.cpu}%`;
+        if (memCell) memCell.textContent = `${p.mem} MB`;
+
+        const terminateNote = p.isSub 
+          ? '💡 종료 시 해당 서브 탭/서비스만 닫히며 전체 앱은 유지됩니다.' 
+          : '⚠️ 메인 프로세스입니다. 종료 시 프로그램 전체가 닫힙니다.';
+        row.title = `[${p.name}] PID: ${p.pid}\n` +
+          (p.role ? `구동 기능: ${p.role}\n` : '') +
+          (p.path ? `실행 경로: ${p.path}\n` : '') +
+          `점유율: CPU ${p.cpu}%, RAM ${p.mem} MB\n` +
+          terminateNote;
+      }
+    } else {
+      // Process exited, replace with next available from newList
+      const nextAvailable = newList.find(np => !displayedProcesses.some(dp => dp.pid === np.pid));
+      if (nextAvailable) {
+        displayedProcesses[idx] = nextAvailable;
+        needsRerender = true;
+      }
+    }
+  });
+
+  if (needsRerender) {
+    renderProcessListTable();
+  }
+}
+
+// ==========================================================================
+// Metrics Update Handler (Real Hardware Data from Electron Core)
+// ==========================================================================
+if (window.api) {
+  window.api.onMetricsUpdate((data) => {
+    tickCount++;
+
+    // 0. Weather
+    if (data.weather) {
+      const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
+      let condText = data.weather.condition || '흐림';
+      let descText = data.weather.desc || '구름 많음';
+      if (isEn) {
+        const condMap = {
+          '맑음': 'Clear',
+          '흐림': 'Cloudy',
+          '비': 'Rain',
+          '눈': 'Snow',
+          '안개': 'Fog'
+        };
+        condText = condMap[condText] || condText;
+        if (descText.includes('구름 많') || descText.toLowerCase().includes('cloud')) descText = 'Partly Cloudy';
+        else if (descText.includes('흐림') || descText.toLowerCase().includes('overcast')) descText = 'Overcast';
+        else if (descText.includes('맑음') || descText.toLowerCase().includes('clear') || descText.toLowerCase().includes('sun')) descText = 'Sunny / Clear';
+      }
+
+      if (weatherDesc) weatherDesc.textContent = condText;
+      if (weatherTemp) weatherTemp.textContent = `${data.weather.temp}°C`;
+      if (cardWeatherVal) cardWeatherVal.textContent = `${data.weather.temp}°C ${condText}`;
+      if (cardWeatherSub) {
+        cardWeatherSub.textContent = typeof window.t === 'function'
+          ? window.t('weatherHumidity', { hum: data.weather.humidity })
+          : `습도: ${data.weather.humidity}% · 기상청 관측소 기준`;
+      }
+
+      // Dynamic Weather Icon SVG for both Taskbar & Card
+      const condition = data.weather.icon || 'cloudy';
+      let iconSvgPill = '';
+      let iconSvgCard = '';
+
+      if (condition === 'sunny') {
+        iconSvgPill = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
+        iconSvgCard = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.2"><circle cx="12" cy="12" r="4" fill="rgba(245, 158, 11, 0.2)"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
+      } else if (condition === 'rain') {
+        iconSvgPill = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 19v2M12 17v2M16 19v2"/></svg>`;
+        iconSvgCard = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 19v2M12 17v2M16 19v2" fill="rgba(56, 189, 248, 0.2)"/></svg>`;
+      } else {
+        iconSvgPill = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" fill="rgba(147, 197, 253, 0.2)"/></svg>`;
+        iconSvgCard = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2.2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" fill="rgba(147, 197, 253, 0.25)"/></svg>`;
+      }
+
+      if (weatherIconBox) weatherIconBox.innerHTML = iconSvgPill;
+      if (cardWeatherIconBox) cardWeatherIconBox.innerHTML = iconSvgCard;
+    }
+
+    // 1. CPU
+    const cpuLoad = data.cpu.current;
+    pillCpuVal.textContent = `${cpuLoad}%`;
+    setRingProgress(pillCpuRing, cpuLoad);
+    chartCpuVal.textContent = `${cpuLoad}%`;
+    if (chartCpuSpec && data.cpu.brand) {
+      const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
+      let coresInfo = data.cpu.cores || '6 코어 / 12 스레드';
+      if (isEn) {
+        coresInfo = coresInfo.replace('코어', 'Cores').replace('스레드', 'Threads');
+      }
+      chartCpuSpec.textContent = `${data.cpu.brand} (${coresInfo})`;
+    }
+
+    // 2. RAM
+    const ramPercent = data.mem.percent;
+    pillRamVal.textContent = `${ramPercent}%`;
+    setRingProgress(pillRamRing, ramPercent);
+    if (chartRamVal) chartRamVal.textContent = `${ramPercent}%`;
+    if (chartRamSpec) chartRamSpec.textContent = `${data.mem.usedGB} / ${data.mem.totalGB} GB`;
+    cardRamUsage.textContent = `${data.mem.usedGB} GB / ${data.mem.totalGB} GB`;
+    barRam.style.width = `${ramPercent}%`;
+    const freeRAM = data.mem.freeGB || (parseFloat(data.mem.totalGB) - parseFloat(data.mem.usedGB)).toFixed(1);
+    if (typeof window.t === 'function') {
+      cardRamSub.textContent = window.t('ramSub', { pct: ramPercent, free: freeRAM, total: data.mem.totalGB });
+      const cardRamNameEl = document.getElementById('card-ram-name');
+      if (cardRamNameEl) cardRamNameEl.textContent = window.t('ramCardName', { total: data.mem.totalGB });
+    } else {
+      cardRamSub.textContent = `${ramPercent}% 점유 중 (${freeRAM} GB 여유 / ${data.mem.totalGB} GB 사용 가능)`;
+    }
+
+    // 3. Network
+    const downFormatted = formatBytes(data.net.rx_sec);
+    const upFormatted = formatBytes(data.net.tx_sec);
+    pillNetDown.textContent = downFormatted;
+    pillNetUp.textContent = upFormatted;
+    chartNetVal.textContent = `↓ ${downFormatted} / ↑ ${upFormatted}`;
+
+    // Pulse animation if there's significant activity (> 50 KB/s)
+    if (data.net.rx_sec > 50 * 1024 || data.net.tx_sec > 20 * 1024) {
+      netPulse.classList.add('active');
+    } else {
+      netPulse.classList.remove('active');
+    }
+
+    // Buffer pushes for historical multi-range views
+    const pushBuffer = (bufObj, val) => {
+      bufObj.realtime.push(val);
+      if (bufObj.realtime.length > MAX_HISTORY) bufObj.realtime.shift();
+      bufObj['1m'].push(val);
+      if (bufObj['1m'].length > MAX_HISTORY) bufObj['1m'].shift();
+
+      if (tickCount % 10 === 0) {
+        bufObj['10m'].push(val);
+        if (bufObj['10m'].length > MAX_HISTORY) bufObj['10m'].shift();
+      }
+      if (tickCount % 30 === 0) {
+        bufObj['30m'].push(val);
+        if (bufObj['30m'].length > MAX_HISTORY) bufObj['30m'].shift();
+      }
+      if (tickCount % 60 === 0) {
+        bufObj['1h'].push(val);
+        if (bufObj['1h'].length > MAX_HISTORY) bufObj['1h'].shift();
+      }
+    };
+
+    pushBuffer(historyBuffers.cpu, cpuLoad);
+    pushBuffer(historyBuffers.ram, ramPercent);
+    pushBuffer(historyBuffers.netDown, data.net.rx_sec);
+    pushBuffer(historyBuffers.netUp, data.net.tx_sec);
+
+    // Ping / Latency
+    const latency = data.net.latency || 24;
+    cardPingVal.textContent = `${latency} ms`;
+    const isLightMode = document.body.classList.contains('bg-light');
+    if (latency < 40) {
+      cardPingDesc.textContent = typeof window.t === 'function' ? window.t('pingExcellent') : '초고속 (쾌적)';
+      cardPingDesc.style.color = isLightMode ? '#047857' : '#34d399';
+      pingDot.style.background = isLightMode ? '#059669' : '#34d399';
+      pingDot.style.boxShadow = isLightMode ? '0 0 6px rgba(5, 150, 105, 0.4)' : '0 0 6px #34d399';
+    } else if (latency < 100) {
+      cardPingDesc.textContent = typeof window.t === 'function' ? window.t('pingGood') : '양호';
+      cardPingDesc.style.color = isLightMode ? '#b45309' : '#fbbf24';
+      pingDot.style.background = isLightMode ? '#d97706' : '#fbbf24';
+      pingDot.style.boxShadow = isLightMode ? '0 0 6px rgba(217, 119, 6, 0.4)' : '0 0 6px #fbbf24';
+    } else {
+      cardPingDesc.textContent = typeof window.t === 'function' ? window.t('pingSlow') : '지연 발생';
+      cardPingDesc.style.color = isLightMode ? '#b91c1c' : '#f87171';
+      pingDot.style.background = isLightMode ? '#dc2626' : '#f87171';
+      pingDot.style.boxShadow = isLightMode ? '0 0 6px rgba(220, 38, 38, 0.4)' : '0 0 6px #f87171';
+    }
+
+    // 4. GPU
+    const gpuPercent = data.gpu.usage || 0;
+    pillGpuVal.textContent = `${gpuPercent}%`;
+    setRingProgress(pillGpuRing, gpuPercent);
+    cardGpuPercent.textContent = `${gpuPercent}%`;
+    barGpu.style.width = `${gpuPercent}%`;
+    if (cardGpuName) cardGpuName.textContent = data.gpu.model || 'NVIDIA GeForce RTX 2060 (12 GB)';
+    if (cardGpuSub) {
+      const vramInfo = `VRAM ${data.gpu.memUsedGB || '2.7'} / ${data.gpu.memTotalGB || '12.0'} GB`;
+      cardGpuSub.textContent = data.gpu.temp ? `${vramInfo} · ${data.gpu.temp}°C` : vramInfo;
+    }
+
+    // 5. Disk
+    if (data.disk) {
+      currentSelectedDrive = data.disk.mount;
+      if (cardStorageName) {
+        cardStorageName.textContent = typeof window.t === 'function'
+          ? window.t('storageCardName', { drive: data.disk.mount })
+          : `저장공간 (${data.disk.mount})`;
+      }
+      cardDiskVal.textContent = `${data.disk.usedGB} GB / ${data.disk.sizeGB} GB`;
+      barDisk.style.width = `${data.disk.usePercent}%`;
+      cardDiskSub.textContent = typeof window.t === 'function'
+        ? window.t('storageSub', { pct: Math.max(0, 100 - data.disk.usePercent) })
+        : `${Math.max(0, 100 - data.disk.usePercent)}% 여유 공간`;
+    }
+
+    if (data.allDisks && Array.isArray(data.allDisks)) {
+      availableDisks = data.allDisks;
+      renderDrivePicker();
+    }
+
+    // 6. Top 10 Processes (In-place live values, no jumping sort)
+    if (data.topProcesses && data.topProcesses.length > 0) {
+      handleIncomingProcesses(data.topProcesses);
+    }
+
+    // 7. System Summary Footer
+    if (data.systemSummary) {
+      const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
+      if (sumProcCount) sumProcCount.textContent = isEn ? `${data.systemSummary.totalProcesses || 260}` : `${data.systemSummary.totalProcesses || 260}개`;
+      if (sumThreadCount) sumThreadCount.textContent = isEn ? `${data.systemSummary.threadCount || 3420}` : `${data.systemSummary.threadCount || 3420}개`;
+      const upH = data.systemSummary.upHours !== undefined ? data.systemSummary.upHours : 1;
+      const upM = data.systemSummary.upMins !== undefined ? data.systemSummary.upMins : 0;
+      if (sumUptime) {
+        sumUptime.textContent = typeof window.t === 'function' ? window.t('uptimeFormat', { h: upH, m: upM }) : `${upH}시간 ${upM}분`;
+      }
+    }
+
+    // Redraw sparkline charts
+    updateCharts();
+  });
+}
+
+// ==========================================================================
+// Interaction & UI Controls
+// ==========================================================================
+
+// Background Appearance (Dark / Light / System) & Accent Theme Management
+let currentTheme = 'cyber-neon';
+let currentBgMode = 'dark'; // 'dark' | 'light' | 'system'
+const mqlSystemDark = window.matchMedia('(prefers-color-scheme: dark)');
+const bgModeBtns = document.querySelectorAll('.bg-mode-btn');
+
+function updateBodyClasses() {
+  let effectiveBg = currentBgMode;
+  if (currentBgMode === 'system') {
+    effectiveBg = mqlSystemDark.matches ? 'dark' : 'light';
+  }
+
+  document.body.className = `theme-${currentTheme} mode-taskbar bg-${effectiveBg}`;
+
+  bgModeBtns.forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.bg === currentBgMode);
+  });
+
+  setTimeout(updateCharts, 30);
+}
+
+function setBgMode(mode) {
+  if (!['dark', 'light', 'system'].includes(mode)) return;
+  currentBgMode = mode;
+  localStorage.setItem('wstat_bg_mode', mode);
+  updateBodyClasses();
+  if (window.api && window.api.setBgMode) {
+    window.api.setBgMode(mode);
+  }
+}
+
+// System appearance listener for real-time automatic dark/light toggling
+mqlSystemDark.addEventListener('change', () => {
+  if (currentBgMode === 'system') {
+    updateBodyClasses();
+  }
+});
+
+bgModeBtns.forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setBgMode(btn.dataset.bg);
+  });
+});
+
+// Auto-Start with Windows Toggle
+const btnAutoStart = document.getElementById('btn-autostart');
+let isAutoStartActive = false;
+
+function updateAutoStartUI(active) {
+  isAutoStartActive = !!active;
+  if (!btnAutoStart) return;
+  if (isAutoStartActive) {
+    btnAutoStart.classList.add('active');
+    const titleKey = 'autoStartTitleOn';
+    btnAutoStart.setAttribute('data-i18n-title', titleKey);
+    btnAutoStart.title = typeof window.t === 'function' ? window.t(titleKey) : '윈도우 시작 시 자동 실행 (켜짐 - 클릭하여 끄기)';
+  } else {
+    btnAutoStart.classList.remove('active');
+    const titleKey = 'autoStartTitleOff';
+    btnAutoStart.setAttribute('data-i18n-title', titleKey);
+    btnAutoStart.title = typeof window.t === 'function' ? window.t(titleKey) : '윈도우 시작 시 자동 실행 (꺼짐 - 클릭하여 켜기)';
+  }
+}
+
+if (btnAutoStart) {
+  btnAutoStart.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const newState = !isAutoStartActive;
+    updateAutoStartUI(newState);
+    if (window.api && window.api.setAutoStart) {
+      window.api.setAutoStart(newState);
+    }
+  });
+}
+
+if (window.api && window.api.onAutoStartChanged) {
+  window.api.onAutoStartChanged((state) => {
+    updateAutoStartUI(state);
+  });
+}
+
+// Language Switcher (KO / EN)
+const langBtns = document.querySelectorAll('.lang-btn');
+langBtns.forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const lang = btn.dataset.lang;
+    if (typeof applyLanguage === 'function') {
+      applyLanguage(lang);
+      setTimeout(fitFlyoutHeight, 30);
+    }
+  });
+});
+
+if (window.api && window.api.onSetLangFromMain) {
+  window.api.onSetLangFromMain((lang) => {
+    if (typeof applyLanguage === 'function') {
+      applyLanguage(lang);
+      setTimeout(fitFlyoutHeight, 30);
+    }
+  });
+}
+
+// Initial language detection: If system is not Korean, default to English; otherwise Korean
+const initialSavedLang = localStorage.getItem('wstat_lang');
+if (initialSavedLang && typeof applyLanguage === 'function') {
+  applyLanguage(initialSavedLang);
+} else if (typeof detectDefaultLanguage === 'function') {
+  applyLanguage(detectDefaultLanguage());
+}
+
+// Auto-fit flyout height to exact drawer content with zero dead space and zero scroll
+let lastReportedHeight = 0;
+function fitFlyoutHeight() {
+  const drawer = document.getElementById('flyout-drawer');
+  if (!drawer || !appContainer.classList.contains('flyout-open')) return;
+
+  const lastChild = drawer.lastElementChild;
+  if (!lastChild) return;
+
+  const drawerRect = drawer.getBoundingClientRect();
+  const lastChildRect = lastChild.getBoundingClientRect();
+  const style = window.getComputedStyle(drawer);
+  const padBottom = parseFloat(style.paddingBottom) || 8;
+  const exactDrawerHeight = Math.ceil(lastChildRect.bottom - drawerRect.top + padBottom);
+  const totalWindowHeight = exactDrawerHeight + 40; // 40px is PILL_HEIGHT
+
+  if (totalWindowHeight >= 600 && totalWindowHeight <= 1200) {
+    if (Math.abs(lastReportedHeight - totalWindowHeight) >= 2) {
+      lastReportedHeight = totalWindowHeight;
+      if (window.api && window.api.updateFlyoutHeight) {
+        window.api.updateFlyoutHeight(totalWindowHeight);
+      }
+    }
+  }
+}
+
+// Toggle Flyout
+function toggleFlyout(forcedState) {
+  if (forcedState !== undefined) {
+    isFlyoutOpen = forcedState;
+  } else {
+    isFlyoutOpen = !isFlyoutOpen;
+  }
+  if (isFlyoutOpen) {
+    appContainer.classList.add('flyout-open');
+    setTimeout(() => {
+      fitFlyoutHeight();
+      updateCharts();
+    }, 40);
+  } else {
+    appContainer.classList.remove('flyout-open');
+  }
+
+  if (window.api && forcedState === undefined) {
+    window.api.toggleFlyout(isFlyoutOpen);
+  }
+}
+
+if (window.api && window.api.onToggleFlyoutState) {
+  window.api.onToggleFlyoutState((state) => {
+    toggleFlyout(state);
+  });
+}
+
+// Clicking anywhere on the pill bar opens/closes the flyout
+const pillBar = document.getElementById('pill-bar');
+if (pillBar) {
+  pillBar.addEventListener('click', (e) => {
+    if (isDraggingChip) return;
+    if (!e.defaultPrevented && !e.target.closest('.drag-handle')) {
+      toggleFlyout();
+    }
+  });
+}
+
+// Close Window (Toggles Flyout)
+if (btnClose) {
+  btnClose.addEventListener('click', () => {
+    toggleFlyout();
+  });
+}
+
+// Press Escape to close flyout
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && isFlyoutOpen) {
+    toggleFlyout(false);
+  }
+});
+
+// Theme Switching
+themeDots.forEach((dot) => {
+  dot.addEventListener('click', () => {
+    themeDots.forEach((d) => d.classList.remove('active'));
+    dot.classList.add('active');
+    currentTheme = dot.getAttribute('data-theme');
+    updateBodyClasses();
+    setTimeout(updateCharts, 50);
+  });
+});
+
+// Initial config sync
+if (window.api) {
+  window.api.getConfig().then((cfg) => {
+    if (cfg) {
+      if (cfg.theme) {
+        currentTheme = cfg.theme;
+        themeDots.forEach((d) => {
+          if (d.getAttribute('data-theme') === cfg.theme) d.classList.add('active');
+          else d.classList.remove('active');
+        });
+      }
+      if (cfg.bgMode) {
+        currentBgMode = cfg.bgMode;
+      } else {
+        const savedBg = localStorage.getItem('wstat_bg_mode');
+        if (savedBg) currentBgMode = savedBg;
+      }
+      if (cfg.lang && cfg.lang !== 'auto' && !initialSavedLang) {
+        if (typeof applyLanguage === 'function') applyLanguage(cfg.lang);
+      }
+      updateBodyClasses();
+      if (cfg.alwaysOnTop !== undefined) {
+        isAlwaysOnTop = cfg.alwaysOnTop;
+      }
+      if (cfg.autoStart !== undefined) {
+        updateAutoStartUI(cfg.autoStart);
+      }
+    }
+  });
+}
+
+// ==========================================================================
+// Reorder Chips & Drag Handle Position Adjustment
+// ==========================================================================
+const chipsContainer = document.getElementById('chips-container');
+let draggedChip = null;
+let isDraggingChip = false;
+
+// Load saved chip order
+const savedOrder = localStorage.getItem('wstatus_chips_order');
+if (savedOrder) {
+  try {
+    const ids = JSON.parse(savedOrder);
+    ids.forEach(id => {
+      const el = document.getElementById(id);
+      if (el && chipsContainer) chipsContainer.appendChild(el);
+    });
+  } catch (e) {}
+}
+
+function saveChipOrder() {
+  if (!chipsContainer) return;
+  const currentIds = Array.from(chipsContainer.children).map(c => c.id);
+  localStorage.setItem('wstatus_chips_order', JSON.stringify(currentIds));
+}
+
+// Visual indicator on Ctrl key & Keyboard Micro-nudging
+window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey) {
+    document.querySelectorAll('.metric-chip').forEach(c => {
+      c.classList.add('ctrl-draggable');
+    });
+
+    // Micro-adjust toolbar X position on taskbar
+    if (e.key === 'ArrowLeft') {
+      const step = e.shiftKey ? -25 : -5;
+      if (window.api && window.api.nudgeTaskbarX) {
+        window.api.nudgeTaskbarX(step);
+      }
+      e.preventDefault();
+    } else if (e.key === 'ArrowRight') {
+      const step = e.shiftKey ? 25 : 5;
+      if (window.api && window.api.nudgeTaskbarX) {
+        window.api.nudgeTaskbarX(step);
+      }
+      e.preventDefault();
+    }
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (!e.ctrlKey) {
+    document.querySelectorAll('.metric-chip').forEach(c => {
+      c.classList.remove('ctrl-draggable');
+    });
+  }
+});
+
+// Drag handle to slide toolbar horizontally across taskbar
+const dragHandle = document.getElementById('drag-handle');
+if (dragHandle) {
+  let isMovingToolbar = false;
+  let startMouseX = 0;
+
+  dragHandle.addEventListener('mousedown', (e) => {
+    isMovingToolbar = true;
+    startMouseX = e.screenX;
+    e.preventDefault();
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!isMovingToolbar) return;
+    const deltaX = e.screenX - startMouseX;
+    if (Math.abs(deltaX) >= 4) {
+      if (window.api && window.api.nudgeTaskbarX) {
+        window.api.nudgeTaskbarX(deltaX);
+      }
+      startMouseX = e.screenX;
+    }
+  });
+
+  window.addEventListener('mouseup', () => {
+    isMovingToolbar = false;
+  });
+}
+
+// Drag and drop events for chips
+document.querySelectorAll('.metric-chip').forEach(chip => {
+  chip.addEventListener('dragstart', (e) => {
+    isDraggingChip = true;
+    draggedChip = chip;
+    chip.style.opacity = '0.4';
+    e.dataTransfer.effectAllowed = 'move';
+  });
+
+  chip.addEventListener('dragend', () => {
+    if (draggedChip) draggedChip.style.opacity = '1';
+    draggedChip = null;
+    saveChipOrder();
+    setTimeout(() => { isDraggingChip = false; }, 120);
+  });
+
+  chip.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+  });
+
+  chip.addEventListener('drop', (e) => {
+    e.preventDefault();
+    if (draggedChip && draggedChip !== chip && chipsContainer) {
+      const allChips = Array.from(chipsContainer.children);
+      const draggedIdx = allChips.indexOf(draggedChip);
+      const targetIdx = allChips.indexOf(chip);
+      if (draggedIdx < targetIdx) {
+        chipsContainer.insertBefore(draggedChip, chip.nextSibling);
+      } else {
+        chipsContainer.insertBefore(draggedChip, chip);
+      }
+      saveChipOrder();
+    }
+  });
+});

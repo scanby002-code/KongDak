@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.log
+debug.log
+launcher_debug.log
+electron_run.log
+fs_out.txt

@@ -1,0 +1,41 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  // Listen for real-time metrics
+  onMetricsUpdate: (callback) => {
+    ipcRenderer.on('metrics-update', (event, data) => callback(data));
+  },
+  
+  // Window control & modes
+  toggleFlyout: (isExpanded) => ipcRenderer.send('toggle-flyout', isExpanded),
+  setMode: (mode) => ipcRenderer.send('set-mode', mode), // 'floating' | 'taskbar'
+  setAlwaysOnTop: (enabled) => ipcRenderer.send('set-always-on-top', enabled),
+  minimizeWindow: () => ipcRenderer.send('minimize-window'),
+  closeWindow: () => ipcRenderer.send('close-window'),
+  
+  // Process action
+  killProcess: (pid) => ipcRenderer.invoke('kill-process', pid),
+  
+  // Dragging & Positioning support
+  nudgeTaskbarX: (deltaX) => ipcRenderer.send('nudge-taskbar-x', deltaX),
+  updateTaskbarX: (newX) => ipcRenderer.send('update-taskbar-x', newX),
+  updateFlyoutHeight: (height) => ipcRenderer.send('update-flyout-height', height),
+  setBgMode: (mode) => ipcRenderer.send('set-bg-mode', mode),
+  setSelectedDrive: (drive) => ipcRenderer.send('set-selected-drive', drive),
+  setLang: (lang) => ipcRenderer.send('set-lang', lang),
+  setModalOpen: (isOpen) => ipcRenderer.send('set-modal-open', isOpen),
+  setAutoStart: (enable) => ipcRenderer.send('set-auto-start', enable),
+  getAutoStart: () => ipcRenderer.invoke('get-auto-start'),
+  onAutoStartChanged: (callback) => {
+    ipcRenderer.on('auto-start-changed', (event, state) => callback(state));
+  },
+  onSetLangFromMain: (callback) => {
+    ipcRenderer.on('set-lang-from-main', (event, lang) => callback(lang));
+  },
+  onToggleFlyoutState: (callback) => {
+    ipcRenderer.on('toggle-flyout-state', (event, state) => callback(state));
+  },
+  
+  // Request initial config
+  getConfig: () => ipcRenderer.invoke('get-config')
+});

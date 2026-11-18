@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>wStat</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="theme-cyber-neon mode-taskbar">
+  <div id="app" class="app-container">
+    
+    <!-- 1. COMPACT PILL BAR (Always Visible) -->
+    <div id="pill-bar" class="pill-bar">
+      <!-- Drag Handle -->
+      <div class="drag-handle" id="drag-handle" title="드래그하여 툴바 위치 이동 (Ctrl + 좌우 방향키로 미세 조절)">
+        <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor">
+          <circle cx="2" cy="2" r="1.5"/>
+          <circle cx="8" cy="2" r="1.5"/>
+          <circle cx="2" cy="8" r="1.5"/>
+          <circle cx="8" cy="8" r="1.5"/>
+          <circle cx="2" cy="14" r="1.5"/>
+          <circle cx="8" cy="14" r="1.5"/>
+        </svg>
+      </div>
+
+      <!-- REORDERABLE CHIPS CONTAINER (Click to Toggle / Drag or Ctrl+Drag to Swap) -->
+      <div id="chips-container" class="chips-container">
+        
+        <!-- 1. CPU Metric -->
+        <div class="metric-chip" id="chip-cpu" data-chip="cpu" draggable="true" title="CPU 사용량 (클릭: 상세 정보 / 드래그: 순서 변경)">
+          <div class="ring-container">
+            <svg class="ring-svg" width="22" height="22">
+              <circle class="ring-bg" cx="11" cy="11" r="8"/>
+              <circle class="ring-fill ring-cpu" id="pill-cpu-ring" cx="11" cy="11" r="8"/>
+            </svg>
+            <span class="chip-badge">C</span>
+          </div>
+          <div class="chip-info">
+            <span class="chip-label">CPU</span>
+            <span class="chip-val" id="pill-cpu-val">--%</span>
+          </div>
+        </div>
+
+        <!-- 2. GPU Metric (User requested: CPU -> GPU -> RAM -> NET -> Weather) -->
+        <div class="metric-chip" id="chip-gpu" data-chip="gpu" draggable="true" title="GPU 사용률 (클릭: 상세 정보 / 드래그: 순서 변경)">
+          <div class="ring-container">
+            <svg class="ring-svg" width="22" height="22">
+              <circle class="ring-bg" cx="11" cy="11" r="8"/>
+              <circle class="ring-fill ring-gpu" id="pill-gpu-ring" cx="11" cy="11" r="8"/>
+            </svg>
+            <span class="chip-badge">G</span>
+          </div>
+          <div class="chip-info">
+            <span class="chip-label">GPU</span>
+            <span class="chip-val" id="pill-gpu-val">--%</span>
+          </div>
+        </div>
+
+        <!-- 3. RAM Metric -->
+        <div class="metric-chip" id="chip-ram" data-chip="ram" draggable="true" title="메모리 사용량 (클릭: 상세 정보 / 드래그: 순서 변경)">
+          <div class="ring-container">
+            <svg class="ring-svg" width="22" height="22">
+              <circle class="ring-bg" cx="11" cy="11" r="8"/>
+              <circle class="ring-fill ring-ram" id="pill-ram-ring" cx="11" cy="11" r="8"/>
+            </svg>
+            <span class="chip-badge">M</span>
+          </div>
+          <div class="chip-info">
+            <span class="chip-label">RAM</span>
+            <span class="chip-val" id="pill-ram-val">--%</span>
+          </div>
+        </div>
+
+        <!-- 4. Network Speed -->
+        <div class="metric-chip net-chip" id="chip-net" data-chip="net" draggable="true" title="실시간 네트워크 속도 (클릭: 상세 정보 / 드래그: 순서 변경)">
+          <div class="net-pulse-indicator" id="net-pulse"></div>
+          <div class="net-speeds">
+            <div class="speed-row down">
+              <span class="arrow">↓</span>
+              <span class="val" id="pill-net-down">0 B/s</span>
+            </div>
+            <div class="speed-row up">
+              <span class="arrow">↑</span>
+              <span class="val" id="pill-net-up">0 B/s</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. Weather Chip -->
+        <div class="metric-chip weather-chip" id="chip-weather" data-chip="weather" draggable="true" title="실시간 날씨 (클릭: 상세 정보 / 드래그: 순서 변경)">
+          <div class="weather-icon-container" id="weather-icon-box">
+            <svg class="weather-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" stroke="#93c5fd" fill="rgba(147, 197, 253, 0.25)"/>
+            </svg>
+          </div>
+          <div class="chip-info">
+            <span class="chip-label" id="weather-desc">흐림</span>
+            <span class="chip-val weather-temp" id="weather-temp">15°C</span>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- 2. LUXURY FLYOUT DRAWER (Slides Down/Up) -->
+    <div id="flyout-drawer" class="flyout-drawer">
+      
+      <!-- Drawer Header Bar -->
+      <div class="drawer-header">
+        <div class="brand">
+          <img src="../../tray-icon.png" width="20" height="20" class="brand-gauge-icon" alt="wStat Logo" style="border-radius: 50%; box-shadow: 0 0 10px rgba(0, 242, 254, 0.45); flex-shrink: 0;">
+          <span class="brand-name">wStat</span>
+          <span class="brand-tag">DOCK</span>
+        </div>
+
+        <!-- Window Actions -->
+        <div class="window-actions">
+          <!-- Auto-Start with Windows Toggle -->
+          <button class="autostart-toggle-btn" id="btn-autostart" data-i18n-title="autoStartTitleOff" title="윈도우 시작 시 자동 실행 (꺼짐)">
+            <svg class="autostart-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/>
+              <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/>
+              <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/>
+              <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>
+            </svg>
+            <span class="autostart-label" data-i18n="autoStartShort">시작시 실행</span>
+          </button>
+
+          <!-- Language Selector (KO / EN) -->
+          <div class="lang-mode-segmented" id="lang-switcher" title="언어 선택 / Language">
+            <button class="lang-btn active" data-lang="ko" title="한국어">KO</button>
+            <button class="lang-btn" data-lang="en" title="English">EN</button>
+          </div>
+
+          <!-- Background Mode Selector (Dark / Light / System) -->
+          <div class="bg-mode-segmented" id="bg-mode-switcher" title="배경 테마 선택 (다크 / 라이트 / 시스템)">
+            <button class="bg-mode-btn active" data-bg="dark" title="다크 모드">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+              </svg>
+            </button>
+            <button class="bg-mode-btn" data-bg="light" title="라이트 모드">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="5"></circle>
+                <line x1="12" y1="1" x2="12" y2="3"></line>
+                <line x1="12" y1="21" x2="12" y2="23"></line>
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                <line x1="1" y1="12" x2="3" y2="12"></line>
+                <line x1="21" y1="12" x2="23" y2="12"></line>
+                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+              </svg>
+            </button>
+            <button class="bg-mode-btn" data-bg="system" title="시스템 설정 동기화">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                <line x1="8" y1="21" x2="16" y2="21"></line>
+                <line x1="12" y1="17" x2="12" y2="21"></line>
+              </svg>
+            </button>
+          </div>
+
+          <button class="icon-btn close-btn" id="btn-close" title="상세 정보 창 닫기">
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <!-- Theme Selector Bar & Time Range Bar -->
+      <div class="control-strip">
+        <div class="theme-bar">
+          <span class="section-label" data-i18n="themeLabel">테마:</span>
+          <div class="theme-dots">
+            <button class="theme-dot dot-cyber active" data-theme="cyber-neon" data-i18n-title="themeCyber" title="사이버 네온"></button>
+            <button class="theme-dot dot-sapphire" data-theme="sapphire" data-i18n-title="themeSapphire" title="사파이어 블루"></button>
+            <button class="theme-dot dot-emerald" data-theme="emerald" data-i18n-title="themeEmerald" title="에메랄드 테크"></button>
+            <button class="theme-dot dot-stealth" data-theme="stealth-dark" data-i18n-title="themeStealth" title="스텔스 OLED"></button>
+          </div>
+        </div>
+
+        <div class="time-range-bar">
+          <span class="section-label" data-i18n="rangeLabel">구간:</span>
+          <div class="range-pills">
+            <button class="range-pill active" data-range="realtime" data-i18n="rangeRealtime">실시간</button>
+            <button class="range-pill" data-range="1m" data-i18n="range1m">1분</button>
+            <button class="range-pill" data-range="10m" data-i18n="range10m">10분</button>
+            <button class="range-pill" data-range="30m" data-i18n="range30m">30분</button>
+            <button class="range-pill" data-range="1h" data-i18n="range1h">1시간</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Real-time Sparkline History Graphs (CPU, RAM, Network) -->
+      <div class="chart-section">
+        <div class="chart-box">
+          <div class="chart-head">
+            <div class="chart-head-left">
+              <span class="chart-title" data-i18n="cpuChartTitle">CPU 부하 히스토리</span>
+              <span class="chart-spec-badge" id="chart-cpu-spec">12th Gen Intel i5-12400F</span>
+            </div>
+            <span class="chart-badge" id="chart-cpu-val">0%</span>
+          </div>
+          <canvas id="canvas-cpu" width="460" height="38"></canvas>
+        </div>
+
+        <div class="chart-box">
+          <div class="chart-head">
+            <div class="chart-head-left">
+              <span class="chart-title" data-i18n="ramChartTitle">메모리 (RAM) 점유 히스토리</span>
+              <span class="chart-spec-badge" id="chart-ram-spec">15.8 GB</span>
+            </div>
+            <span class="chart-badge" id="chart-ram-val">0%</span>
+          </div>
+          <canvas id="canvas-ram" width="460" height="38"></canvas>
+        </div>
+
+        <div class="chart-box">
+          <div class="chart-head">
+            <span class="chart-title" data-i18n="netChartTitle">네트워크 트래픽 스트림 (다운로드 / 업로드)</span>
+            <span class="chart-badge" id="chart-net-val">0 B/s</span>
+          </div>
+          <canvas id="canvas-net" width="460" height="38"></canvas>
+        </div>
+      </div>
+
+      <!-- Detailed Info Cards (Weather, GPU, Memory, Disk, Ping) -->
+      <div class="cards-grid">
+        <div class="info-card weather-card">
+          <div class="card-title-row">
+            <span class="card-icon" id="card-weather-icon-box">🌤️</span>
+            <span class="card-name" id="card-weather-title" data-i18n="weatherTitle">실시간 지역 날씨</span>
+          </div>
+          <div class="card-main-val" id="card-weather-val">15°C 흐림</div>
+          <div class="card-sub" id="card-weather-sub">습도: 78% · 기상청 관측소 기준</div>
+        </div>
+
+        <div class="info-card">
+          <div class="card-title-row">
+            <span class="card-icon">🎮</span>
+            <span class="card-name" id="card-gpu-name">NVIDIA GeForce RTX 2060 (12 GB)</span>
+          </div>
+          <div class="card-main-val" id="card-gpu-percent">0%</div>
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill fill-gpu" id="bar-gpu" style="width: 0%"></div>
+          </div>
+          <div class="card-sub" id="card-gpu-sub">VRAM 2.7 / 12.0 GB</div>
+        </div>
+
+        <div class="info-card">
+          <div class="card-title-row">
+            <span class="card-icon">🧠</span>
+            <span class="card-name" id="card-ram-name">시스템 메모리 (15.8 GB)</span>
+          </div>
+          <div class="card-main-val" id="card-ram-usage">0 GB / 15.8 GB</div>
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill fill-ram" id="bar-ram" style="width: 0%"></div>
+          </div>
+          <div class="card-sub" id="card-ram-sub">0% 점유 중 (15.8 GB 사용 가능)</div>
+        </div>
+
+        <div class="info-card drive-card" id="card-storage" title="클릭하여 드라이브 선택">
+          <div class="card-title-row">
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span class="card-icon">💾</span>
+              <span class="card-name" id="card-storage-name" data-i18n="storageCardName">저장공간 (C:)</span>
+            </div>
+            <span class="drive-select-trigger" id="drive-trigger" title="드라이브 변경">▾</span>
+          </div>
+          <div class="card-main-val" id="card-disk-val">0 GB / 0 GB</div>
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill fill-disk" id="bar-disk" style="width: 0%"></div>
+          </div>
+          <div class="card-sub" id="card-disk-sub" data-i18n="storageCalculating">여유 공간 계산 중</div>
+
+          <!-- Drive Picker Popover -->
+          <div class="drive-picker-popover" id="drive-picker">
+            <div class="drive-picker-header" data-i18n="drivePickerTitle">드라이브 선택</div>
+            <div class="drive-picker-list" id="drive-picker-list"></div>
+          </div>
+        </div>
+
+        <div class="info-card" style="grid-column: span 2;">
+          <div class="card-title-row">
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span class="card-icon">⚡</span>
+              <span class="card-name" data-i18n="pingCardName">네트워크 반응속도 (Ping)</span>
+            </div>
+            <span class="card-main-val ping-val" id="card-ping-val" style="font-size:13px;">24 ms</span>
+          </div>
+          <div class="latency-status">
+            <span class="ping-dot green" id="ping-dot"></span>
+            <span class="latency-desc" id="card-ping-desc">쾌적함 (초고속 반응)</span>
+            <span class="card-sub" style="margin-left:auto;" data-i18n="pingDns">DNS 서버 (1.1.1.1) 기준</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Top 10 Processes Section with Click-to-Sort Columns -->
+      <div class="processes-section">
+        <div class="section-header-row">
+          <span class="section-title" data-i18n="procSectionTitle">🔥 리소스 점유 상위 프로세스 (Top 10)</span>
+          <span class="section-sub" data-i18n="procSectionSub">컬럼 헤더 클릭 시 오름차순/내림차순 정렬</span>
+        </div>
+        <div class="process-table-container">
+          <table class="proc-table">
+            <colgroup>
+              <col style="width: 38%;">
+              <col style="width: 15%;">
+              <col style="width: 18%;">
+              <col style="width: 17%;">
+              <col style="width: 12%;">
+            </colgroup>
+            <thead>
+              <tr>
+                <th class="th-sortable" data-sort="name"><span data-i18n="thName">프로그램</span> <span class="sort-indicator" id="sort-name"></span></th>
+                <th class="th-sortable" data-sort="pid"><span data-i18n="thPid">PID</span> <span class="sort-indicator" id="sort-pid"></span></th>
+                <th class="th-sortable active-sort" data-sort="cpu"><span data-i18n="thCpu">CPU</span> <span class="sort-indicator" id="sort-cpu">▼</span></th>
+                <th class="th-sortable" data-sort="mem"><span data-i18n="thMem">메모리</span> <span class="sort-indicator" id="sort-mem"></span></th>
+                <th style="text-align: right; padding-right: 8px;" data-i18n="thAction">관리</th>
+              </tr>
+            </thead>
+            <tbody id="proc-list">
+              <tr>
+                <td colspan="5" class="empty-proc" data-i18n="procAnalyzing">프로세스 정보 분석 중...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- System Summary Footer Bar: Fills empty space with rich system resource stats -->
+        <div class="system-summary-footer">
+          <div class="sum-item">
+            <span class="sum-icon">⚡</span>
+            <span class="sum-label" data-i18n="sumProcesses">프로세스:</span>
+            <span class="sum-val" id="sum-proc-count">--개</span>
+          </div>
+          <div class="sum-item">
+            <span class="sum-icon">🧵</span>
+            <span class="sum-label" data-i18n="sumThreads">스레드:</span>
+            <span class="sum-val" id="sum-thread-count">--개</span>
+          </div>
+          <div class="sum-item">
+            <span class="sum-icon">⏱️</span>
+            <span class="sum-label" data-i18n="sumUptime">가동 시간:</span>
+            <span class="sum-val" id="sum-uptime">--</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

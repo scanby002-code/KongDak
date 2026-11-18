@@ -1,0 +1,86 @@
+{
+  "name": "wstat",
+  "productName": "wStat",
+  "version": "1.0.0",
+  "description": "wStat - Premium Windows Status Monitor (Homage to iStat)",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win",
+    "build:installer": "electron-builder --win nsis",
+    "build:portable": "electron-builder --win portable",
+    "build:all": "electron-builder --win nsis portable zip"
+  },
+  "keywords": [
+    "status-bar",
+    "istat-menus",
+    "hardware-monitor",
+    "glassmorphism"
+  ],
+  "author": "wStat Team",
+  "license": "MIT",
+  "dependencies": {
+    "systeminformation": "^5.23.6"
+  },
+  "devDependencies": {
+    "electron": "^45.3.3",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.wstat.app",
+    "productName": "wStat",
+    "copyright": "Copyright © 2026 wStat",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "icon.ico",
+      "icon.png",
+      "tray-icon.ico",
+      "tray-icon.png",
+      "fullscreen_watcher.exe",
+      "package.json"
+    ],
+    "extraFiles": [
+      "fullscreen_watcher.exe"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "wStat",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
+      "installerHeaderIcon": "icon.ico",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-Portable-${version}.${ext}"
+    }
+  }
+}

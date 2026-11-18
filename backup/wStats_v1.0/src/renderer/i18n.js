@@ -1,0 +1,229 @@
+// wStat - Internationalization (i18n) Module
+// Supports Korean (ko) and English (en) with automatic system locale detection
+
+const I18N = {
+  ko: {
+    brandDock: 'DOCK',
+    themeLabel: '테마:',
+    themeCyber: '사이버 네온',
+    themeSapphire: '사파이어 블루',
+    themeEmerald: '에메랄드 테크',
+    themeStealth: '스텔스 OLED',
+    rangeLabel: '구간:',
+    rangeRealtime: '실시간',
+    range1m: '1분',
+    range10m: '10분',
+    range30m: '30분',
+    range1h: '1시간',
+    cpuChartTitle: 'CPU 부하 히스토리',
+    ramChartTitle: '메모리 (RAM) 점유 히스토리',
+    netChartTitle: '네트워크 트래픽 스트림 (다운로드 / 업로드)',
+    weatherTitle: '실시간 지역 날씨',
+    weatherHumidity: '습도: {hum}% · 기상청 관측소 기준',
+    gpuCardName: 'NVIDIA GeForce RTX 2060 (12 GB)',
+    vramSub: 'VRAM {used} / {total} GB',
+    ramCardName: '시스템 메모리 ({total} GB)',
+    ramSub: '{pct}% 점유 중 ({free} GB 여유 / {total} GB 사용 가능)',
+    storageCardName: '저장공간 ({drive})',
+    storageCardPrefix: '저장공간',
+    drivePickerTitle: '드라이브 선택',
+    storageSub: '{pct}% 여유 공간',
+    storageCalculating: '여유 공간 계산 중',
+    pingCardName: '네트워크 반응속도 (Ping)',
+    pingExcellent: '초고속 (쾌적)',
+    pingGood: '보통 (양호)',
+    pingSlow: '지연 (불안정)',
+    pingDns: 'DNS 서버 (1.1.1.1) 기준',
+    procSectionTitle: '🔥 리소스 점유 상위 프로세스 (Top 10)',
+    procSectionSub: '컬럼 헤더 클릭 시 오름차순/내림차순 정렬',
+    thName: '프로그램',
+    thPid: 'PID',
+    thCpu: 'CPU',
+    thMem: '메모리',
+    thAction: '관리',
+    procAnalyzing: '프로세스 정보 분석 중...',
+    killBtn: '종료',
+    killKilled: '종료됨',
+    killConfirm: 'PID [{pid}] 프로세스를 강제 종료하시겠습니까?',
+    killFailed: '종료 실패: {err}',
+    sumProcesses: '프로세스:',
+    sumThreads: '스레드:',
+    sumUptime: '가동 시간:',
+    uptimeFormat: '{h}시간 {m}분',
+    weatherClear: '맑음',
+    weatherCloudy: '흐림',
+    weatherRain: '비',
+    weatherSnow: '눈',
+    weatherFog: '안개',
+    bgDarkTitle: '다크 모드',
+    bgLightTitle: '라이트 모드',
+    bgSystemTitle: '시스템 설정 동기화',
+    closeTitle: '상세 정보 창 닫기',
+    chipCpuTitle: 'CPU 사용량 (클릭: 상세 정보 / 드래그: 순서 변경)',
+    chipGpuTitle: 'GPU 사용률 (클릭: 상세 정보 / 드래그: 순서 변경)',
+    chipRamTitle: '메모리 사용량 (클릭: 상세 정보 / 드래그: 순서 변경)',
+    chipNetTitle: '실시간 네트워크 속도 (클릭: 상세 정보 / 드래그: 순서 변경)',
+    chipWeatherTitle: '실시간 날씨 (클릭: 상세 정보 / 드래그: 순서 변경)',
+    autoStartShort: '시작시 실행',
+    autoStartTitleOn: '윈도우 시작 시 자동 실행 (켜짐 - 클릭하여 끄기)',
+    autoStartTitleOff: '윈도우 시작 시 자동 실행 (꺼짐 - 클릭하여 켜기)',
+    trayAutoStart: '윈도우 시작 시 자동 실행'
+  },
+  en: {
+    brandDock: 'DOCK',
+    themeLabel: 'Theme:',
+    themeCyber: 'Cyber Neon',
+    themeSapphire: 'Sapphire Blue',
+    themeEmerald: 'Emerald Tech',
+    themeStealth: 'Stealth OLED',
+    rangeLabel: 'Range:',
+    rangeRealtime: 'Realtime',
+    range1m: '1m',
+    range10m: '10m',
+    range30m: '30m',
+    range1h: '1h',
+    cpuChartTitle: 'CPU Load History',
+    ramChartTitle: 'Memory (RAM) History',
+    netChartTitle: 'Network Traffic Stream (Download / Upload)',
+    weatherTitle: 'Live Local Weather',
+    weatherHumidity: 'Humidity: {hum}% · Weather Station',
+    gpuCardName: 'NVIDIA GeForce RTX 2060 (12 GB)',
+    vramSub: 'VRAM {used} / {total} GB',
+    ramCardName: 'System Memory ({total} GB)',
+    ramSub: '{pct}% in use ({free} GB free / {total} GB total)',
+    storageCardName: 'Storage ({drive})',
+    storageCardPrefix: 'Storage',
+    drivePickerTitle: 'Select Drive',
+    storageSub: '{pct}% free space',
+    storageCalculating: 'Calculating free space...',
+    pingCardName: 'Network Latency (Ping)',
+    pingExcellent: 'Ultra Fast (Optimal)',
+    pingGood: 'Normal (Good)',
+    pingSlow: 'High Latency (Lag)',
+    pingDns: 'via DNS (1.1.1.1)',
+    procSectionTitle: '🔥 Top Resource Processes (Top 10)',
+    procSectionSub: 'Click column headers to sort ascending / descending',
+    thName: 'Application',
+    thPid: 'PID',
+    thCpu: 'CPU',
+    thMem: 'Memory',
+    thAction: 'Action',
+    procAnalyzing: 'Analyzing processes...',
+    killBtn: 'Kill',
+    killKilled: 'Killed',
+    killConfirm: 'Are you sure you want to force terminate process PID [{pid}]?',
+    killFailed: 'Failed to terminate: {err}',
+    sumProcesses: 'Processes:',
+    sumThreads: 'Threads:',
+    sumUptime: 'Uptime:',
+    uptimeFormat: '{h}h {m}m',
+    weatherClear: 'Clear',
+    weatherCloudy: 'Cloudy',
+    weatherRain: 'Rain',
+    weatherSnow: 'Snow',
+    weatherFog: 'Fog',
+    bgDarkTitle: 'Dark Mode',
+    bgLightTitle: 'Light Mode',
+    bgSystemTitle: 'Sync with System Theme',
+    closeTitle: 'Close Flyout Window',
+    chipCpuTitle: 'CPU Usage (Click: Details / Drag: Reorder)',
+    chipGpuTitle: 'GPU Usage (Click: Details / Drag: Reorder)',
+    chipRamTitle: 'RAM Usage (Click: Details / Drag: Reorder)',
+    chipNetTitle: 'Network Speed (Click: Details / Drag: Reorder)',
+    chipWeatherTitle: 'Local Weather (Click: Details / Drag: Reorder)',
+    autoStartShort: 'Auto-Start',
+    autoStartTitleOn: 'Start with Windows (Enabled - Click to Disable)',
+    autoStartTitleOff: 'Start with Windows (Disabled - Click to Enable)',
+    trayAutoStart: 'Start with Windows'
+  }
+};
+
+let currentLang = 'ko';
+
+function t(key, vars = {}) {
+  const dict = I18N[currentLang] || I18N.ko;
+  let str = dict[key] || I18N.ko[key] || key;
+  for (const [k, v] of Object.entries(vars)) {
+    str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), v);
+  }
+  return str;
+}
+
+function detectDefaultLanguage() {
+  const navLang = (navigator.language || navigator.userLanguage || '').toLowerCase();
+  return navLang.startsWith('ko') ? 'ko' : 'en';
+}
+
+function applyLanguage(lang) {
+  if (lang !== 'ko' && lang !== 'en') {
+    lang = detectDefaultLanguage();
+  }
+  currentLang = lang;
+  localStorage.setItem('wstat_lang', lang);
+
+  if (window.api && window.api.setLang) {
+    window.api.setLang(lang);
+  }
+
+  // Update active status on KO / EN buttons
+  document.querySelectorAll('.lang-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.lang === lang);
+  });
+
+  // Translate all DOM elements with data-i18n
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const key = el.getAttribute('data-i18n');
+    el.textContent = t(key);
+  });
+
+  // Translate tooltips with data-i18n-title
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {
+    const key = el.getAttribute('data-i18n-title');
+    el.setAttribute('title', t(key));
+  });
+
+  // Translate tooltips for buttons and chips
+  const bgDarkBtn = document.querySelector('.bg-mode-btn[data-bg="dark"]');
+  if (bgDarkBtn) bgDarkBtn.setAttribute('title', t('bgDarkTitle'));
+  const bgLightBtn = document.querySelector('.bg-mode-btn[data-bg="light"]');
+  if (bgLightBtn) bgLightBtn.setAttribute('title', t('bgLightTitle'));
+  const bgSystemBtn = document.querySelector('.bg-mode-btn[data-bg="system"]');
+  if (bgSystemBtn) bgSystemBtn.setAttribute('title', t('bgSystemTitle'));
+
+  const btnClose = document.getElementById('btn-close');
+  if (btnClose) btnClose.setAttribute('title', t('closeTitle'));
+
+  const btnAutoStart = document.getElementById('btn-autostart');
+  if (btnAutoStart) {
+    const isAct = btnAutoStart.classList.contains('active');
+    btnAutoStart.setAttribute('title', t(isAct ? 'autoStartTitleOn' : 'autoStartTitleOff'));
+  }
+
+  const chipCpu = document.getElementById('chip-cpu');
+  if (chipCpu) chipCpu.setAttribute('title', t('chipCpuTitle'));
+  const chipGpu = document.getElementById('chip-gpu');
+  if (chipGpu) chipGpu.setAttribute('title', t('chipGpuTitle'));
+  const chipRam = document.getElementById('chip-ram');
+  if (chipRam) chipRam.setAttribute('title', t('chipRamTitle'));
+  const chipNet = document.getElementById('chip-net');
+  if (chipNet) chipNet.setAttribute('title', t('chipNetTitle'));
+  const chipWeather = document.getElementById('chip-weather');
+  if (chipWeather) chipWeather.setAttribute('title', t('chipWeatherTitle'));
+
+  // Translate kill buttons inside process table
+  document.querySelectorAll('.kill-btn').forEach(btn => {
+    if (btn.textContent !== '종료됨' && btn.textContent !== 'Killed') {
+      btn.textContent = t('killBtn');
+    }
+  });
+
+  if (typeof fitFlyoutHeight === 'function') {
+    setTimeout(fitFlyoutHeight, 20);
+  }
+}
+
+// Expose on window
+window.t = t;
+window.applyLanguage = applyLanguage;
+window.detectDefaultLanguage = detectDefaultLanguage;
+window.getCurrentLang = () => currentLang;
