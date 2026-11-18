@@ -36,6 +36,11 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('toggle-flyout-state', (event, state) => callback(state));
   },
   
+  // Stats-inspired modular controls
+  copyToClipboard: (text) => ipcRenderer.send('copy-to-clipboard', text),
+  setRefreshRate: (rate) => ipcRenderer.send('set-refresh-rate', rate),
+  setModules: (modules) => ipcRenderer.send('set-modules', modules),
+
   // Request initial config
   getConfig: () => ipcRenderer.invoke('get-config')
 });

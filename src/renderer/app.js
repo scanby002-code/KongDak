@@ -590,6 +590,19 @@ if (window.api) {
     pillNetUp.textContent = upFormatted;
     chartNetVal.textContent = `↓ ${downFormatted} / ↑ ${upFormatted}`;
 
+    // 3-1. Network IP & Active Adapter (Stats-inspired)
+    if (data.netInfo) {
+      const cardNetIp = document.getElementById('card-net-ip');
+      const cardNetIface = document.getElementById('card-net-iface');
+      if (cardNetIp && !cardNetIp.hasAttribute('data-copied')) {
+        cardNetIp.textContent = `IP: ${data.netInfo.ip4 || '127.0.0.1'} 📋`;
+        cardNetIp.setAttribute('data-ip', data.netInfo.ip4 || '127.0.0.1');
+      }
+      if (cardNetIface) {
+        cardNetIface.textContent = `어댑터: ${data.netInfo.iface || '이더넷'} · DNS (1.1.1.1) 기준`;
+      }
+    }
+
     // Pulse animation if there's significant activity (> 50 KB/s)
     if (data.net.rx_sec > 50 * 1024 || data.net.tx_sec > 20 * 1024) {
       netPulse.classList.add('active');
@@ -931,9 +944,96 @@ if (window.api) {
       if (cfg.autoStart !== undefined) {
         updateAutoStartUI(cfg.autoStart);
       }
+      if (cfg.modules) {
+        Object.keys(cfg.modules).forEach(mod => {
+          const isVis = cfg.modules[mod] !== false;
+          applyModuleVisibility(mod, isVis);
+          const pill = document.querySelector(`#module-toggles .mod-pill[data-mod="${mod}"]`);
+          if (pill) {
+            pill.classList.toggle('active', isVis);
+          }
+        });
+      }
+      if (cfg.refreshRate) {
+        const refreshPills = document.querySelectorAll('#refresh-rate-toggles .range-pill');
+        refreshPills.forEach(p => {
+          p.classList.toggle('active', parseInt(p.getAttribute('data-rate'), 10) === cfg.refreshRate);
+        });
+      }
     }
   });
 }
+
+// ==========================================================================
+// Stats-Inspired Modular Manager & Network IP Copy
+// ==========================================================================
+const cardNetIp = document.getElementById('card-net-ip');
+if (cardNetIp) {
+  cardNetIp.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const ip = cardNetIp.getAttribute('data-ip') || '192.168.0.210';
+    if (window.api && window.api.copyToClipboard) {
+      window.api.copyToClipboard(ip);
+    }
+    cardNetIp.setAttribute('data-copied', 'true');
+    cardNetIp.textContent = '✓ 복사 완료!';
+    cardNetIp.style.borderColor = '#10b981';
+    cardNetIp.style.color = '#10b981';
+    setTimeout(() => {
+      cardNetIp.removeAttribute('data-copied');
+      cardNetIp.textContent = `IP: ${ip} 📋`;
+      cardNetIp.style.borderColor = '';
+      cardNetIp.style.color = '';
+    }, 1500);
+  });
+}
+
+const modulePills = document.querySelectorAll('#module-toggles .mod-pill');
+const chipMap = {
+  cpu: document.getElementById('chip-cpu'),
+  gpu: document.getElementById('chip-gpu'),
+  ram: document.getElementById('chip-ram'),
+  net: document.getElementById('chip-net'),
+  weather: document.getElementById('chip-weather')
+};
+
+function applyModuleVisibility(mod, isVisible) {
+  const chip = chipMap[mod];
+  if (chip) {
+    chip.style.display = isVisible ? 'flex' : 'none';
+  }
+}
+
+modulePills.forEach(pill => {
+  pill.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pill.classList.toggle('active');
+    const mod = pill.getAttribute('data-mod');
+    const isVisible = pill.classList.contains('active');
+    applyModuleVisibility(mod, isVisible);
+
+    const currentModules = {};
+    modulePills.forEach(p => {
+      currentModules[p.getAttribute('data-mod')] = p.classList.contains('active');
+    });
+    if (window.api && window.api.setModules) {
+      window.api.setModules(currentModules);
+    }
+  });
+});
+
+const refreshPills = document.querySelectorAll('#refresh-rate-toggles .range-pill');
+refreshPills.forEach(pill => {
+  pill.addEventListener('click', (e) => {
+    e.stopPropagation();
+    refreshPills.forEach(p => p.classList.remove('active'));
+    pill.classList.add('active');
+    const rate = parseInt(pill.getAttribute('data-rate'), 10) || 1000;
+    if (window.api && window.api.setRefreshRate) {
+      window.api.setRefreshRate(rate);
+    }
+  });
+});
 
 // ==========================================================================
 // Reorder Chips & Drag Handle Position Adjustment

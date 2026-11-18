@@ -557,10 +557,6 @@ body.bg-light .pill-bar {
   --text-main: #f8fafc !important;
   --text-dim: #cbd5e1 !important;
   --text-sub: #94a3b8 !important;
-  --gauge-cpu: #00f2fe !important;
-  --gauge-ram: #f857a6 !important;
-  --gauge-gpu: #a855f7 !important;
-  --gauge-net: #10b981 !important;
   color: #f8fafc !important;
 }
 
@@ -613,17 +609,22 @@ body.bg-light .pill-bar .chip-badge {
 
 body .pill-bar .ring-cpu,
 body.bg-light .pill-bar .ring-cpu {
-  stroke: #00f2fe !important;
+  stroke: var(--gauge-cpu) !important;
 }
 
 body .pill-bar .ring-ram,
 body.bg-light .pill-bar .ring-ram {
-  stroke: #f857a6 !important;
+  stroke: var(--gauge-ram) !important;
 }
 
 body .pill-bar .ring-gpu,
 body.bg-light .pill-bar .ring-gpu {
-  stroke: #a855f7 !important;
+  stroke: var(--gauge-gpu) !important;
+}
+
+body .pill-bar .ring-net,
+body.bg-light .pill-bar .ring-net {
+  stroke: var(--gauge-net) !important;
 }
 
 body.mode-taskbar .drag-handle {
@@ -1248,6 +1249,94 @@ body.mode-taskbar .flyout-drawer {
   color: #0b0f19;
   font-weight: 700;
   box-shadow: 0 0 8px rgba(0, 242, 254, 0.4);
+}
+
+/* Stats Modular Manager & IP Badge */
+.module-control-strip {
+  padding-top: 4px;
+  padding-bottom: 6px;
+}
+
+.module-pills {
+  display: flex;
+  gap: 3px;
+  background: rgba(0, 0, 0, 0.35);
+  padding: 2px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.mod-pill {
+  padding: 2px 7px;
+  font-size: 9px;
+  font-weight: 600;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  border-radius: 9px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.mod-pill:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.mod-pill.active {
+  background: var(--accent-primary);
+  color: #0b0f19;
+  font-weight: 700;
+  box-shadow: 0 0 6px rgba(0, 242, 254, 0.3);
+}
+
+body.bg-light .module-pills {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+}
+
+body.bg-light .mod-pill {
+  color: #475569;
+}
+
+body.bg-light .mod-pill:hover {
+  background: rgba(0, 0, 0, 0.06);
+  color: #0f172a;
+}
+
+body.bg-light .mod-pill.active {
+  background: var(--accent-primary);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.net-ip-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--accent-primary);
+  font-family: var(--font-family);
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.net-ip-badge:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: var(--accent-primary);
+  transform: translateY(-1px);
+}
+
+.net-ip-badge:active {
+  transform: scale(0.96);
+}
+
+body.bg-light .net-ip-badge {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  color: var(--accent-primary);
 }
 
 .section-label {

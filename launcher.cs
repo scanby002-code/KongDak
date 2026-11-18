@@ -17,20 +17,25 @@ class Program
             {
                 psi.FileName = directExe;
                 psi.Arguments = ".";
+                psi.WorkingDirectory = baseDir;
+                psi.UseShellExecute = true;
             }
             else if (File.Exists(electronCmd))
             {
                 psi.FileName = electronCmd;
                 psi.Arguments = ".";
+                psi.WorkingDirectory = baseDir;
+                psi.UseShellExecute = true;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
             }
             else
             {
                 psi.FileName = "cmd.exe";
                 psi.Arguments = "/c npx electron .";
+                psi.WorkingDirectory = baseDir;
+                psi.UseShellExecute = true;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
             }
-            psi.WorkingDirectory = baseDir;
-            psi.UseShellExecute = true;
-            psi.WindowStyle = ProcessWindowStyle.Hidden;
 
             Process.Start(psi);
         }

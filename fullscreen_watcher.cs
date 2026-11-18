@@ -50,7 +50,26 @@ class FullscreenWatcher
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll")]
+    public static extern bool EnumDesktopWindows(IntPtr hDesktop, EnumWindowsProc lpfn, IntPtr lParam);
+
+    [DllImport("user32.dll")]
     public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr WindowFromPoint(POINT Point);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+    const uint GA_ROOT = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT
+    {
+        public int X;
+        public int Y;
+        public POINT(int x, int y) { X = x; Y = y; }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
@@ -74,11 +93,18 @@ class FullscreenWatcher
     const int SM_CXSCREEN = 0;
     const int SM_CYSCREEN = 1;
 
-    static bool CheckFullscreen(int primaryW, int primaryH, uint ownPid)
+    static bool IsExcludedClass(string cls)
+    {
+        return cls == "Progman" || cls == "WorkerW" ||
+               cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" ||
+               cls == "Windows.UI.Core.CoreWindow" || cls == "TopLevelWindowForOverflowXamlIsland";
+    }
+
+    static bool CheckFullscreen(IntPtr hDesk, int primaryW, int primaryH, uint ownPid)
     {
         try
         {
-            // 1. Foreground window check
+            // 1. Foreground window full-screen check (with 10px boundary tolerance for borderless windows)
             IntPtr fg = GetForegroundWindow();
             if (fg != IntPtr.Zero)
             {
@@ -90,14 +116,12 @@ class FullscreenWatcher
                     GetClassName(fg, sbClass, 256);
                     string cls = sbClass.ToString();
 
-                    if (cls != "Progman" && cls != "WorkerW" && 
-                        cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd" && 
-                        cls != "Windows.UI.Core.CoreWindow")
+                    if (!IsExcludedClass(cls))
                     {
                         RECT r;
                         if (GetWindowRect(fg, out r))
                         {
-                            if (r.Left <= 0 && r.Top <= 0 && r.Right >= primaryW && r.Bottom >= primaryH)
+                            if (r.Left <= 10 && r.Top <= 10 && r.Right >= primaryW - 10 && r.Bottom >= primaryH - 10)
                             {
                                 return true;
                             }
@@ -107,10 +131,10 @@ class FullscreenWatcher
                             mi.cbSize = Marshal.SizeOf(mi);
                             if (GetMonitorInfo(hMon, ref mi))
                             {
-                                if (r.Left <= mi.rcMonitor.Left &&
-                                    r.Top <= mi.rcMonitor.Top &&
-                                    r.Right >= mi.rcMonitor.Right &&
-                                    r.Bottom >= mi.rcMonitor.Bottom)
+                                if (r.Left <= mi.rcMonitor.Left + 10 &&
+                                    r.Top <= mi.rcMonitor.Top + 10 &&
+                                    r.Right >= mi.rcMonitor.Right - 10 &&
+                                    r.Bottom >= mi.rcMonitor.Bottom - 10)
                                 {
                                     if (mi.rcMonitor.Left == 0 && mi.rcMonitor.Top == 0)
                                     {
@@ -123,9 +147,9 @@ class FullscreenWatcher
                 }
             }
 
-            // 2. Visible top-level window covering primary monitor
+            // 2. Visible top-level window covering primary monitor (via EnumDesktopWindows)
             bool foundCovering = false;
-            EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+            EnumWindowsProc proc = delegate(IntPtr hWnd, IntPtr lParam)
             {
                 if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
 
@@ -136,15 +160,13 @@ class FullscreenWatcher
                 RECT r;
                 if (!GetWindowRect(hWnd, out r)) return true;
 
-                if (r.Left <= 0 && r.Top <= 0 && r.Right >= primaryW && r.Bottom >= primaryH)
+                if (r.Left <= 10 && r.Top <= 10 && r.Right >= primaryW - 10 && r.Bottom >= primaryH - 10)
                 {
                     StringBuilder sbClass = new StringBuilder(256);
                     GetClassName(hWnd, sbClass, 256);
                     string cls = sbClass.ToString();
 
-                    if (cls == "Progman" || cls == "WorkerW" || 
-                        cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" || 
-                        cls == "Windows.UI.Core.CoreWindow")
+                    if (IsExcludedClass(cls))
                     {
                         return true;
                     }
@@ -153,11 +175,50 @@ class FullscreenWatcher
                     return false;
                 }
                 return true;
-            }, IntPtr.Zero);
+            };
+
+            if (hDesk != IntPtr.Zero)
+            {
+                EnumDesktopWindows(hDesk, proc, IntPtr.Zero);
+            }
+            else
+            {
+                EnumWindows(proc, IntPtr.Zero);
+            }
 
             if (foundCovering) return true;
 
-            // 3. Shell User Notification State
+            // 3. Taskbar Obscuration Check (WindowFromPoint)
+            // If the window at taskbar coordinates is covered by an application window (Aside, browser, video player)
+            int checkY = primaryH - 15;
+            int[] checkXs = new int[] { 100, primaryW / 2, primaryW - 350 };
+            foreach (int cx in checkXs)
+            {
+                IntPtr wAtPt = WindowFromPoint(new POINT(cx, checkY));
+                if (wAtPt != IntPtr.Zero)
+                {
+                    IntPtr root = GetAncestor(wAtPt, GA_ROOT);
+                    if (root == IntPtr.Zero) root = wAtPt;
+
+                    uint ptPid = 0;
+                    GetWindowThreadProcessId(root, out ptPid);
+                    if (ptPid != ownPid && ownPid != 0)
+                    {
+                        StringBuilder sbCls = new StringBuilder(256);
+                        GetClassName(root, sbCls, 256);
+                        string cls = sbCls.ToString();
+
+                        if (!IsExcludedClass(cls) && cls != "")
+                        {
+                            // A non-shell app is covering the taskbar at this coordinate!
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            // 4. Shell User Notification State
+            // QUNS_BUSY (2), QUNS_RUNNING_D3D_FULL_SCREEN (3), QUNS_PRESENTATION_MODE (4)
             int notifState = 0;
             SHQueryUserNotificationState(out notifState);
             if (notifState == 2 || notifState == 3 || notifState == 4 || notifState == 7)
@@ -167,7 +228,7 @@ class FullscreenWatcher
                     StringBuilder sbClass = new StringBuilder(256);
                     GetClassName(fg, sbClass, 256);
                     string cls = sbClass.ToString();
-                    if (cls != "Progman" && cls != "WorkerW" && cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd")
+                    if (!IsExcludedClass(cls))
                     {
                         return true;
                     }
@@ -199,6 +260,7 @@ class FullscreenWatcher
 
         bool lastFullscreen = false;
         bool isFirst = true;
+        int falseStreak = 0;
 
         // Monitor stdin close to cleanly exit when parent process dies
         new Thread(delegate()
@@ -220,7 +282,24 @@ class FullscreenWatcher
             int primaryW = GetSystemMetrics(SM_CXSCREEN);
             int primaryH = GetSystemMetrics(SM_CYSCREEN);
 
-            bool current = CheckFullscreen(primaryW, primaryH, ownPid);
+            bool rawState = CheckFullscreen(hDesk, primaryW, primaryH, ownPid);
+            bool current = lastFullscreen;
+
+            if (rawState)
+            {
+                // Immediate enter on detected fullscreen
+                current = true;
+                falseStreak = 0;
+            }
+            else
+            {
+                // Debounce exit: require 2 consecutive false ticks (500ms) to prevent flapping
+                falseStreak++;
+                if (falseStreak >= 2)
+                {
+                    current = false;
+                }
+            }
 
             if (isFirst || current != lastFullscreen)
             {

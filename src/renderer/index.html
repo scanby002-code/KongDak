@@ -191,6 +191,29 @@
         </div>
       </div>
 
+      <!-- Stats-Inspired Modular Bar & Refresh Rate Strip -->
+      <div class="control-strip module-control-strip">
+        <div class="module-bar">
+          <span class="section-label" data-i18n="moduleLabel">모듈:</span>
+          <div class="module-pills" id="module-toggles">
+            <button class="mod-pill active" data-mod="cpu" title="CPU 칩 표시 토글">CPU</button>
+            <button class="mod-pill active" data-mod="gpu" title="GPU 칩 표시 토글">GPU</button>
+            <button class="mod-pill active" data-mod="ram" title="RAM 칩 표시 토글">RAM</button>
+            <button class="mod-pill active" data-mod="net" title="네트워크 칩 표시 토글">NET</button>
+            <button class="mod-pill active" data-mod="weather" title="날씨 칩 표시 토글">날씨</button>
+          </div>
+        </div>
+
+        <div class="refresh-rate-bar">
+          <span class="section-label" data-i18n="refreshLabel">주기:</span>
+          <div class="range-pills" id="refresh-rate-toggles">
+            <button class="range-pill active" data-rate="1000" title="1초 (실시간 모니터링)">1초</button>
+            <button class="range-pill" data-rate="2000" title="2초 (균형 모드)">2초</button>
+            <button class="range-pill" data-rate="3000" title="3초 (초절전 모드)">3초</button>
+          </div>
+        </div>
+      </div>
+
       <!-- Real-time Sparkline History Graphs (CPU, RAM, Network) -->
       <div class="chart-section">
         <div class="chart-box">
@@ -284,14 +307,17 @@
           <div class="card-title-row">
             <div style="display:flex; align-items:center; gap:6px;">
               <span class="card-icon">⚡</span>
-              <span class="card-name" data-i18n="pingCardName">네트워크 반응속도 (Ping)</span>
+              <span class="card-name" data-i18n="pingCardName">네트워크 지능화 (Ping & IP)</span>
             </div>
-            <span class="card-main-val ping-val" id="card-ping-val" style="font-size:13px;">24 ms</span>
+            <div style="margin-left: auto; display: flex; align-items: center; gap: 8px;">
+              <span class="net-ip-badge" id="card-net-ip" title="클릭 시 IP 주소가 클립보드에 복사됩니다">IP: 192.168.0.210 📋</span>
+              <span class="card-main-val ping-val" id="card-ping-val" style="font-size:13px;">24 ms</span>
+            </div>
           </div>
           <div class="latency-status">
             <span class="ping-dot green" id="ping-dot"></span>
             <span class="latency-desc" id="card-ping-desc">쾌적함 (초고속 반응)</span>
-            <span class="card-sub" style="margin-left:auto;" data-i18n="pingDns">DNS 서버 (1.1.1.1) 기준</span>
+            <span class="card-sub" id="card-net-iface" style="margin-left:auto;">어댑터: 이더넷 · DNS (1.1.1.1) 기준</span>
           </div>
         </div>
       </div>

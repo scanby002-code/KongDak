@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { exec, spawn } = require('child_process');
@@ -83,7 +83,9 @@ let config = {
   selectedDrive: 'C:',
   floatingPos: null,
   taskbarX: null,
-  trayOffset: 265 // Calibrated: perfectly flush with Windows 11 tray chevron (~12px margin)
+  trayOffset: 263, // Calibrated: perfectly flush next to Windows 11 tray chevron (~12px margin)
+  refreshRate: 1000,
+  modules: { cpu: true, gpu: true, ram: true, net: true, weather: true }
 };
 
 // Load config
@@ -91,6 +93,11 @@ try {
   if (fs.existsSync(configPath)) {
     const data = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     config = { ...config, ...data };
+    // Migrate legacy or oversized test offset (365px created 102px blank space)
+    if (config.trayOffset === 365 || !config.trayOffset) {
+      config.trayOffset = 263;
+    }
+    saveConfig();
   }
 } catch (e) {
   console.error('Failed to load config:', e);
@@ -289,6 +296,29 @@ async function fetchWeather() {
 fetchWeather();
 setInterval(fetchWeather, 15 * 60 * 1000);
 
+// Network Adapter & Local IP Cache (Stats-inspired)
+let cachedNetInfo = {
+  iface: '이더넷',
+  ip4: '192.168.0.210'
+};
+
+async function updateNetInfo() {
+  try {
+    const ifaces = await si.networkInterfaces();
+    if (ifaces && Array.isArray(ifaces)) {
+      const active = ifaces.find(i => i.operstate === 'up' && i.ip4 && i.ip4 !== '127.0.0.1') || ifaces[0];
+      if (active) {
+        cachedNetInfo = {
+          iface: active.iface || '이더넷',
+          ip4: active.ip4 || '127.0.0.1'
+        };
+      }
+    }
+  } catch (e) {}
+}
+updateNetInfo();
+setInterval(updateNetInfo, 15000);
+
 const PILL_WIDTH = 480;
 const PILL_HEIGHT = 40;
 const DEFAULT_FLYOUT_HEIGHT = 840; // Calibrated natural height: exactly fits Top 10 + footer with zero bottom dead space
@@ -307,8 +337,8 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
   const maxAllowedHeight = workArea.height - 20;
   const flyoutHeight = Math.min(dynamicFlyoutHeight, maxAllowedHeight);
 
-  // Calibrated right offset: default 265px docks flush next to tray chevron with ~12px breathing clearance
-  const defaultX = bounds.width - (config.trayOffset || 265) - pillWidth;
+  // Calibrated right offset: default 263px docks flush next to tray chevron with ~12px breathing clearance
+  const defaultX = bounds.width - (config.trayOffset || 263) - pillWidth;
   const x = (config.taskbarX !== null && config.taskbarX !== undefined) ? config.taskbarX : defaultX;
 
   if (forFlyout) {
@@ -548,6 +578,7 @@ function createTray() {
           label: isEn ? 'Reset to Default Position' : '기본 위치로 재설정 (트레이 옆 밀착)',
           click: () => {
             config.taskbarX = null;
+            config.trayOffset = 263;
             saveConfig();
             mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
           }
@@ -586,6 +617,7 @@ function createTray() {
               label: isEn ? 'Reset to Default (12px to Tray)' : '기본 밀착 위치로 재설정 (트레이 옆 12px)',
               click: () => {
                 config.taskbarX = null;
+                config.trayOffset = 263;
                 saveConfig();
                 mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
               }
@@ -729,6 +761,28 @@ ipcMain.on('update-flyout-height', (event, newHeight) => {
 ipcMain.on('set-bg-mode', (event, mode) => {
   if (['dark', 'light', 'system'].includes(mode)) {
     config.bgMode = mode;
+    saveConfig();
+  }
+});
+
+ipcMain.on('copy-to-clipboard', (event, text) => {
+  if (text) {
+    clipboard.writeText(text);
+  }
+});
+
+ipcMain.on('set-refresh-rate', (event, rate) => {
+  const r = parseInt(rate, 10);
+  if (r >= 500 && r <= 5000) {
+    config.refreshRate = r;
+    saveConfig();
+    restartMetricsInterval();
+  }
+});
+
+ipcMain.on('set-modules', (event, modules) => {
+  if (modules && typeof modules === 'object') {
+    config.modules = { ...config.modules, ...modules };
     saveConfig();
   }
 });
@@ -999,6 +1053,7 @@ async function collectMetrics() {
         tx_sec: Math.round(tx_sec),
         latency: cachedLatency
       },
+      netInfo: cachedNetInfo,
       gpu: cachedGpu,
       disk: diskInfo,
       allDisks: cachedDisks,
@@ -1014,15 +1069,22 @@ async function collectMetrics() {
   }
 }
 
+let metricsInterval = null;
+function restartMetricsInterval() {
+  if (metricsInterval) clearInterval(metricsInterval);
+  const rate = config.refreshRate || 1000;
+  metricsInterval = setInterval(collectMetrics, rate);
+}
+
 app.whenReady().then(() => {
   createWindow();
 
-  // Run initial tick and start 1-second interval
+  // Run initial tick and start refresh interval
   collectMetrics();
-  const interval = setInterval(collectMetrics, 1000);
+  restartMetricsInterval();
 
   app.on('will-quit', () => {
-    clearInterval(interval);
+    if (metricsInterval) clearInterval(metricsInterval);
   });
 });
 
