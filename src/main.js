@@ -324,6 +324,10 @@ const PILL_HEIGHT = 40;
 const DEFAULT_FLYOUT_HEIGHT = 840; // Calibrated natural height: exactly fits Top 10 + footer with zero bottom dead space
 let dynamicFlyoutHeight = DEFAULT_FLYOUT_HEIGHT;
 
+let dynamicTrayLeft = 0;
+let cachedDiskSpeed = { drive: 'C:', readBytes: 0, writeBytes: 0 };
+let cachedBrowserTabs = [];
+
 function getTargetBounds(forFlyout = isFlyoutOpen) {
   const primaryDisplay = screen.getPrimaryDisplay();
   const bounds = primaryDisplay.bounds;
@@ -337,8 +341,20 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
   const maxAllowedHeight = workArea.height - 20;
   const flyoutHeight = Math.min(dynamicFlyoutHeight, maxAllowedHeight);
 
-  // Calibrated right offset: default 263px docks flush next to tray chevron with ~12px breathing clearance
-  const defaultX = bounds.width - (config.trayOffset || 263) - pillWidth;
+  // Dynamic Tray Tracking: Docks exactly 12px to the left of Windows 11 Tray chevron (TrayNotifyWnd)
+  const scale = primaryDisplay.scaleFactor || 1;
+  let logicalTrayLeft = dynamicTrayLeft;
+  if (logicalTrayLeft > bounds.width) {
+    logicalTrayLeft = Math.round(logicalTrayLeft / scale);
+  }
+
+  let defaultX;
+  if (logicalTrayLeft > 500) {
+    defaultX = logicalTrayLeft - 12 - pillWidth;
+  } else {
+    // Calibrated safe default (~12px before tray)
+    defaultX = bounds.width - 322 - pillWidth;
+  }
   const x = (config.taskbarX !== null && config.taskbarX !== undefined) ? config.taskbarX : defaultX;
 
   if (forFlyout) {
@@ -402,6 +418,12 @@ function startFullscreenWatcher() {
       stdio: ['pipe', 'pipe', 'ignore']
     });
 
+    if (config.selectedDrive && fullscreenWatcherProcess.stdin && !fullscreenWatcherProcess.stdin.destroyed) {
+      try {
+        fullscreenWatcherProcess.stdin.write(`SET_DISK:${config.selectedDrive}\r\n`);
+      } catch (e) {}
+    }
+
     let buffer = '';
     fullscreenWatcherProcess.stdout.on('data', (data) => {
       buffer += data.toString();
@@ -413,6 +435,28 @@ function startFullscreenWatcher() {
           onFullscreenEnter();
         } else if (line.includes('FULLSCREEN:0')) {
           onFullscreenExit();
+        } else if (line.startsWith('TRAY_LEFT:')) {
+          const tLeft = parseInt(line.substring(10), 10);
+          if (tLeft > 200 && Math.abs(tLeft - dynamicTrayLeft) >= 2) {
+            dynamicTrayLeft = tLeft;
+            if (mainWindow && !mainWindow.isDestroyed() && config.taskbarX === null) {
+              mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
+            }
+          }
+        } else if (line.startsWith('DISK_SPEED:')) {
+          const parts = line.substring(11).split('|');
+          if (parts.length >= 3) {
+            cachedDiskSpeed = {
+              drive: parts[0],
+              readBytes: parseFloat(parts[1]) || 0,
+              writeBytes: parseFloat(parts[2]) || 0
+            };
+          }
+        } else if (line.startsWith('BROWSER_TABS:')) {
+          try {
+            const jsonStr = line.substring(13);
+            cachedBrowserTabs = JSON.parse(jsonStr);
+          } catch (e) {}
         }
       }
     });
@@ -826,6 +870,11 @@ ipcMain.on('set-selected-drive', (event, drive) => {
   if (drive && typeof drive === 'string') {
     config.selectedDrive = drive;
     saveConfig();
+    if (fullscreenWatcherProcess && fullscreenWatcherProcess.stdin && !fullscreenWatcherProcess.stdin.destroyed) {
+      try {
+        fullscreenWatcherProcess.stdin.write(`SET_DISK:${drive}\r\n`);
+      } catch (e) {}
+    }
     collectMetrics();
   }
 });
@@ -966,12 +1015,21 @@ async function collectMetrics() {
     if (isFlyoutOpen && (tickCount % 2 === 0 || cachedTopProcesses.length === 0)) {
       try {
         const procs = await si.processes();
+        let tabIndex = 0;
         const validList = procs.list
           .filter(p => p.name !== 'System Idle Process' && p.pid > 4)
           .sort((a, b) => (b.cpu + (b.mem * 2)) - (a.cpu + (a.mem * 2)))
           .slice(0, 20)
           .map(p => {
             const roleInfo = resolveProcessRole(p.name, p.command, p.path);
+            let tabTitle = null;
+            const pLower = p.name.toLowerCase();
+            if ((pLower.includes('chrome') || pLower.includes('aside') || pLower.includes('msedge') || pLower.includes('whale')) && roleInfo.roleShort === '탭') {
+              if (cachedBrowserTabs.length > 0) {
+                tabTitle = cachedBrowserTabs[tabIndex % cachedBrowserTabs.length];
+                tabIndex++;
+              }
+            }
             return {
               pid: p.pid,
               parentPid: p.parentPid || 0,
@@ -982,7 +1040,9 @@ async function collectMetrics() {
               path: p.path || '',
               role: roleInfo.role,
               roleShort: roleInfo.short,
-              isSub: roleInfo.isSub
+              isSub: roleInfo.isSub,
+              tabTitle: tabTitle,
+              openTabs: cachedBrowserTabs
             };
           });
         cachedTopProcesses = validList;
@@ -1056,6 +1116,7 @@ async function collectMetrics() {
       netInfo: cachedNetInfo,
       gpu: cachedGpu,
       disk: diskInfo,
+      diskSpeed: cachedDiskSpeed,
       allDisks: cachedDisks,
       topProcesses: cachedTopProcesses,
       systemSummary: systemSummary

@@ -370,11 +370,21 @@ function renderProcessListTable() {
       badgeHtml = `<span class="proc-role-badge ${badgeClass}" title="${proc.role}">${proc.roleShort}</span>`;
     }
 
+    let tabPreviewHtml = '';
+    let tabDetails = '';
+    if (proc.tabTitle) {
+      tabPreviewHtml = `<span class="proc-tab-preview" title="${proc.tabTitle}">${proc.tabTitle}</span>`;
+      tabDetails = `\n📑 현재 탭 제목: "${proc.tabTitle}"`;
+    } else if (proc.roleShort === '탭' && proc.openTabs && proc.openTabs.length > 0) {
+      tabDetails = `\n📑 감지된 브라우저 탭:\n` + proc.openTabs.map((t, idx) => `  ${idx + 1}. ${t}`).join('\n');
+    }
+
     const terminateNote = proc.isSub 
       ? '💡 종료 시 해당 서브 탭/서비스만 닫히며 전체 앱은 유지됩니다.' 
       : '⚠️ 메인 프로세스입니다. 종료 시 프로그램 전체가 닫힙니다.';
     const procTooltip = `[${proc.name}] PID: ${proc.pid}\n` +
-      (proc.role ? `구동 기능: ${proc.role}\n` : '') +
+      (proc.role ? `구동 기능: ${proc.role}` : '') +
+      tabDetails + '\n' +
       (proc.path ? `실행 경로: ${proc.path}\n` : '') +
       `점유율: CPU ${proc.cpu}%, RAM ${proc.mem} MB\n` +
       terminateNote;
@@ -383,7 +393,7 @@ function renderProcessListTable() {
     const killText = typeof window.t === 'function' ? window.t('killBtn') : '종료';
     tr.innerHTML = `
       <td class="proc-name" title="${procTooltip}">
-        <span style="overflow:hidden; text-overflow:ellipsis;">${proc.name}</span>${badgeHtml}
+        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${proc.name}</span>${badgeHtml}${tabPreviewHtml}
       </td>
       <td class="proc-pid-cell">${proc.pid}</td>
       <td class="proc-cpu">${proc.cpu}%</td>
@@ -465,6 +475,9 @@ function handleIncomingProcesses(newList) {
       if (updated.path) p.path = updated.path;
       if (updated.isSub !== undefined) p.isSub = updated.isSub;
 
+      if (updated.tabTitle !== undefined) p.tabTitle = updated.tabTitle;
+      if (updated.openTabs !== undefined) p.openTabs = updated.openTabs;
+
       // Update DOM cells directly
       const row = document.getElementById(`proc-row-${p.pid}`);
       if (row) {
@@ -473,14 +486,43 @@ function handleIncomingProcesses(newList) {
         if (cpuCell) cpuCell.textContent = `${p.cpu}%`;
         if (memCell) memCell.textContent = `${p.mem} MB`;
 
+        let tabDetails = '';
+        if (p.tabTitle) {
+          tabDetails = `\n📑 현재 탭 제목: "${p.tabTitle}"`;
+        } else if (p.roleShort === '탭' && p.openTabs && p.openTabs.length > 0) {
+          tabDetails = `\n📑 감지된 브라우저 탭:\n` + p.openTabs.map((t, i) => `  ${i + 1}. ${t}`).join('\n');
+        }
+
         const terminateNote = p.isSub 
           ? '💡 종료 시 해당 서브 탭/서비스만 닫히며 전체 앱은 유지됩니다.' 
           : '⚠️ 메인 프로세스입니다. 종료 시 프로그램 전체가 닫힙니다.';
-        row.title = `[${p.name}] PID: ${p.pid}\n` +
-          (p.role ? `구동 기능: ${p.role}\n` : '') +
+        const procTooltip = `[${p.name}] PID: ${p.pid}\n` +
+          (p.role ? `구동 기능: ${p.role}` : '') +
+          tabDetails + '\n' +
           (p.path ? `실행 경로: ${p.path}\n` : '') +
           `점유율: CPU ${p.cpu}%, RAM ${p.mem} MB\n` +
           terminateNote;
+        row.title = procTooltip;
+
+        const nameCell = row.querySelector('.proc-name');
+        if (nameCell) {
+          nameCell.title = procTooltip;
+          let prev = nameCell.querySelector('.proc-tab-preview');
+          if (p.tabTitle) {
+            if (prev) {
+              prev.textContent = p.tabTitle;
+              prev.title = p.tabTitle;
+            } else {
+              const span = document.createElement('span');
+              span.className = 'proc-tab-preview';
+              span.title = p.tabTitle;
+              span.textContent = p.tabTitle;
+              nameCell.appendChild(span);
+            }
+          } else if (prev) {
+            prev.remove();
+          }
+        }
       }
     } else {
       // Process exited, replace with next available from newList
@@ -682,6 +724,19 @@ if (window.api) {
       cardDiskSub.textContent = typeof window.t === 'function'
         ? window.t('storageSub', { pct: Math.max(0, 100 - data.disk.usePercent) })
         : `${Math.max(0, 100 - data.disk.usePercent)}% 여유 공간`;
+    }
+
+    if (data.diskSpeed) {
+      const readFmt = formatBytes(data.diskSpeed.readBytes);
+      const writeFmt = formatBytes(data.diskSpeed.writeBytes);
+      const cardDiskSpeed = document.getElementById('card-disk-speed');
+      const cardDiskSpeedDetail = document.getElementById('card-disk-speed-detail');
+      if (cardDiskSpeed) {
+        cardDiskSpeed.innerHTML = `<span style="color:#34d399;">R</span> ${readFmt} · <span style="color:#60a5fa;">W</span> ${writeFmt}`;
+      }
+      if (cardDiskSpeedDetail) {
+        cardDiskSpeedDetail.innerHTML = `읽기 <span style="color:var(--text-main);font-weight:600;">${readFmt}</span> · 쓰기 <span style="color:var(--text-main);font-weight:600;">${writeFmt}</span>`;
+      }
     }
 
     if (data.allDisks && Array.isArray(data.allDisks)) {

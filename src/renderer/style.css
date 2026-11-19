@@ -771,11 +771,10 @@ body.mode-taskbar .metric-chip:active {
 
 /* Network Speeds */
 .net-chip {
-  width: 82px;
-  min-width: 82px;
-  max-width: 82px;
-  padding: 3px 6px;
-  gap: 6px;
+  min-width: 66px;
+  width: auto;
+  padding: 3px 7px;
+  gap: 5px;
   box-sizing: border-box;
   flex-shrink: 0;
   justify-content: flex-start;
@@ -801,24 +800,27 @@ body.mode-taskbar .metric-chip:active {
 .net-speeds {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  width: 58px;
+  gap: 1.5px;
   flex-shrink: 0;
 }
 
 .speed-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  font-size: 9px;
+  justify-content: flex-start;
+  gap: 3.5px;
+  font-size: 9.5px;
   font-weight: 600;
-  line-height: 1;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
 }
 
 .speed-row .arrow {
   font-size: 8px;
   font-weight: 800;
+  width: 7px;
+  text-align: center;
   flex-shrink: 0;
 }
 
@@ -826,24 +828,18 @@ body.mode-taskbar .metric-chip:active {
 .speed-row.down .val { 
   color: #e5e7eb; 
   display: inline-block;
-  width: 48px;
-  text-align: right;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
   white-space: nowrap;
-  overflow: hidden;
 }
 
 .speed-row.up .arrow { color: #60a5fa; }
 .speed-row.up .val { 
   color: #9ca3af; 
   display: inline-block;
-  width: 48px;
-  text-align: right;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
   white-space: nowrap;
-  overflow: hidden;
 }
 
 /* Expand/Collapse Chevron Button */
@@ -1608,6 +1604,32 @@ body.bg-light .drive-item:hover {
   font-weight: 700;
 }
 
+.card-disk-speed {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--text-sub);
+  letter-spacing: -0.2px;
+  font-variant-numeric: tabular-nums;
+  padding: 1.5px 5px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+}
+
+body.bg-light .card-disk-speed {
+  color: #475569;
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.card-disk-speed-sub {
+  font-size: 8.5px;
+  color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .ping-val {
   color: #34d399;
 }
@@ -1745,12 +1767,36 @@ body.bg-light .proc-table tbody tr.selected {
 .proc-name {
   font-weight: 700;
   color: var(--text-main);
-  max-width: 140px;
+  max-width: 170px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
+}
+
+.proc-tab-preview {
+  display: inline-block;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 8.5px;
+  font-weight: 600;
+  color: var(--accent-primary);
+  margin-left: 4px;
+  padding: 0 4px;
+  background: rgba(56, 189, 248, 0.12);
+  border-radius: 3px;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  vertical-align: middle;
+  cursor: help;
+}
+
+body.bg-light .proc-tab-preview {
+  background: #e0f2fe;
+  color: #0284c7;
+  border-color: #bae6fd;
 }
 
 .proc-role-badge {

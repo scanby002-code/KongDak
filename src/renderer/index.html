@@ -288,13 +288,19 @@
               <span class="card-icon">💾</span>
               <span class="card-name" id="card-storage-name" data-i18n="storageCardName">저장공간 (C:)</span>
             </div>
-            <span class="drive-select-trigger" id="drive-trigger" title="드라이브 변경">▾</span>
+            <div style="margin-left: auto; display: flex; align-items: center; gap: 6px;">
+              <span class="card-disk-speed" id="card-disk-speed" title="실시간 I/O 속도">R: 0 B/s · W: 0 B/s</span>
+              <span class="drive-select-trigger" id="drive-trigger" title="드라이브 변경">▾</span>
+            </div>
           </div>
           <div class="card-main-val" id="card-disk-val">0 GB / 0 GB</div>
           <div class="progress-bar-bg">
             <div class="progress-bar-fill fill-disk" id="bar-disk" style="width: 0%"></div>
           </div>
-          <div class="card-sub" id="card-disk-sub" data-i18n="storageCalculating">여유 공간 계산 중</div>
+          <div style="display:flex; justify-content:space-between; align-items:center; width: 100%;">
+            <div class="card-sub" id="card-disk-sub" data-i18n="storageCalculating">여유 공간 계산 중</div>
+            <div class="card-disk-speed-sub" id="card-disk-speed-detail">읽기 0 B/s · 쓰기 0 B/s</div>
+          </div>
 
           <!-- Drive Picker Popover -->
           <div class="drive-picker-popover" id="drive-picker">

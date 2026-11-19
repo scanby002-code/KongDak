@@ -1,18 +1,22 @@
 using System;
+using System.IO;
 using System.Text;
 using System.Threading;
+using System.Diagnostics;
+using System.Windows.Automation;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 class FullscreenWatcher
 {
+    [DllImport("user32.dll")]
+    public static extern bool SetProcessDPIAware();
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr OpenInputDesktop(uint dwFlags, bool fInherit, uint dwDesiredAccess);
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool SetThreadDesktop(IntPtr hDesktop);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    public static extern bool CloseDesktop(IntPtr hDesktop);
 
     [DllImport("shell32.dll")]
     public static extern int SHQueryUserNotificationState(out int pquns);
@@ -56,20 +60,10 @@ class FullscreenWatcher
     public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
     [DllImport("user32.dll")]
-    public static extern IntPtr WindowFromPoint(POINT Point);
+    public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
 
     [DllImport("user32.dll")]
-    public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
-
-    const uint GA_ROOT = 2;
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct POINT
-    {
-        public int X;
-        public int Y;
-        public POINT(int x, int y) { X = x; Y = y; }
-    }
+    public static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string lpszWindow);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
@@ -97,14 +91,191 @@ class FullscreenWatcher
     {
         return cls == "Progman" || cls == "WorkerW" ||
                cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" ||
-               cls == "Windows.UI.Core.CoreWindow" || cls == "TopLevelWindowForOverflowXamlIsland";
+               cls == "Windows.UI.Core.CoreWindow" || cls == "TopLevelWindowForOverflowXamlIsland" ||
+               cls == "CEF-OSC-WIDGET";
+    }
+
+    static string monitoredDrive = "C:";
+    static PerformanceCounter pcRead = null;
+    static PerformanceCounter pcWrite = null;
+
+    static void SetupDiskCounters(string drive)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(drive)) drive = "C:";
+            drive = drive.TrimEnd('\\', '/').ToUpper();
+            if (drive.Length == 1) drive += ":";
+
+            monitoredDrive = drive;
+            if (pcRead != null) pcRead.Dispose();
+            if (pcWrite != null) pcWrite.Dispose();
+
+            pcRead = new PerformanceCounter("LogicalDisk", "Disk Read Bytes/sec", monitoredDrive);
+            pcWrite = new PerformanceCounter("LogicalDisk", "Disk Write Bytes/sec", monitoredDrive);
+            pcRead.NextValue();
+            pcWrite.NextValue();
+        }
+        catch { }
+    }
+
+    static void ReadDiskSpeed()
+    {
+        try
+        {
+            if (pcRead == null || pcWrite == null)
+            {
+                SetupDiskCounters(monitoredDrive);
+            }
+            if (pcRead != null && pcWrite != null)
+            {
+                float r = pcRead.NextValue();
+                float w = pcWrite.NextValue();
+                Console.WriteLine(string.Format("DISK_SPEED:{0}|{1:F0}|{2:F0}", monitoredDrive, r, w));
+                Console.Out.Flush();
+            }
+        }
+        catch { }
+    }
+
+    static int lastTrayLeft = 0;
+    static void CheckTrayPosition()
+    {
+        try
+        {
+            IntPtr hTray = FindWindow("Shell_TrayWnd", null);
+            if (hTray != IntPtr.Zero)
+            {
+                IntPtr hNotify = FindWindowEx(hTray, IntPtr.Zero, "TrayNotifyWnd", null);
+                if (hNotify != IntPtr.Zero)
+                {
+                    RECT rNotify;
+                    if (GetWindowRect(hNotify, out rNotify))
+                    {
+                        if (rNotify.Left > 100 && rNotify.Left != lastTrayLeft)
+                        {
+                            lastTrayLeft = rNotify.Left;
+                            Console.WriteLine(string.Format("TRAY_LEFT:{0}", rNotify.Left));
+                            Console.Out.Flush();
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
+    }
+
+    static DateTime lastTabCheck = DateTime.MinValue;
+    static bool isTabChecking = false;
+
+    static void TriggerBrowserTabsCheck(IntPtr hDesk)
+    {
+        if (isTabChecking) return;
+        if ((DateTime.Now - lastTabCheck).TotalSeconds < 3.5) return;
+        lastTabCheck = DateTime.Now;
+
+        Thread t = new Thread(delegate()
+        {
+            isTabChecking = true;
+            try
+            {
+                CheckBrowserTabs(hDesk);
+            }
+            catch { }
+            finally
+            {
+                isTabChecking = false;
+            }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.IsBackground = true;
+        t.Start();
+    }
+
+    static void CheckBrowserTabs(IntPtr hDesk)
+    {
+        try
+        {
+            List<IntPtr> browserWindows = new List<IntPtr>();
+            EnumWindowsProc proc = delegate(IntPtr hWnd, IntPtr lParam)
+            {
+                if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
+                StringBuilder cls = new StringBuilder(256);
+                GetClassName(hWnd, cls, 256);
+                string className = cls.ToString();
+                if (className == "Chrome_WidgetWin_1")
+                {
+                    StringBuilder tit = new StringBuilder(256);
+                    GetWindowText(hWnd, tit, 256);
+                    string title = tit.ToString();
+                    if (!string.IsNullOrEmpty(title) && title != "PulseDock")
+                    {
+                        browserWindows.Add(hWnd);
+                    }
+                }
+                return true;
+            };
+
+            if (hDesk != IntPtr.Zero)
+            {
+                EnumDesktopWindows(hDesk, proc, IntPtr.Zero);
+            }
+            else
+            {
+                EnumWindows(proc, IntPtr.Zero);
+            }
+
+            List<string> tabsFound = new List<string>();
+            foreach (var hwnd in browserWindows)
+            {
+                try
+                {
+                    AutomationElement root = AutomationElement.FromHandle(hwnd);
+                    if (root == null) continue;
+
+                    Condition cond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem);
+                    AutomationElementCollection tabElements = root.FindAll(TreeScope.Descendants, cond);
+                    for (int i = 0; i < tabElements.Count; i++)
+                    {
+                        var t = tabElements[i];
+                        string clsName = t.Current.ClassName;
+                        if (clsName == "Tab" || clsName == "TabItem" || string.IsNullOrEmpty(clsName))
+                        {
+                            string tabName = t.Current.Name;
+                            if (!string.IsNullOrEmpty(tabName) && !tabsFound.Contains(tabName))
+                            {
+                                tabsFound.Add(tabName);
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            if (tabsFound.Count > 0)
+            {
+                StringBuilder sb = new StringBuilder();
+                sb.Append("BROWSER_TABS:[");
+                for (int i = 0; i < tabsFound.Count; i++)
+                {
+                    string safe = tabsFound[i].Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", " ");
+                    sb.Append("\"").Append(safe).Append("\"");
+                    if (i < tabsFound.Count - 1) sb.Append(",");
+                }
+                sb.Append("]");
+                Console.WriteLine(sb.ToString());
+                Console.Out.Flush();
+            }
+        }
+        catch { }
     }
 
     static bool CheckFullscreen(IntPtr hDesk, int primaryW, int primaryH, uint ownPid)
     {
         try
         {
-            // 1. Foreground window full-screen check (with 10px boundary tolerance for borderless windows)
+            // 1. Foreground window full-screen check
+            // An active video player, game, or browser in fullscreen is always the foreground window
             IntPtr fg = GetForegroundWindow();
             if (fg != IntPtr.Zero)
             {
@@ -121,7 +292,8 @@ class FullscreenWatcher
                         RECT r;
                         if (GetWindowRect(fg, out r))
                         {
-                            if (r.Left <= 10 && r.Top <= 10 && r.Right >= primaryW - 10 && r.Bottom >= primaryH - 10)
+                            // Window must strictly cover the monitor vertically and horizontally
+                            if (r.Left <= 5 && r.Top <= 5 && r.Right >= primaryW - 5 && r.Bottom >= primaryH - 5)
                             {
                                 return true;
                             }
@@ -131,10 +303,10 @@ class FullscreenWatcher
                             mi.cbSize = Marshal.SizeOf(mi);
                             if (GetMonitorInfo(hMon, ref mi))
                             {
-                                if (r.Left <= mi.rcMonitor.Left + 10 &&
-                                    r.Top <= mi.rcMonitor.Top + 10 &&
-                                    r.Right >= mi.rcMonitor.Right - 10 &&
-                                    r.Bottom >= mi.rcMonitor.Bottom - 10)
+                                if (r.Left <= mi.rcMonitor.Left + 5 &&
+                                    r.Top <= mi.rcMonitor.Top + 5 &&
+                                    r.Right >= mi.rcMonitor.Right - 5 &&
+                                    r.Bottom >= mi.rcMonitor.Bottom - 5)
                                 {
                                     if (mi.rcMonitor.Left == 0 && mi.rcMonitor.Top == 0)
                                     {
@@ -147,81 +319,12 @@ class FullscreenWatcher
                 }
             }
 
-            // 2. Visible top-level window covering primary monitor (via EnumDesktopWindows)
-            bool foundCovering = false;
-            EnumWindowsProc proc = delegate(IntPtr hWnd, IntPtr lParam)
-            {
-                if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
-
-                uint wPid = 0;
-                GetWindowThreadProcessId(hWnd, out wPid);
-                if (wPid == ownPid && ownPid != 0) return true;
-
-                RECT r;
-                if (!GetWindowRect(hWnd, out r)) return true;
-
-                if (r.Left <= 10 && r.Top <= 10 && r.Right >= primaryW - 10 && r.Bottom >= primaryH - 10)
-                {
-                    StringBuilder sbClass = new StringBuilder(256);
-                    GetClassName(hWnd, sbClass, 256);
-                    string cls = sbClass.ToString();
-
-                    if (IsExcludedClass(cls))
-                    {
-                        return true;
-                    }
-
-                    foundCovering = true;
-                    return false;
-                }
-                return true;
-            };
-
-            if (hDesk != IntPtr.Zero)
-            {
-                EnumDesktopWindows(hDesk, proc, IntPtr.Zero);
-            }
-            else
-            {
-                EnumWindows(proc, IntPtr.Zero);
-            }
-
-            if (foundCovering) return true;
-
-            // 3. Taskbar Obscuration Check (WindowFromPoint)
-            // If the window at taskbar coordinates is covered by an application window (Aside, browser, video player)
-            int checkY = primaryH - 15;
-            int[] checkXs = new int[] { 100, primaryW / 2, primaryW - 350 };
-            foreach (int cx in checkXs)
-            {
-                IntPtr wAtPt = WindowFromPoint(new POINT(cx, checkY));
-                if (wAtPt != IntPtr.Zero)
-                {
-                    IntPtr root = GetAncestor(wAtPt, GA_ROOT);
-                    if (root == IntPtr.Zero) root = wAtPt;
-
-                    uint ptPid = 0;
-                    GetWindowThreadProcessId(root, out ptPid);
-                    if (ptPid != ownPid && ownPid != 0)
-                    {
-                        StringBuilder sbCls = new StringBuilder(256);
-                        GetClassName(root, sbCls, 256);
-                        string cls = sbCls.ToString();
-
-                        if (!IsExcludedClass(cls) && cls != "")
-                        {
-                            // A non-shell app is covering the taskbar at this coordinate!
-                            return true;
-                        }
-                    }
-                }
-            }
-
-            // 4. Shell User Notification State
+            // 2. Shell User Notification State
             // QUNS_BUSY (2), QUNS_RUNNING_D3D_FULL_SCREEN (3), QUNS_PRESENTATION_MODE (4)
+            // NEVER check QUNS_APP (7) because 7 occurs during normal app launches!
             int notifState = 0;
             SHQueryUserNotificationState(out notifState);
-            if (notifState == 2 || notifState == 3 || notifState == 4 || notifState == 7)
+            if (notifState == 2 || notifState == 3 || notifState == 4)
             {
                 if (fg != IntPtr.Zero)
                 {
@@ -230,7 +333,15 @@ class FullscreenWatcher
                     string cls = sbClass.ToString();
                     if (!IsExcludedClass(cls))
                     {
-                        return true;
+                        // Verify foreground window covers full screen height
+                        RECT r;
+                        if (GetWindowRect(fg, out r))
+                        {
+                            if (r.Bottom >= primaryH - 5)
+                            {
+                                return true;
+                            }
+                        }
                     }
                 }
                 else
@@ -246,6 +357,8 @@ class FullscreenWatcher
 
     static void Main(string[] args)
     {
+        try { SetProcessDPIAware(); } catch { }
+
         uint ownPid = 0;
         if (args.Length > 0)
         {
@@ -258,42 +371,64 @@ class FullscreenWatcher
             SetThreadDesktop(hDesk);
         }
 
+        SetupDiskCounters("C:");
+
         bool lastFullscreen = false;
         bool isFirst = true;
         int falseStreak = 0;
+        int tickCounter = 0;
 
-        // Monitor stdin close to cleanly exit when parent process dies
+        // Monitor stdin for commands: "SET_DISK:<drive>" or process exit
         new Thread(delegate()
         {
             try
             {
-                while (Console.In.Peek() != -1)
+                string line;
+                while ((line = Console.ReadLine()) != null)
                 {
-                    Thread.Sleep(1000);
+                    if (line.StartsWith("SET_DISK:"))
+                    {
+                        string d = line.Substring("SET_DISK:".Length).Trim();
+                        SetupDiskCounters(d);
+                    }
                 }
             }
             catch { }
-            Environment.Exit(0);
         })
         { IsBackground = true }.Start();
 
         while (true)
         {
+            if (ownPid > 0 && tickCounter % 8 == 0)
+            {
+                try
+                {
+                    Process parent = Process.GetProcessById((int)ownPid);
+                    if (parent == null || parent.HasExited)
+                    {
+                        Environment.Exit(0);
+                    }
+                }
+                catch
+                {
+                    Environment.Exit(0);
+                }
+            }
+
             int primaryW = GetSystemMetrics(SM_CXSCREEN);
             int primaryH = GetSystemMetrics(SM_CYSCREEN);
 
+            // 1. Fullscreen check
             bool rawState = CheckFullscreen(hDesk, primaryW, primaryH, ownPid);
             bool current = lastFullscreen;
 
             if (rawState)
             {
-                // Immediate enter on detected fullscreen
                 current = true;
                 falseStreak = 0;
             }
             else
             {
-                // Debounce exit: require 2 consecutive false ticks (500ms) to prevent flapping
                 falseStreak++;
                 if (falseStreak >= 2)
                 {
@@ -309,6 +444,25 @@ class FullscreenWatcher
                 Console.Out.Flush();
             }
 
+            // 2. Dynamic Tray Position check (every 500ms)
+            if (tickCounter % 2 == 0)
+            {
+                CheckTrayPosition();
+            }
+
+            // 3. Disk speed check (every 1 second)
+            if (tickCounter % 4 == 0)
+            {
+                ReadDiskSpeed();
+            }
+
+            // 4. Browser tabs check (every 4 seconds in background STA thread)
+            if (tickCounter % 16 == 0)
+            {
+                TriggerBrowserTabsCheck(hDesk);
+            }
+
+            tickCounter++;
             Thread.Sleep(250);
         }
     }
