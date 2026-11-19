@@ -258,8 +258,16 @@ class FullscreenWatcher
                 sb.Append("BROWSER_TABS:[");
                 for (int i = 0; i < tabsFound.Count; i++)
                 {
-                    string safe = tabsFound[i].Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", " ");
-                    sb.Append("\"").Append(safe).Append("\"");
+                    StringBuilder safe = new StringBuilder();
+                    foreach (char c in tabsFound[i])
+                    {
+                        if (c == '\\') safe.Append("\\\\");
+                        else if (c == '\"') safe.Append("\\\"");
+                        else if (c == '\r' || c == '\n' || c == '\t') safe.Append(" ");
+                        else if (c < 32) { /* skip control chars */ }
+                        else safe.Append(c);
+                    }
+                    sb.Append("\"").Append(safe.ToString()).Append("\"");
                     if (i < tabsFound.Count - 1) sb.Append(",");
                 }
                 sb.Append("]");
@@ -357,6 +365,13 @@ class FullscreenWatcher
 
     static void Main(string[] args)
     {
+        try
+        {
+            Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+            Console.InputEncoding = new System.Text.UTF8Encoding(false);
+        }
+        catch { }
+
         try { SetProcessDPIAware(); } catch { }
 
         uint ownPid = 0;

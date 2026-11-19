@@ -431,6 +431,9 @@ function startFullscreenWatcher() {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'ignore']
     });
+    if (fullscreenWatcherProcess.stdout) {
+      fullscreenWatcherProcess.stdout.setEncoding('utf8');
+    }
 
     if (config.selectedDrive && fullscreenWatcherProcess.stdin && !fullscreenWatcherProcess.stdin.destroyed) {
       try {
@@ -922,9 +925,131 @@ ipcMain.on('update-taskbar-x', (event, newX) => {
   mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
 });
 
+function getSystemProcessProtection(name, pid) {
+  const pName = (name || '').toLowerCase();
+  const nPid = parseInt(pid, 10) || 0;
+
+  if (nPid <= 4 || pName === 'system' || pName === 'system idle process' || pName === 'registry') {
+    return {
+      isProtected: true,
+      reason: '윈도우 OS 커널 및 시스템 하드웨어 인터럽트 관리 프로세스입니다. 강제 종료 시 즉시 블루스크린이 발생하므로 종료할 수 없습니다.'
+    };
+  }
+
+  if (pName === 'explorer.exe' || pName === 'explorer') {
+    return {
+      isProtected: true,
+      reason: '윈도우 탐색기 및 작업표시줄 핵심 셸(Shell)입니다. 강제 종료 시 바탕화면과 작업표시줄이 사라지고 컴퓨터가 먹통이 되므로 안전을 위해 강제 종료가 차단되었습니다.'
+    };
+  }
+
+  if (pName === 'dwm.exe' || pName === 'dwm') {
+    return {
+      isProtected: true,
+      reason: '바탕 화면 창 관리자(Desktop Window Manager)입니다. 모든 그래픽 합성 및 화면 렌더링을 총괄하므로 종료 시 화면 블랙아웃이 발생하여 보호됩니다.'
+    };
+  }
+
+  if (pName === 'csrss.exe' || pName === 'csrss') {
+    return {
+      isProtected: true,
+      reason: '클라이언트-서버 런타임 하위 시스템(CSRSS)입니다. 윈도우 필수 서브시스템으로 종료 시 즉시 블루스크린(BSOD)이 발생합니다.'
+    };
+  }
+
+  if (pName === 'smss.exe' || pName === 'smss') {
+    return {
+      isProtected: true,
+      reason: '윈도우 세션 관리자(SMSS) 시스템 프로세스입니다. 종료 시 즉각적인 시스템 정지(BSOD)가 발생합니다.'
+    };
+  }
+
+  if (pName === 'services.exe' || pName === 'services') {
+    return {
+      isProtected: true,
+      reason: '윈도우 서비스 제어 관리자(Services)입니다. 백그라운드 필수 시스템 서비스 전체를 총괄하므로 종료할 수 없습니다.'
+    };
+  }
+
+  if (pName === 'lsass.exe' || pName === 'lsass') {
+    return {
+      isProtected: true,
+      reason: '로컬 보안 인증 하위 시스템(LSASS)입니다. 종료 시 윈도우 보안 정책에 의해 강제 자동 재부팅이 실행됩니다.'
+    };
+  }
+
+  if (pName === 'wininit.exe' || pName === 'wininit') {
+    return {
+      isProtected: true,
+      reason: '윈도우 시작 초기화 프로세스(WinInit)입니다. 윈도우 핵심 서비스의 상위 프로세스로 강제 종료가 차단되었습니다.'
+    };
+  }
+
+  if (pName === 'winlogon.exe' || pName === 'winlogon') {
+    return {
+      isProtected: true,
+      reason: '윈도우 사용자 로그온 프로세스(WinLogon)입니다. 종료 시 사용자 세션이 강제 종료되거나 블루스크린이 발생합니다.'
+    };
+  }
+
+  if (pName === 'svchost.exe' || pName === 'svchost') {
+    return {
+      isProtected: true,
+      reason: '윈도우 서비스 호스트(svchost)입니다. RPC, DCOM, 오디오, 네트워크 등 OS 필수 서비스가 상주하여 보호됩니다.'
+    };
+  }
+
+  if (pName === 'sihost.exe' || pName === 'sihost') {
+    return {
+      isProtected: true,
+      reason: '셸 인프라 호스트(Shell Infrastructure Host)입니다. 작업표시줄 UI와 시작 메뉴 작동에 필수적입니다.'
+    };
+  }
+
+  if (pName === 'taskhostw.exe' || pName === 'taskhostw') {
+    return {
+      isProtected: true,
+      reason: '윈도우 작업 호스트(Task Host)입니다. OS 주요 이벤트와 백그라운드 태스크를 총괄합니다.'
+    };
+  }
+
+  if (pName === 'fontdrvhost.exe' || pName === 'fontdrvhost') {
+    return {
+      isProtected: true,
+      reason: '유저 모드 폰트 드라이버 호스트입니다. 종료 시 글꼴 렌더링 락이 걸립니다.'
+    };
+  }
+
+  if (pName.includes('pulsedock')) {
+    return {
+      isProtected: true,
+      reason: '현재 구동 중인 PulseDock 모니터링 본체입니다. 펄스닥 종료를 원하시면 트레이 아이콘 우클릭 후 [종료]를 선택하세요.'
+    };
+  }
+
+  return {
+    isProtected: false,
+    reason: ''
+  };
+}
+
 ipcMain.handle('kill-process', async (event, pid) => {
   try {
-    process.kill(pid, 'SIGKILL');
+    const targetPid = parseInt(pid, 10);
+    const found = cachedTopProcesses.find(p => p.pid === targetPid);
+    const targetName = found ? found.name : '';
+    const protection = getSystemProcessProtection(targetName, targetPid);
+
+    if (protection.isProtected) {
+      logDebug(`Refused kill of protected system process PID ${targetPid} (${targetName}): ${protection.reason}`);
+      return {
+        success: false,
+        isProtected: true,
+        error: protection.reason || '시스템 필수 프로세스는 안전을 위해 강제 종료할 수 없습니다.'
+      };
+    }
+
+    process.kill(targetPid, 'SIGKILL');
     return { success: true };
   } catch (err) {
     return { success: false, error: err.message };
@@ -1032,6 +1157,7 @@ async function collectMetrics() {
           .slice(0, 20)
           .map(p => {
             const roleInfo = resolveProcessRole(p.name, p.command, p.path);
+            const protection = getSystemProcessProtection(p.name, p.pid);
             let tabTitle = null;
             const pLower = p.name.toLowerCase();
             if ((pLower.includes('chrome') || pLower.includes('aside') || pLower.includes('msedge') || pLower.includes('whale')) && roleInfo.roleShort === '탭') {
@@ -1051,6 +1177,8 @@ async function collectMetrics() {
               role: roleInfo.role,
               roleShort: roleInfo.short,
               isSub: roleInfo.isSub,
+              isProtected: protection.isProtected,
+              protectReason: protection.reason,
               tabTitle: tabTitle,
               openTabs: cachedBrowserTabs
             };

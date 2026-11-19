@@ -354,7 +354,182 @@ document.querySelectorAll('.th-sortable').forEach(th => {
   });
 });
 
-// Render the 10 rows without wiping/jumping if rows match
+// Rich Process Tooltip Popover & System Process Protection Helpers
+const procTooltipPopover = document.getElementById('proc-tooltip-popover');
+let currentHoveredPid = null;
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildProcTooltipHtml(proc) {
+  if (!proc) return '';
+  const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
+
+  // Role tag
+  let roleTagHtml = '';
+  if (proc.role) {
+    roleTagHtml = `<span class="ptip-role-tag">${escapeHtml(proc.role)}</span>`;
+  }
+
+  // Safety / Protection Banner
+  let bannerHtml = '';
+  if (proc.isProtected) {
+    const bannerTitle = isEn ? 'Protected System Core' : '보호된 시스템 핵심 프로세스';
+    const reasonText = proc.protectReason || (isEn ? 'Critical OS process. Termination blocked.' : '윈도우 구동에 필수적인 프로세스로 안전을 위해 강제 종료가 차단되었습니다.');
+    bannerHtml = `
+      <div class="ptip-banner ptip-banner-protected">
+        <span class="ptip-banner-icon">🛡️</span>
+        <div class="ptip-banner-text">
+          <strong>${bannerTitle}</strong>
+          ${escapeHtml(reasonText)}
+        </div>
+      </div>
+    `;
+  } else if (proc.isSub) {
+    const subTitle = isEn ? 'Sub-Process (Tab / Service)' : '서브 프로세스 (단독 탭 / 서비스)';
+    const subDesc = isEn ? 'Terminating this closes only this web tab or worker service; the main application remains open.' : '종료 시 해당 서브 탭/서비스만 닫히며 전체 앱은 정상 유지됩니다.';
+    bannerHtml = `
+      <div class="ptip-banner ptip-banner-sub">
+        <span class="ptip-banner-icon">💡</span>
+        <div class="ptip-banner-text">
+          <strong>${subTitle}</strong>
+          ${subDesc}
+        </div>
+      </div>
+    `;
+  } else {
+    const mainTitle = isEn ? 'Main Application' : '메인 애플리케이션';
+    const mainDesc = isEn ? 'Terminating this closes all associated windows and background services.' : '메인 프로세스입니다. 종료 시 프로그램 창과 연결된 모든 서비스가 닫힙니다.';
+    bannerHtml = `
+      <div class="ptip-banner ptip-banner-main">
+        <span class="ptip-banner-icon">⚠️</span>
+        <div class="ptip-banner-text">
+          <strong>${mainTitle}</strong>
+          ${mainDesc}
+        </div>
+      </div>
+    `;
+  }
+
+  // Open Browser Tabs
+  let tabsSectionHtml = '';
+  const isBrowserProc = proc.name && (proc.name.toLowerCase().includes('chrome') || proc.name.toLowerCase().includes('edge') || proc.name.toLowerCase().includes('whale') || proc.name.toLowerCase().includes('brave'));
+  if (isBrowserProc && proc.openTabs && proc.openTabs.length > 0) {
+    const sectionTitle = isEn ? `📑 Detected Browser Tabs (${proc.openTabs.length}):` : `📑 감지된 브라우저 탭 (${proc.openTabs.length}개):`;
+    const maxTabsToShow = 6;
+    const tabItems = proc.openTabs.slice(0, maxTabsToShow).map((tabTitle, idx) => {
+      let icon = '📄';
+      const lowTitle = (tabTitle || '').toLowerCase();
+      if (lowTitle.includes('youtube')) icon = '📺';
+      else if (lowTitle.includes('google')) icon = '🔍';
+      else if (lowTitle.includes('naver')) icon = '🟢';
+      else if (lowTitle.includes('github')) icon = '🐙';
+
+      return `
+        <div class="ptip-tab-item">
+          <span class="ptip-tab-num">${idx + 1}.</span>
+          <span style="font-size:10px; margin-right:3px;">${icon}</span>
+          <span class="ptip-tab-text" title="${escapeHtml(tabTitle)}">${escapeHtml(tabTitle)}</span>
+        </div>
+      `;
+    }).join('');
+
+    const extraNote = proc.openTabs.length > maxTabsToShow
+      ? `<div style="font-size:9px; color:#64748b; margin-top:2px;">+ ${proc.openTabs.length - maxTabsToShow}개 탭 추가 실행 중</div>`
+      : '';
+
+    tabsSectionHtml = `
+      <div class="ptip-tabs-section">
+        <div class="ptip-tabs-title">${sectionTitle}</div>
+        ${tabItems}
+        ${extraNote}
+      </div>
+    `;
+  } else if (proc.tabTitle) {
+    const sectionTitle = isEn ? '📑 Active Tab Title:' : '📑 활성 탭 제목:';
+    tabsSectionHtml = `
+      <div class="ptip-tabs-section">
+        <div class="ptip-tabs-title">${sectionTitle}</div>
+        <div class="ptip-tab-item">
+          <span style="font-size:10px; margin-right:3px;">📄</span>
+          <span class="ptip-tab-text" title="${escapeHtml(proc.tabTitle)}">${escapeHtml(proc.tabTitle)}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  // Stats & Path
+  const statsLabel = isEn ? 'Usage:' : '점유율:';
+  const pathLabel = isEn ? 'Path:' : '실행 경로:';
+  const pathVal = proc.path ? escapeHtml(proc.path) : (isEn ? 'System Default' : '시스템 기본');
+
+  return `
+    <div class="ptip-header">
+      <span class="ptip-name">[${escapeHtml(proc.name)}]</span>
+      <span class="ptip-pid">PID: ${proc.pid}</span>
+      ${roleTagHtml}
+    </div>
+    ${bannerHtml}
+    ${tabsSectionHtml}
+    <div class="ptip-stats">
+      <span>${statsLabel} CPU <strong>${proc.cpu}%</strong> · RAM <strong>${proc.mem} MB</strong></span>
+    </div>
+    <div class="ptip-path">${pathLabel} ${pathVal}</div>
+  `;
+}
+
+function showProcTooltip(proc, targetRow) {
+  if (!procTooltipPopover || !proc || !targetRow) return;
+  currentHoveredPid = proc.pid;
+  procTooltipPopover.innerHTML = buildProcTooltipHtml(proc);
+  procTooltipPopover.style.display = 'block';
+
+  // Position calculation relative to viewport
+  const rowRect = targetRow.getBoundingClientRect();
+  const popoverHeight = procTooltipPopover.offsetHeight || 150;
+
+  // Horizontal position: center within 480px flyout drawer
+  procTooltipPopover.style.left = '20px';
+  procTooltipPopover.style.width = '440px';
+
+  // Position above the hovered row, clamped to stay fully inside viewport
+  let topPos = rowRect.top - popoverHeight - 8;
+  if (topPos < 10) {
+    // If overflowing above, place below row if room permits
+    if (rowRect.bottom + popoverHeight + 8 < window.innerHeight) {
+      topPos = rowRect.bottom + 8;
+    } else {
+      topPos = Math.max(10, rowRect.top - popoverHeight - 8);
+    }
+  }
+
+  procTooltipPopover.style.top = `${topPos}px`;
+  procTooltipPopover.style.opacity = '1';
+}
+
+function updateProcTooltipIfHovered(proc) {
+  if (!procTooltipPopover || currentHoveredPid !== proc.pid) return;
+  procTooltipPopover.innerHTML = buildProcTooltipHtml(proc);
+}
+
+function hideProcTooltip() {
+  currentHoveredPid = null;
+  if (!procTooltipPopover) return;
+  procTooltipPopover.style.opacity = '0';
+  setTimeout(() => {
+    if (currentHoveredPid === null) {
+      procTooltipPopover.style.display = 'none';
+    }
+  }, 120);
+}
+
+// Render the 10 rows with in-place stability & protection badges
 function renderProcessListTable() {
   procListTbody.innerHTML = '';
   const top10 = displayedProcesses.slice(0, 10);
@@ -367,41 +542,46 @@ function renderProcessListTable() {
     let badgeHtml = '';
     if (proc.roleShort) {
       const badgeClass = proc.roleShort === '탭' ? 'badge-tab' : (proc.roleShort === 'GPU' ? 'badge-gpu' : '');
-      badgeHtml = `<span class="proc-role-badge ${badgeClass}" title="${proc.role}">${proc.roleShort}</span>`;
+      badgeHtml = `<span class="proc-role-badge ${badgeClass}">${escapeHtml(proc.roleShort)}</span>`;
     }
 
     let tabPreviewHtml = '';
-    let tabDetails = '';
     if (proc.tabTitle) {
-      tabPreviewHtml = `<span class="proc-tab-preview" title="${proc.tabTitle}">${proc.tabTitle}</span>`;
-      tabDetails = `\n📑 현재 탭 제목: "${proc.tabTitle}"`;
-    } else if (proc.roleShort === '탭' && proc.openTabs && proc.openTabs.length > 0) {
-      tabDetails = `\n📑 감지된 브라우저 탭:\n` + proc.openTabs.map((t, idx) => `  ${idx + 1}. ${t}`).join('\n');
+      tabPreviewHtml = `<span class="proc-tab-preview">${escapeHtml(proc.tabTitle)}</span>`;
     }
 
-    const terminateNote = proc.isSub 
-      ? '💡 종료 시 해당 서브 탭/서비스만 닫히며 전체 앱은 유지됩니다.' 
-      : '⚠️ 메인 프로세스입니다. 종료 시 프로그램 전체가 닫힙니다.';
-    const procTooltip = `[${proc.name}] PID: ${proc.pid}\n` +
-      (proc.role ? `구동 기능: ${proc.role}` : '') +
-      tabDetails + '\n' +
-      (proc.path ? `실행 경로: ${proc.path}\n` : '') +
-      `점유율: CPU ${proc.cpu}%, RAM ${proc.mem} MB\n` +
-      terminateNote;
-    tr.title = procTooltip;
-
+    const isProtected = !!proc.isProtected;
     const killText = typeof window.t === 'function' ? window.t('killBtn') : '종료';
+    const protectedText = typeof window.t === 'function' ? window.t('protectedBtn') : '보호됨';
+
+    let actionBtnHtml = '';
+    if (isProtected) {
+      actionBtnHtml = `<button class="kill-btn btn-protected" data-pid="${proc.pid}" disabled>🔒 ${protectedText}</button>`;
+    } else {
+      actionBtnHtml = `<button class="kill-btn" data-pid="${proc.pid}">${killText}</button>`;
+    }
+
     tr.innerHTML = `
-      <td class="proc-name" title="${procTooltip}">
-        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${proc.name}</span>${badgeHtml}${tabPreviewHtml}
+      <td class="proc-name">
+        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(proc.name)}</span>${badgeHtml}${tabPreviewHtml}
       </td>
       <td class="proc-pid-cell">${proc.pid}</td>
       <td class="proc-cpu">${proc.cpu}%</td>
       <td class="proc-mem">${proc.mem} MB</td>
       <td style="text-align: right; padding-right: 6px;">
-        <button class="kill-btn" data-pid="${proc.pid}" title="${killText}">${killText}</button>
+        ${actionBtnHtml}
       </td>
     `;
+
+    // Row hover for flicker-free custom rich tooltip
+    tr.addEventListener('mouseenter', () => {
+      showProcTooltip(proc, tr);
+    });
+    tr.addEventListener('mouseleave', (e) => {
+      if (!e.relatedTarget || !e.relatedTarget.closest || !e.relatedTarget.closest('#proc-list tr')) {
+        hideProcTooltip();
+      }
+    });
 
     // Row selection on click
     tr.addEventListener('click', (e) => {
@@ -416,8 +596,8 @@ function renderProcessListTable() {
     procListTbody.appendChild(tr);
   });
 
-  // Attach kill click handlers
-  procListTbody.querySelectorAll('.kill-btn').forEach(btn => {
+  // Attach kill click handlers (only for non-protected buttons)
+  procListTbody.querySelectorAll('.kill-btn:not(.btn-protected)').forEach(btn => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       const pid = parseInt(btn.getAttribute('data-pid'), 10);
@@ -449,7 +629,14 @@ function renderProcessListTable() {
   }
 }
 
-// Update process values in place WITHOUT re-sorting rows!
+// Table mouseleave listener to cleanly dismiss tooltip
+if (procListTbody) {
+  procListTbody.addEventListener('mouseleave', () => {
+    hideProcTooltip();
+  });
+}
+
+// Update process values in place WITHOUT re-sorting rows or flickering!
 function handleIncomingProcesses(newList) {
   if (!isTableInitialized || displayedProcesses.length === 0) {
     // Initial sort
@@ -474,6 +661,8 @@ function handleIncomingProcesses(newList) {
       if (updated.roleShort) p.roleShort = updated.roleShort;
       if (updated.path) p.path = updated.path;
       if (updated.isSub !== undefined) p.isSub = updated.isSub;
+      if (updated.isProtected !== undefined) p.isProtected = updated.isProtected;
+      if (updated.protectReason !== undefined) p.protectReason = updated.protectReason;
 
       if (updated.tabTitle !== undefined) p.tabTitle = updated.tabTitle;
       if (updated.openTabs !== undefined) p.openTabs = updated.openTabs;
@@ -486,36 +675,15 @@ function handleIncomingProcesses(newList) {
         if (cpuCell) cpuCell.textContent = `${p.cpu}%`;
         if (memCell) memCell.textContent = `${p.mem} MB`;
 
-        let tabDetails = '';
-        if (p.tabTitle) {
-          tabDetails = `\n📑 현재 탭 제목: "${p.tabTitle}"`;
-        } else if (p.roleShort === '탭' && p.openTabs && p.openTabs.length > 0) {
-          tabDetails = `\n📑 감지된 브라우저 탭:\n` + p.openTabs.map((t, i) => `  ${i + 1}. ${t}`).join('\n');
-        }
-
-        const terminateNote = p.isSub 
-          ? '💡 종료 시 해당 서브 탭/서비스만 닫히며 전체 앱은 유지됩니다.' 
-          : '⚠️ 메인 프로세스입니다. 종료 시 프로그램 전체가 닫힙니다.';
-        const procTooltip = `[${p.name}] PID: ${p.pid}\n` +
-          (p.role ? `구동 기능: ${p.role}` : '') +
-          tabDetails + '\n' +
-          (p.path ? `실행 경로: ${p.path}\n` : '') +
-          `점유율: CPU ${p.cpu}%, RAM ${p.mem} MB\n` +
-          terminateNote;
-        row.title = procTooltip;
-
         const nameCell = row.querySelector('.proc-name');
         if (nameCell) {
-          nameCell.title = procTooltip;
           let prev = nameCell.querySelector('.proc-tab-preview');
           if (p.tabTitle) {
             if (prev) {
               prev.textContent = p.tabTitle;
-              prev.title = p.tabTitle;
             } else {
               const span = document.createElement('span');
               span.className = 'proc-tab-preview';
-              span.title = p.tabTitle;
               span.textContent = p.tabTitle;
               nameCell.appendChild(span);
             }
@@ -523,6 +691,11 @@ function handleIncomingProcesses(newList) {
             prev.remove();
           }
         }
+      }
+
+      // If this row is currently hovered by user, update custom tooltip smoothly in place!
+      if (currentHoveredPid === p.pid) {
+        updateProcTooltipIfHovered(p);
       }
     } else {
       // Process exited, replace with next available from newList
@@ -923,6 +1096,7 @@ function toggleFlyout(forcedState) {
     }, 40);
   } else {
     appContainer.classList.remove('flyout-open');
+    hideProcTooltip();
   }
 
   if (window.api && forcedState === undefined) {
