@@ -367,12 +367,16 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
   }
   const x = (config.taskbarX !== null && config.taskbarX !== undefined) ? config.taskbarX : defaultX;
 
+  // The taskbar pill bar is strictly anchored in the taskbar:
+  const pillY = taskbarY + Math.floor((taskbarHeight - pillHeight) / 2);
+
   if (forFlyout) {
-    const y = taskbarY - flyoutHeight + taskbarHeight;
+    // Flyout drawer opens upward; the bottom of the window is anchored at (pillY + pillHeight),
+    // guaranteeing that the taskbar pill NEVER shifts horizontally or vertically when opening/closing!
+    const y = (pillY + pillHeight) - flyoutHeight;
     return { x, y, width: pillWidth, height: flyoutHeight };
   } else {
-    const y = taskbarY + Math.floor((taskbarHeight - pillHeight) / 2);
-    return { x, y, width: pillWidth, height: pillHeight };
+    return { x, y: pillY, width: pillWidth, height: pillHeight };
   }
 }
 
@@ -902,24 +906,7 @@ function debouncedSaveConfig() {
 }
 
 ipcMain.on('nudge-taskbar-x', (event, deltaX) => {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  const currentBounds = mainWindow.getBounds();
-  const primaryDisplay = screen.getPrimaryDisplay();
-  const bounds = primaryDisplay.bounds;
-  const pillWidth = PILL_WIDTH;
-  
-  let newX = currentBounds.x + deltaX;
-  newX = Math.max(0, Math.min(bounds.width - pillWidth, newX));
-  
-  config.taskbarX = newX;
-  debouncedSaveConfig();
-  
-  mainWindow.setBounds({
-    x: newX,
-    y: currentBounds.y,
-    width: currentBounds.width,
-    height: currentBounds.height
-  });
+  // Disabled: Toolbar is permanently fixed and docked next to the tray
 });
 
 ipcMain.on('update-taskbar-x', (event, newX) => {

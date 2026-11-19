@@ -941,7 +941,7 @@ const pillBar = document.getElementById('pill-bar');
 if (pillBar) {
   pillBar.addEventListener('click', (e) => {
     if (isDraggingChip) return;
-    if (!e.defaultPrevented && !e.target.closest('.drag-handle')) {
+    if (!e.defaultPrevented) {
       toggleFlyout();
     }
   });
@@ -1122,20 +1122,6 @@ window.addEventListener('keydown', (e) => {
       c.classList.add('ctrl-draggable');
     });
 
-    // Micro-adjust toolbar X position on taskbar
-    if (e.key === 'ArrowLeft') {
-      const step = e.shiftKey ? -25 : -5;
-      if (window.api && window.api.nudgeTaskbarX) {
-        window.api.nudgeTaskbarX(step);
-      }
-      e.preventDefault();
-    } else if (e.key === 'ArrowRight') {
-      const step = e.shiftKey ? 25 : 5;
-      if (window.api && window.api.nudgeTaskbarX) {
-        window.api.nudgeTaskbarX(step);
-      }
-      e.preventDefault();
-    }
   }
 });
 
@@ -1146,49 +1132,6 @@ window.addEventListener('keyup', (e) => {
     });
   }
 });
-
-// Drag handle to slide toolbar horizontally across taskbar
-const dragHandle = document.getElementById('drag-handle');
-if (dragHandle) {
-  let isMovingToolbar = false;
-  let startMouseX = 0;
-
-  dragHandle.addEventListener('pointerdown', (e) => {
-    isMovingToolbar = true;
-    startMouseX = e.screenX;
-    try { dragHandle.setPointerCapture(e.pointerId); } catch (err) {}
-    dragHandle.style.cursor = 'grabbing';
-    e.preventDefault();
-    e.stopPropagation();
-  });
-
-  dragHandle.addEventListener('pointermove', (e) => {
-    if (!isMovingToolbar) return;
-    const deltaX = e.screenX - startMouseX;
-    if (Math.abs(deltaX) >= 2) {
-      if (window.api && window.api.nudgeTaskbarX) {
-        window.api.nudgeTaskbarX(deltaX);
-      }
-      startMouseX = e.screenX;
-    }
-  });
-
-  const stopToolbarMove = (e) => {
-    if (isMovingToolbar) {
-      isMovingToolbar = false;
-      dragHandle.style.cursor = 'ew-resize';
-      try { dragHandle.releasePointerCapture(e.pointerId); } catch (err) {}
-    }
-  };
-
-  dragHandle.addEventListener('pointerup', stopToolbarMove);
-  dragHandle.addEventListener('pointercancel', stopToolbarMove);
-
-  dragHandle.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-  });
-}
 
 // Drag and drop events for chips
 document.querySelectorAll('.metric-chip').forEach(chip => {

@@ -481,12 +481,8 @@ body.mode-taskbar .app-container {
 }
 
 body.mode-taskbar .app-container.flyout-open .pill-bar {
-  border-bottom-left-radius: var(--radius-pill);
-  border-bottom-right-radius: var(--radius-pill);
-  border-top-left-radius: 6px;
-  border-top-right-radius: 6px;
-  border-top-color: transparent;
-  border-bottom-color: var(--border-glass);
+  border: none !important;
+  border-radius: 0 !important;
 }
 
 .pill-bar:hover {
@@ -628,21 +624,11 @@ body.bg-light .pill-bar .ring-net {
 }
 
 body.mode-taskbar .drag-handle {
-  display: flex !important;
-  align-items: center;
-  justify-content: center;
-  opacity: 0.35;
-  cursor: ew-resize !important;
-  padding: 0 4px;
-  transition: opacity 0.2s ease, color 0.2s ease;
-  -webkit-app-region: no-drag !important;
-  user-select: none;
-  touch-action: none;
+  display: none !important;
 }
 
 body.mode-taskbar .drag-handle:hover {
-  opacity: 0.95;
-  color: var(--accent-primary);
+  display: none !important;
 }
 
 body.mode-taskbar .metric-chip {
@@ -662,30 +648,9 @@ body.mode-taskbar .metric-chip:active {
   background: rgba(255, 255, 255, 0.14) !important;
 }
 
-/* Drag Handle */
+/* Drag Handle - Hidden for solid native taskbar docking */
 .drag-handle {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-sub);
-  cursor: ew-resize !important;
-  padding: 4px;
-  opacity: 0.6;
-  transition: opacity 0.2s, color 0.2s;
-  -webkit-app-region: no-drag !important;
-  user-select: none;
-  touch-action: none;
-}
-
-.drag-handle:hover {
-  opacity: 1;
-  color: var(--accent-primary);
-}
-
-.drag-handle:active {
-  cursor: grabbing !important;
-  color: var(--accent-primary);
-  opacity: 1;
+  display: none !important;
 }
 
 /* Metric Chips */
@@ -897,6 +862,9 @@ body.mode-taskbar .metric-chip:active {
   display: none;
   flex-direction: column;
   flex: 1;
+  width: 100%;
+  max-width: 480px;
+  box-sizing: border-box;
   padding: 8px 12px;
   background: #1e2029; /* Solid, rich dark background */
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -911,6 +879,9 @@ body.mode-taskbar .metric-chip:active {
 body.mode-taskbar .flyout-drawer {
   margin-top: 0;
   margin-bottom: 0;
+  width: 100%;
+  max-width: 480px;
+  box-sizing: border-box;
   border-bottom: none;
   border-radius: 18px 18px 6px 6px;
   box-shadow: none !important;
