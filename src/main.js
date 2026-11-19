@@ -31,14 +31,19 @@ if (!fs.existsSync(customUserData)) {
 }
 app.setPath('userData', customUserData);
 
+function logDebug(msg) {
+  try {
+    const logPath = path.join(customUserData, 'pulsedock.log');
+    fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${msg}\n`);
+  } catch (e) {}
+}
+
 // Prevent Chromium shader disk cache conflict errors on Windows
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 
 // Single Instance Lock: Prevents duplicate process conflicts
 const gotTheLock = app.requestSingleInstanceLock();
-try {
-  fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), new Date().toISOString() + ' started, lock=' + gotTheLock + '\n');
-} catch (e) {}
+logDebug(`started, lock=${gotTheLock}, pid=${process.pid}`);
 
 if (!gotTheLock) {
   app.quit();
@@ -46,10 +51,15 @@ if (!gotTheLock) {
 }
 
 app.on('second-instance', () => {
-  if (mainWindow) {
+  logDebug('second-instance triggered: restoring and displaying PulseDock');
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    isFullscreenActive = false;
+    mainWindow.setBounds(getTargetBounds(false));
     if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
+    mainWindow.showInactive();
+    mainWindow.setAlwaysOnTop(true, 'screen-saver');
+  } else {
+    createWindow();
   }
 });
 
@@ -367,26 +377,26 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
 }
 
 process.on('uncaughtException', (err) => {
-  try { fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'uncaughtException: ' + err.stack + '\n'); } catch (e) {}
+  logDebug('uncaughtException: ' + (err ? err.stack || err : ''));
 });
 
 app.on('will-quit', () => {
   if (fullscreenWatcherProcess) {
     try { fullscreenWatcherProcess.kill(); } catch (e) {}
   }
-  try { fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'will-quit\n'); } catch (e) {}
+  logDebug('will-quit');
 });
 
 app.on('before-quit', (e) => {
-  try { fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'before-quit\n'); } catch (e) {}
+  logDebug('before-quit');
 });
 
 app.on('quit', (e, exitCode) => {
-  try { fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'quit exitCode=' + exitCode + '\n'); } catch (e) {}
+  logDebug('quit exitCode=' + exitCode);
 });
 
 process.on('exit', (code) => {
-  try { fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'process.exit code=' + code + '\n'); } catch (e) {}
+  logDebug('process.exit code=' + code);
 });
 
 let fullscreenWatcherProcess = null;
@@ -475,7 +485,7 @@ function startFullscreenWatcher() {
 function onFullscreenEnter() {
   if (isFullscreenActive) return;
   isFullscreenActive = true;
-  try { fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'onFullscreenEnter: hiding wStat\n'); } catch (e) {}
+  logDebug('onFullscreenEnter: hiding PulseDock');
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (isFlyoutOpen) closeFlyout();
     mainWindow.hide();
@@ -485,7 +495,7 @@ function onFullscreenEnter() {
 function onFullscreenExit() {
   if (!isFullscreenActive) return;
   isFullscreenActive = false;
-  try { fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'onFullscreenExit: restoring wStat\n'); } catch (e) {}
+  logDebug('onFullscreenExit: restoring PulseDock');
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.showInactive();
     mainWindow.setAlwaysOnTop(true, 'screen-saver');
@@ -494,9 +504,9 @@ function onFullscreenExit() {
 
 function createWindow() {
   try {
-    fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'createWindow start\n');
+    logDebug('createWindow start');
     const bounds = getTargetBounds(false);
-    fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'bounds: ' + JSON.stringify(bounds) + '\n');
+    logDebug('bounds: ' + JSON.stringify(bounds));
 
     const icoPath = path.join(__dirname, '..', 'icon.ico');
     const pngPath = path.join(__dirname, '..', 'icon.png');
@@ -523,26 +533,26 @@ function createWindow() {
         nodeIntegration: false
       }
     });
-    fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'BrowserWindow created\n');
+    logDebug('BrowserWindow created');
 
     mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-    fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'loadFile called\n');
+    logDebug('loadFile called');
 
     mainWindow.webContents.on('did-fail-load', (e, code, desc) => {
-      fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'did-fail-load: ' + desc + '\n');
+      logDebug('did-fail-load: ' + desc);
     });
     mainWindow.webContents.on('render-process-gone', (e, details) => {
-      fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'render-process-gone: ' + JSON.stringify(details) + '\n');
+      logDebug('render-process-gone: ' + JSON.stringify(details));
     });
     mainWindow.webContents.on('console-message', (e, level, message, line, sourceId) => {
-      fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'console: ' + message + ' (' + line + ')\n');
+      logDebug('console: ' + message + ' (' + line + ')');
     });
 
     // Immediately show inactive on launch so it renders above taskbar without stealing focus
     mainWindow.once('ready-to-show', () => {
       mainWindow.showInactive();
       mainWindow.setAlwaysOnTop(true, 'screen-saver');
-      fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'mainWindow shown via ready-to-show\n');
+      logDebug('mainWindow shown via ready-to-show');
     });
 
     // Fallback ensure visible
@@ -550,7 +560,7 @@ function createWindow() {
       if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
         mainWindow.showInactive();
         mainWindow.setAlwaysOnTop(true, 'screen-saver');
-        fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'mainWindow shown via fallback timer\n');
+        logDebug('mainWindow shown via fallback timer');
       }
     }, 400);
 
@@ -573,15 +583,15 @@ function createWindow() {
     }, 400);
 
     mainWindow.on('closed', () => {
-      fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'mainWindow closed\n');
+      logDebug('mainWindow closed');
     });
 
     createTray();
     syncAutoStartState();
     startFullscreenWatcher();
-    fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'createTray and fullscreen watcher finished\n');
+    logDebug('createTray and fullscreen watcher finished');
   } catch (err) {
-    fs.appendFileSync(path.join(__dirname, '..', 'debug.log'), 'createWindow error: ' + err.stack + '\n');
+    logDebug('createWindow error: ' + (err ? err.stack || err : ''));
   }
 }
 

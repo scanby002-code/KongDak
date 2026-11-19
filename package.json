@@ -46,6 +46,9 @@
     "extraFiles": [
       "fullscreen_watcher.exe"
     ],
+    "extraResources": [
+      "fullscreen_watcher.exe"
+    ],
     "win": {
       "target": [
         {
