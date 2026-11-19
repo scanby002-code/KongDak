@@ -1153,16 +1153,19 @@ if (dragHandle) {
   let isMovingToolbar = false;
   let startMouseX = 0;
 
-  dragHandle.addEventListener('mousedown', (e) => {
+  dragHandle.addEventListener('pointerdown', (e) => {
     isMovingToolbar = true;
     startMouseX = e.screenX;
+    try { dragHandle.setPointerCapture(e.pointerId); } catch (err) {}
+    dragHandle.style.cursor = 'grabbing';
     e.preventDefault();
+    e.stopPropagation();
   });
 
-  window.addEventListener('mousemove', (e) => {
+  dragHandle.addEventListener('pointermove', (e) => {
     if (!isMovingToolbar) return;
     const deltaX = e.screenX - startMouseX;
-    if (Math.abs(deltaX) >= 4) {
+    if (Math.abs(deltaX) >= 2) {
       if (window.api && window.api.nudgeTaskbarX) {
         window.api.nudgeTaskbarX(deltaX);
       }
@@ -1170,8 +1173,20 @@ if (dragHandle) {
     }
   });
 
-  window.addEventListener('mouseup', () => {
-    isMovingToolbar = false;
+  const stopToolbarMove = (e) => {
+    if (isMovingToolbar) {
+      isMovingToolbar = false;
+      dragHandle.style.cursor = 'ew-resize';
+      try { dragHandle.releasePointerCapture(e.pointerId); } catch (err) {}
+    }
+  };
+
+  dragHandle.addEventListener('pointerup', stopToolbarMove);
+  dragHandle.addEventListener('pointercancel', stopToolbarMove);
+
+  dragHandle.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
   });
 }
 

@@ -632,9 +632,12 @@ body.mode-taskbar .drag-handle {
   align-items: center;
   justify-content: center;
   opacity: 0.35;
-  cursor: ew-resize;
+  cursor: ew-resize !important;
   padding: 0 4px;
   transition: opacity 0.2s ease, color 0.2s ease;
+  -webkit-app-region: no-drag !important;
+  user-select: none;
+  touch-action: none;
 }
 
 body.mode-taskbar .drag-handle:hover {
@@ -665,16 +668,24 @@ body.mode-taskbar .metric-chip:active {
   align-items: center;
   justify-content: center;
   color: var(--text-sub);
-  cursor: grab;
+  cursor: ew-resize !important;
   padding: 4px;
   opacity: 0.6;
   transition: opacity 0.2s, color 0.2s;
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag !important;
+  user-select: none;
+  touch-action: none;
 }
 
 .drag-handle:hover {
   opacity: 1;
   color: var(--accent-primary);
+}
+
+.drag-handle:active {
+  cursor: grabbing !important;
+  color: var(--accent-primary);
+  opacity: 1;
 }
 
 /* Metric Chips */
@@ -771,9 +782,10 @@ body.mode-taskbar .metric-chip:active {
 
 /* Network Speeds */
 .net-chip {
-  min-width: 66px;
-  width: auto;
-  padding: 3px 7px;
+  width: 74px;
+  min-width: 74px;
+  max-width: 74px;
+  padding: 3px 6px;
   gap: 5px;
   box-sizing: border-box;
   flex-shrink: 0;
@@ -801,6 +813,7 @@ body.mode-taskbar .metric-chip:active {
   display: flex;
   flex-direction: column;
   gap: 1.5px;
+  width: 51px;
   flex-shrink: 0;
 }
 
@@ -808,7 +821,8 @@ body.mode-taskbar .metric-chip:active {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 3.5px;
+  gap: 3px;
+  width: 100%;
   font-size: 9.5px;
   font-weight: 600;
   line-height: 1.1;
@@ -831,6 +845,7 @@ body.mode-taskbar .metric-chip:active {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
   white-space: nowrap;
+  letter-spacing: -0.2px;
 }
 
 .speed-row.up .arrow { color: #60a5fa; }
@@ -840,6 +855,7 @@ body.mode-taskbar .metric-chip:active {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
   white-space: nowrap;
+  letter-spacing: -0.2px;
 }
 
 /* Expand/Collapse Chevron Button */

@@ -893,8 +893,16 @@ ipcMain.handle('get-config', () => {
   return config;
 });
 
+let saveConfigTimer = null;
+function debouncedSaveConfig() {
+  if (saveConfigTimer) clearTimeout(saveConfigTimer);
+  saveConfigTimer = setTimeout(() => {
+    saveConfig();
+  }, 400);
+}
+
 ipcMain.on('nudge-taskbar-x', (event, deltaX) => {
-  if (!mainWindow) return;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
   const currentBounds = mainWindow.getBounds();
   const primaryDisplay = screen.getPrimaryDisplay();
   const bounds = primaryDisplay.bounds;
@@ -904,9 +912,14 @@ ipcMain.on('nudge-taskbar-x', (event, deltaX) => {
   newX = Math.max(0, Math.min(bounds.width - pillWidth, newX));
   
   config.taskbarX = newX;
-  saveConfig();
+  debouncedSaveConfig();
   
-  mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
+  mainWindow.setBounds({
+    x: newX,
+    y: currentBounds.y,
+    width: currentBounds.width,
+    height: currentBounds.height
+  });
 });
 
 ipcMain.on('update-taskbar-x', (event, newX) => {
