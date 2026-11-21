@@ -72,6 +72,7 @@ app.on('second-instance', () => {
 });
 
 let mainWindow = null;
+let isFullscreenActive = false; // updateGpuMetrics 등에서 일찍 참조하므로 파일 상단에서 선언
 let tray = null;
 let isFlyoutOpen = false;
 let lastFlyoutOpenedTime = 0;
@@ -276,9 +277,12 @@ function initGpuStaticInfo() {
 initGpuStaticInfo();
 
 function updateGpuMetrics() {
-  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() || isFullscreenActive) {
+  const visible = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible();
+  if (!visible || isFullscreenActive) {
+    logDebug(`updateGpuMetrics skipped: visible=${visible}, fullscreen=${isFullscreenActive}`);
     return;
   }
+  logDebug('updateGpuMetrics: executing nvidia-smi');
   execFile('nvidia-smi', ['--query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'], { windowsHide: true }, (err, stdout) => {
     if (!err && stdout) {
       const parts = stdout.trim().split(',');
@@ -547,7 +551,6 @@ process.on('exit', (code) => {
 });
 
 let fullscreenWatcherProcess = null;
-let isFullscreenActive = false;
 let lastNetBytes = null;
 let cachedNetRxSec = 0;
 let cachedNetTxSec = 0;
@@ -768,16 +771,47 @@ function createWindow() {
   }
 }
 
+function getAssetPath(filename) {
+  if (process.resourcesPath) {
+    const resPath = path.join(process.resourcesPath, filename);
+    if (fs.existsSync(resPath)) return resPath;
+  }
+  const appRootPath = path.join(__dirname, '..', filename);
+  if (fs.existsSync(appRootPath)) return appRootPath;
+  return path.join(__dirname, filename);
+}
+
 function createTray() {
+  if (tray) return;
   try {
-    const trayIcoPath = path.join(__dirname, '..', 'tray-icon.ico');
-    const trayPngPath = path.join(__dirname, '..', 'tray-icon.png');
-    const icoPath = path.join(__dirname, '..', 'icon.ico');
-    const pngPath = path.join(__dirname, '..', 'icon.png');
-    const targetPath = fs.existsSync(trayIcoPath) ? trayIcoPath : (fs.existsSync(trayPngPath) ? trayPngPath : (fs.existsSync(icoPath) ? icoPath : pngPath));
-    const icon = nativeImage.createFromPath(targetPath);
+    const trayIcoPath = getAssetPath('tray-icon.ico');
+    const trayPngPath = getAssetPath('tray-icon.png');
+    const icoPath = getAssetPath('icon.ico');
+    const pngPath = getAssetPath('icon.png');
+    
+    let targetPath = null;
+    if (fs.existsSync(trayIcoPath)) targetPath = trayIcoPath;
+    else if (fs.existsSync(trayPngPath)) targetPath = trayPngPath;
+    else if (fs.existsSync(icoPath)) targetPath = icoPath;
+    else if (fs.existsSync(pngPath)) targetPath = pngPath;
+
+    logDebug(`createTray targetPath: ${targetPath}`);
+    let icon = null;
+    if (targetPath) {
+      icon = nativeImage.createFromPath(targetPath);
+    }
+    if (!icon || icon.isEmpty()) {
+      const buf = createDefaultTrayIconBuffer();
+      icon = nativeImage.createFromBuffer(buf, { width: 16, height: 16 });
+    } else {
+      const size = icon.getSize();
+      if (size.width > 32 || size.height > 32) {
+        icon = icon.resize({ width: 32, height: 32, quality: 'best' });
+      }
+    }
+
     tray = new Tray(icon);
-    tray.setToolTip('PulseDock - 실시간 시스템 상태 툴바');
+    tray.setToolTip(config.lang === 'en' ? 'PulseDock - Windows Hardware Monitor' : 'PulseDock - 실시간 시스템 상태 툴바');
 
     const updateContextMenu = () => {
       const isEn = config.lang === 'en';
@@ -877,7 +911,18 @@ function createTray() {
         {
           label: isEn ? 'Quit PulseDock' : 'PulseDock 종료 (Quit)',
           click: () => {
+            logDebug('Quit PulseDock clicked from tray menu');
             app.isQuitting = true;
+            if (tray) {
+              try { tray.destroy(); } catch (_) {}
+              tray = null;
+            }
+            if (fullscreenWatcherProcess) {
+              try {
+                sendWatcherCommand('QUIT');
+                fullscreenWatcherProcess.kill();
+              } catch (_) {}
+            }
             app.quit();
           }
         }
@@ -898,7 +943,11 @@ function createTray() {
       }
     });
   } catch (err) {
-    console.error('Tray creation skipped:', err);
+    logDebug('createTray error: ' + (err ? err.message || err : ''));
+    console.error('Tray creation error:', err);
+    setTimeout(() => {
+      if (!tray) createTray();
+    }, 2000);
   }
 }
 

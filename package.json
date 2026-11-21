@@ -47,7 +47,11 @@
       "fullscreen_watcher.exe"
     ],
     "extraResources": [
-      "fullscreen_watcher.exe"
+      "fullscreen_watcher.exe",
+      "tray-icon.ico",
+      "tray-icon.png",
+      "icon.ico",
+      "icon.png"
     ],
     "win": {
       "target": [
