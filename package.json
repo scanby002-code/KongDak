@@ -20,9 +20,7 @@
   ],
   "author": "PulseDock Team",
   "license": "MIT",
-  "dependencies": {
-    "systeminformation": "^5.23.6"
-  },
+  "dependencies": {},
   "devDependencies": {
     "electron": "^45.3.3",
     "electron-builder": "^26.18.0"

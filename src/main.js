@@ -4,7 +4,6 @@ const fs = require('fs');
 const os = require('os');
 const net = require('net');
 const { exec, spawn, execFile } = require('child_process');
-const si = require('systeminformation');
 
 // App identity & clean custom data directory
 app.setName('PulseDock');
@@ -92,8 +91,10 @@ function setFlyoutState(open) {
   if (isFlyoutOpen) {
     lastFlyoutOpenedTime = Date.now();
     sendWatcherCommand('TABS_ON');
+    sendWatcherCommand('PROCS_ON');
   } else {
     sendWatcherCommand('TABS_OFF');
+    sendWatcherCommand('PROCS_OFF');
   }
   if (mainWindow && !mainWindow.isDestroyed()) {
     const curBounds = mainWindow.getBounds();
@@ -217,15 +218,10 @@ function setAutoStart(enable) {
 
 function syncAutoStartState() {
   if (process.platform === 'win32') {
-    exec('reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "PulseDock"', (err, stdout) => {
-      const regExists = !err && stdout && stdout.includes('PulseDock');
-      if (regExists) {
-        config.autoStart = true;
-      } else if (config.autoStart) {
-        setAutoStart(true);
-        return;
-      } else {
-        config.autoStart = false;
+    try {
+      const settings = app.getLoginItemSettings();
+      if (typeof settings.openAtLogin === 'boolean') {
+        config.autoStart = settings.openAtLogin;
       }
       saveConfig();
       if (tray && typeof updateContextMenu === 'function') {
@@ -234,7 +230,7 @@ function syncAutoStartState() {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('auto-start-changed', config.autoStart);
       }
-    });
+    } catch (e) {}
   }
 }
 
@@ -245,74 +241,29 @@ let cachedCpuInfo = {
   cores: '6 코어 / 12 스레드'
 };
 
-async function updateCpuStaticInfo() {
+function updateCpuStaticInfo() {
   try {
-    const c = await si.cpu();
-    if (c) {
-      let brand = c.brand || '12th Gen Intel Core i5-12400F';
-      if (!brand.startsWith('12th Gen') && brand.includes('i5-12400F')) {
-        brand = '12th Gen Intel(R) Core(TM) i5-12400F';
-      }
+    const cpus = os.cpus();
+    if (cpus && cpus.length > 0) {
+      const first = cpus[0];
+      let brand = (first.model || 'Unknown CPU').trim();
       cachedCpuInfo.brand = brand;
-      cachedCpuInfo.speed = c.speed ? `${c.speed} GHz` : '2.50 GHz';
-      cachedCpuInfo.cores = `${c.physicalCores || 6} 코어 / ${c.cores || 12} 스레드`;
+      cachedCpuInfo.speed = first.speed ? `${(first.speed / 1000).toFixed(2)} GHz` : '2.50 GHz';
+      cachedCpuInfo.cores = `${cpus.length} 스레드`;
     }
   } catch (e) {}
 }
 updateCpuStaticInfo();
 
 let cachedGpu = {
-  model: 'NVIDIA GeForce RTX 2060 (12 GB)',
+  model: '--',
   usage: 0,
   temp: null,
-  memUsedMB: 2786,
-  memTotalMB: 12288,
-  memUsedGB: '2.7',
-  memTotalGB: '12.0'
+  memUsedMB: 0,
+  memTotalMB: 0,
+  memUsedGB: '--',
+  memTotalGB: '--'
 };
-
-function initGpuStaticInfo() {
-  execFile('nvidia-smi', ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], { windowsHide: true }, (err, stdout) => {
-    if (!err && stdout) {
-      const parts = stdout.trim().split(',');
-      if (parts.length >= 2) {
-        const model = parts[0].trim();
-        const totalMB = parseInt(parts[1].trim(), 10) || 12288;
-        const totalGB = Math.round(totalMB / 1024);
-        cachedGpu.model = `${model} (${totalGB} GB)`;
-        cachedGpu.memTotalMB = totalMB;
-        cachedGpu.memTotalGB = (totalMB / 1024).toFixed(1);
-      }
-    }
-  });
-}
-initGpuStaticInfo();
-
-function updateGpuMetrics() {
-  const visible = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible();
-  if (!visible || isFullscreenActive) {
-    logDebug(`updateGpuMetrics skipped: visible=${visible}, fullscreen=${isFullscreenActive}`);
-    return;
-  }
-  logDebug('updateGpuMetrics: executing nvidia-smi');
-  execFile('nvidia-smi', ['--query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'], { windowsHide: true }, (err, stdout) => {
-    if (!err && stdout) {
-      const parts = stdout.trim().split(',');
-      if (parts.length >= 4) {
-        cachedGpu.usage = parseInt(parts[0].trim(), 10) || 0;
-        cachedGpu.temp = parseInt(parts[1].trim(), 10) || null;
-        const usedMB = parseInt(parts[2].trim(), 10) || 0;
-        const totalMB = parseInt(parts[3].trim(), 10) || cachedGpu.memTotalMB;
-        cachedGpu.memUsedMB = usedMB;
-        cachedGpu.memUsedGB = (usedMB / 1024).toFixed(1);
-        cachedGpu.memTotalMB = totalMB;
-        cachedGpu.memTotalGB = (totalMB / 1024).toFixed(1);
-      }
-    }
-  });
-}
-updateGpuMetrics();
-setInterval(updateGpuMetrics, 5000);
 
 // Weather Data Cache
 let cachedWeather = {
@@ -635,6 +586,7 @@ function startFullscreenWatcher() {
       } catch (e) {}
     }
     sendWatcherCommand(isFlyoutOpen ? 'TABS_ON' : 'TABS_OFF');
+    sendWatcherCommand(isFlyoutOpen ? 'PROCS_ON' : 'PROCS_OFF');
 
     let buffer = '';
     fullscreenWatcherProcess.stdout.on('data', (data) => {
@@ -681,6 +633,82 @@ function startFullscreenWatcher() {
             }
             lastNetBytes = { rx, tx, time: now };
           }
+        } else if (line.startsWith('GPU_STATIC:')) {
+          const parts = line.substring(11).split('|');
+          if (parts.length >= 2) {
+            cachedGpu.model = parts[0] || cachedGpu.model;
+            const totalMB = parseInt(parts[1], 10) || 0;
+            if (totalMB > 0) {
+              cachedGpu.memTotalMB = totalMB;
+              cachedGpu.memTotalGB = (totalMB / 1024).toFixed(1);
+            }
+          }
+        } else if (line.startsWith('GPU_STATS:')) {
+          const parts = line.substring(10).split('|');
+          if (parts.length >= 4) {
+            const usage = parseInt(parts[0], 10);
+            const temp = parseInt(parts[1], 10);
+            const memUsedMB = parseInt(parts[2], 10);
+            const memTotalMB = parseInt(parts[3], 10);
+            const model = parts[4] || cachedGpu.model;
+
+            cachedGpu.usage = isNaN(usage) ? 0 : usage;
+            cachedGpu.temp = isNaN(temp) ? null : temp;
+            cachedGpu.memUsedMB = isNaN(memUsedMB) ? 0 : memUsedMB;
+            if (memTotalMB > 0) {
+              cachedGpu.memTotalMB = memTotalMB;
+              cachedGpu.memTotalGB = (memTotalMB / 1024).toFixed(1);
+            }
+            cachedGpu.memUsedGB = memUsedMB > 0 ? (memUsedMB / 1024).toFixed(1) : '0.0';
+            if (model && model.trim()) {
+              cachedGpu.model = model.trim();
+            }
+          }
+        } else if (line.startsWith('TOP_PROCS:')) {
+          try {
+            const raw = line.substring(10);
+            const firstPipe = raw.indexOf('|');
+            const secondPipe = raw.indexOf('|', firstPipe + 1);
+            if (firstPipe > 0 && secondPipe > 0) {
+              const totProcs = parseInt(raw.substring(0, firstPipe), 10);
+              const totThreads = parseInt(raw.substring(firstPipe + 1, secondPipe), 10);
+              const list = JSON.parse(raw.substring(secondPipe + 1));
+
+              cachedTotalProcesses = isNaN(totProcs) ? 0 : totProcs;
+              cachedTotalThreads = isNaN(totThreads) ? 0 : totThreads;
+
+              let tabIndex = 0;
+              const validList = list.map(p => {
+                const roleInfo = resolveProcessRole(p.name, p.command || '', p.path || '');
+                const protection = getSystemProcessProtection(p.name, p.pid);
+                let tabTitle = null;
+                const pLower = p.name.toLowerCase();
+                if ((pLower.includes('chrome') || pLower.includes('aside') || pLower.includes('msedge') || pLower.includes('whale')) && roleInfo.roleShort === '탭') {
+                  if (cachedBrowserTabs.length > 0) {
+                    tabTitle = cachedBrowserTabs[tabIndex % cachedBrowserTabs.length];
+                    tabIndex++;
+                  }
+                }
+                return {
+                  pid: p.pid,
+                  parentPid: p.parentPid || 0,
+                  name: p.name,
+                  cpu: Math.round(p.cpu * 10) / 10,
+                  mem: p.mem,
+                  command: p.command || '',
+                  path: p.path || '',
+                  role: roleInfo.role,
+                  roleShort: roleInfo.short,
+                  isSub: roleInfo.isSub,
+                  isProtected: protection.isProtected,
+                  protectReason: protection.reason,
+                  tabTitle: tabTitle,
+                  openTabs: cachedBrowserTabs
+                };
+              });
+              cachedTopProcesses = validList;
+            }
+          } catch (e) {}
         } else if (line.startsWith('BROWSER_TABS:')) {
           try {
             const jsonStr = line.substring(13);
@@ -1295,6 +1323,8 @@ ipcMain.handle('kill-process', async (event, pid) => {
 // Real Metrics Collection Loop
 let tickCount = 0;
 let cachedTopProcesses = [];
+let cachedTotalProcesses = 0;
+let cachedTotalThreads = 0;
 
 function resolveProcessRole(name, cmd = '', pPath = '') {
   const lowerName = (name || '').toLowerCase();
@@ -1341,8 +1371,6 @@ function resolveProcessRole(name, cmd = '', pPath = '') {
 }
 
 let isCollectingMetrics = false;
-let isProcessesChecking = false;
-let lastProcessesCheckTime = 0;
 let metricsInterval = null;
 let currentMetricsIntervalMs = 1000;
 
@@ -1373,87 +1401,16 @@ async function collectMetrics() {
     const rx_sec = cachedNetRxSec;
     const tx_sec = cachedNetTxSec;
 
-    // Processes check only if flyout is open (every 5 seconds, no overlap)
-    let systemSummary = {
-      uptime: '1시간 0분',
-      totalProcesses: 180,
-      threadCount: 2200
+    const uptimeSec = os.uptime();
+    const upHours = Math.floor(uptimeSec / 3600);
+    const upMins = Math.floor((uptimeSec % 3600) / 60);
+    const systemSummary = {
+      uptime: `${upHours}시간 ${upMins}분`,
+      upHours,
+      upMins,
+      totalProcesses: cachedTotalProcesses || 180,
+      threadCount: cachedTotalThreads || 2500
     };
-
-    if (isFlyoutOpen) {
-      const now = Date.now();
-      if (!isProcessesChecking && (now - lastProcessesCheckTime >= 5000 || cachedTopProcesses.length === 0)) {
-        isProcessesChecking = true;
-        si.processes().then(procs => {
-          try {
-            let tabIndex = 0;
-            const validList = procs.list
-              .filter(p => p.name !== 'System Idle Process' && p.pid > 4)
-              .sort((a, b) => (b.cpu + (b.mem * 2)) - (a.cpu + (a.mem * 2)))
-              .slice(0, 20)
-              .map(p => {
-                const roleInfo = resolveProcessRole(p.name, p.command, p.path);
-                const protection = getSystemProcessProtection(p.name, p.pid);
-                let tabTitle = null;
-                const pLower = p.name.toLowerCase();
-                if ((pLower.includes('chrome') || pLower.includes('aside') || pLower.includes('msedge') || pLower.includes('whale')) && roleInfo.roleShort === '탭') {
-                  if (cachedBrowserTabs.length > 0) {
-                    tabTitle = cachedBrowserTabs[tabIndex % cachedBrowserTabs.length];
-                    tabIndex++;
-                  }
-                }
-                return {
-                  pid: p.pid,
-                  parentPid: p.parentPid || 0,
-                  name: p.name,
-                  cpu: Math.round(p.cpu * 10) / 10,
-                  mem: Math.round((p.mem / 100) * (totalBytes / (1024 * 1024 * 1024)) * 1024),
-                  command: p.command || '',
-                  path: p.path || '',
-                  role: roleInfo.role,
-                  roleShort: roleInfo.short,
-                  isSub: roleInfo.isSub,
-                  isProtected: protection.isProtected,
-                  protectReason: protection.reason,
-                  tabTitle: tabTitle,
-                  openTabs: cachedBrowserTabs
-                };
-              });
-            cachedTopProcesses = validList;
-
-            const uptimeSec = os.uptime();
-            const upHours = Math.floor(uptimeSec / 3600);
-            const upMins = Math.floor((uptimeSec % 3600) / 60);
-            systemSummary = {
-              uptime: `${upHours}시간 ${upMins}분`,
-              upHours,
-              upMins,
-              totalProcesses: procs.all || procs.list.length || 0,
-              threadCount: procs.threads || ((procs.list.length || 100) * 14)
-            };
-          } catch (e) {
-            console.error('Processes error:', e);
-          } finally {
-            isProcessesChecking = false;
-            lastProcessesCheckTime = Date.now();
-          }
-        }).catch(() => {
-          isProcessesChecking = false;
-          lastProcessesCheckTime = Date.now();
-        });
-      }
-    } else {
-      const uptimeSec = os.uptime();
-      const upHours = Math.floor(uptimeSec / 3600);
-      const upMins = Math.floor((uptimeSec % 3600) / 60);
-      systemSummary = {
-        uptime: `${upHours}시간 ${upMins}분`,
-        upHours,
-        upMins,
-        totalProcesses: 180,
-        threadCount: 2200
-      };
-    }
 
     const selectedMount = config.selectedDrive || (cachedDisks[0] ? cachedDisks[0].mount : 'C:');
     const diskInfo = cachedDisks.find(d => d.mount.toLowerCase() === selectedMount.toLowerCase()) || cachedDisks[0] || null;

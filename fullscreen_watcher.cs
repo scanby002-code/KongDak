@@ -7,6 +7,7 @@ using System.Windows.Automation;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Net.NetworkInformation;
+using System.Globalization;
 
 class FullscreenWatcher
 {
@@ -65,6 +66,93 @@ class FullscreenWatcher
 
     [DllImport("user32.dll")]
     public static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string lpszWindow);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+    public static extern IntPtr LoadLibrary(string lpFileName);
+
+    // ==========================================
+    // NVML (NVIDIA Management Library) P/Invoke
+    // ==========================================
+    [DllImport("nvml.dll", EntryPoint = "nvmlInit_v2")]
+    public static extern int nvmlInit();
+
+    [DllImport("nvml.dll", EntryPoint = "nvmlShutdown")]
+    public static extern int nvmlShutdown();
+
+    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetCount_v2")]
+    public static extern int nvmlDeviceGetCount(out uint deviceCount);
+
+    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetHandleByIndex_v2")]
+    public static extern int nvmlDeviceGetHandleByIndex(uint index, out IntPtr device);
+
+    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetName")]
+    public static extern int nvmlDeviceGetName(IntPtr device, StringBuilder name, uint length);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct nvmlUtilization_t
+    {
+        public uint gpu;
+        public uint memory;
+    }
+
+    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetUtilizationRates")]
+    public static extern int nvmlDeviceGetUtilizationRates(IntPtr device, ref nvmlUtilization_t utilization);
+
+    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetTemperature")]
+    public static extern int nvmlDeviceGetTemperature(IntPtr device, int sensorType, out uint temp);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct nvmlMemory_t
+    {
+        public ulong total;
+        public ulong free;
+        public ulong used;
+    }
+
+    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetMemoryInfo")]
+    public static extern int nvmlDeviceGetMemoryInfo(IntPtr device, ref nvmlMemory_t memory);
+
+    // ==========================================
+    // NtQuerySystemInformation (Process Snapshot)
+    // ==========================================
+    [DllImport("ntdll.dll")]
+    public static extern int NtQuerySystemInformation(int SystemInformationClass, IntPtr SystemInformation, int SystemInformationLength, out int ReturnLength);
+
+    const int SystemProcessInformation = 5;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct UNICODE_STRING
+    {
+        public ushort Length;
+        public ushort MaximumLength;
+        public IntPtr Buffer;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SYSTEM_PROCESS_INFORMATION
+    {
+        public uint NextEntryOffset;
+        public uint NumberOfThreads;
+        public long WorkingSetPrivateSize;
+        public uint HardFaultCount;
+        public uint NumberOfThreadsHighWatermark;
+        public ulong CycleTime;
+        public long CreateTime;
+        public long UserTime;
+        public long KernelTime;
+        public UNICODE_STRING ImageName;
+        public int BasePriority;
+        public IntPtr UniqueProcessId;
+        public IntPtr InheritedFromUniqueProcessId;
+        public uint HandleCount;
+        public uint SessionId;
+        public UIntPtr UniqueProcessKey;
+        public UIntPtr PeakVirtualSize;
+        public UIntPtr VirtualSize;
+        public uint PageFaultCount;
+        public UIntPtr PeakWorkingSetSize;
+        public UIntPtr WorkingSetSize;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
@@ -140,6 +228,216 @@ class FullscreenWatcher
     }
 
     static volatile bool tabsEnabled = false;
+    static volatile bool procsEnabled = false;
+
+    // NVML GPU state
+    static bool nvmlLoaded = false;
+    static IntPtr nvmlDeviceHandle = IntPtr.Zero;
+    static string gpuModelName = "";
+    static ulong gpuVramTotalMB = 0;
+
+    static void InitNVML()
+    {
+        try
+        {
+            IntPtr hModule = LoadLibrary("nvml.dll");
+            if (hModule == IntPtr.Zero)
+            {
+                nvmlLoaded = false;
+                return;
+            }
+
+            int r = nvmlInit();
+            if (r == 0)
+            {
+                uint count = 0;
+                nvmlDeviceGetCount(out count);
+                if (count > 0)
+                {
+                    nvmlDeviceGetHandleByIndex(0, out nvmlDeviceHandle);
+                    StringBuilder sb = new StringBuilder(64);
+                    nvmlDeviceGetName(nvmlDeviceHandle, sb, 64);
+                    string rawName = sb.ToString();
+
+                    nvmlMemory_t mem = new nvmlMemory_t();
+                    if (nvmlDeviceGetMemoryInfo(nvmlDeviceHandle, ref mem) == 0)
+                    {
+                        gpuVramTotalMB = mem.total / 1024 / 1024;
+                        double gb = Math.Round(gpuVramTotalMB / 1024.0);
+                        gpuModelName = string.Format("{0} ({1} GB)", rawName, gb);
+                    }
+                    else
+                    {
+                        gpuModelName = rawName;
+                    }
+
+                    nvmlLoaded = true;
+                    Console.WriteLine(string.Format("GPU_STATIC:{0}|{1}", gpuModelName, gpuVramTotalMB));
+                    Console.Out.Flush();
+                }
+            }
+        }
+        catch
+        {
+            nvmlLoaded = false;
+        }
+    }
+
+    static void ReadGpuStats()
+    {
+        if (!nvmlLoaded || nvmlDeviceHandle == IntPtr.Zero) return;
+        try
+        {
+            nvmlUtilization_t util = new nvmlUtilization_t();
+            int rUtil = nvmlDeviceGetUtilizationRates(nvmlDeviceHandle, ref util);
+
+            uint temp = 0;
+            int rTemp = nvmlDeviceGetTemperature(nvmlDeviceHandle, 0, out temp);
+
+            nvmlMemory_t mem = new nvmlMemory_t();
+            int rMem = nvmlDeviceGetMemoryInfo(nvmlDeviceHandle, ref mem);
+
+            if (rUtil == 0 && rMem == 0)
+            {
+                uint memUsedMB = (uint)(mem.used / 1024 / 1024);
+                uint memTotalMB = (uint)(mem.total / 1024 / 1024);
+                Console.WriteLine(string.Format("GPU_STATS:{0}|{1}|{2}|{3}|{4}",
+                    util.gpu,
+                    rTemp == 0 ? temp.ToString() : "",
+                    memUsedMB,
+                    memTotalMB,
+                    gpuModelName));
+                Console.Out.Flush();
+            }
+        }
+        catch { }
+    }
+
+    // Native Process List State
+    class ProcItem
+    {
+        public int Pid;
+        public int ParentPid;
+        public string Name;
+        public double Cpu;
+        public long MemMB;
+    }
+
+    struct ProcTime
+    {
+        public long TotalTime;
+    }
+
+    static Dictionary<int, ProcTime> prevProcTimes = new Dictionary<int, ProcTime>();
+    static DateTime prevProcSnapshotTime = DateTime.MinValue;
+
+    static void ReadTopProcesses()
+    {
+        if (!procsEnabled) return;
+        try
+        {
+            int returnLength = 0;
+            int bufferSize = 0x20000;
+            IntPtr buffer = Marshal.AllocHGlobal(bufferSize);
+
+            while (NtQuerySystemInformation(SystemProcessInformation, buffer, bufferSize, out returnLength) == -1073741820)
+            {
+                Marshal.FreeHGlobal(buffer);
+                bufferSize = returnLength + 0x4000;
+                buffer = Marshal.AllocHGlobal(bufferSize);
+            }
+
+            DateTime now = DateTime.UtcNow;
+            double elapsedSec = prevProcSnapshotTime == DateTime.MinValue ? 1.0 : (now - prevProcSnapshotTime).TotalSeconds;
+            if (elapsedSec <= 0.001) elapsedSec = 1.0;
+            int cores = Environment.ProcessorCount;
+
+            int totalProcs = 0;
+            int totalThreads = 0;
+            List<ProcItem> items = new List<ProcItem>();
+            Dictionary<int, ProcTime> nextTimes = new Dictionary<int, ProcTime>();
+
+            IntPtr current = buffer;
+            while (current != IntPtr.Zero)
+            {
+                SYSTEM_PROCESS_INFORMATION info = (SYSTEM_PROCESS_INFORMATION)Marshal.PtrToStructure(current, typeof(SYSTEM_PROCESS_INFORMATION));
+                totalProcs++;
+                totalThreads += (int)info.NumberOfThreads;
+
+                int pid = info.UniqueProcessId.ToInt32();
+                int parentPid = info.InheritedFromUniqueProcessId.ToInt32();
+                string name = "System";
+                if (info.ImageName.Buffer != IntPtr.Zero && info.ImageName.Length > 0)
+                {
+                    name = Marshal.PtrToStringUni(info.ImageName.Buffer, info.ImageName.Length / 2);
+                }
+
+                long totalCpu = info.KernelTime + info.UserTime;
+                nextTimes[pid] = new ProcTime { TotalTime = totalCpu };
+
+                double cpuPct = 0;
+                ProcTime pTime;
+                if (prevProcTimes.TryGetValue(pid, out pTime))
+                {
+                    long delta = totalCpu - pTime.TotalTime;
+                    if (delta > 0)
+                    {
+                        double cpuSec = delta / 10000000.0;
+                        cpuPct = Math.Round((cpuSec / (elapsedSec * cores)) * 100.0, 1);
+                        if (cpuPct > 100.0) cpuPct = 100.0;
+                    }
+                }
+
+                long memMB = (long)(info.WorkingSetSize.ToUInt64() / (1024 * 1024));
+
+                if (pid > 4 && name != "System Idle Process")
+                {
+                    items.Add(new ProcItem
+                    {
+                        Pid = pid,
+                        ParentPid = parentPid,
+                        Name = name,
+                        Cpu = cpuPct,
+                        MemMB = memMB
+                    });
+                }
+
+                if (info.NextEntryOffset == 0) break;
+                current = new IntPtr(current.ToInt64() + info.NextEntryOffset);
+            }
+
+            prevProcTimes = nextTimes;
+            prevProcSnapshotTime = now;
+            Marshal.FreeHGlobal(buffer);
+
+            // Sort by CPU & memory score descending
+            items.Sort((a, b) =>
+            {
+                double scoreA = (a.Cpu * 2.0) + (a.MemMB / 50.0);
+                double scoreB = (b.Cpu * 2.0) + (b.MemMB / 50.0);
+                return scoreB.CompareTo(scoreA);
+            });
+
+            StringBuilder sb = new StringBuilder();
+            sb.Append("TOP_PROCS:").Append(totalProcs).Append("|").Append(totalThreads).Append("|[");
+            int take = Math.Min(20, items.Count);
+            for (int i = 0; i < take; i++)
+            {
+                ProcItem it = items[i];
+                sb.Append("{\"pid\":").Append(it.Pid)
+                  .Append(",\"parentPid\":").Append(it.ParentPid)
+                  .Append(",\"name\":\"").Append(it.Name.Replace("\\", "\\\\").Replace("\"", "\\\""))
+                  .Append("\",\"cpu\":").Append(it.Cpu.ToString("F1", CultureInfo.InvariantCulture))
+                  .Append(",\"mem\":").Append(it.MemMB)
+                  .Append("}");
+                if (i < take - 1) sb.Append(",");
+            }
+            sb.Append("]");
+            Console.WriteLine(sb.ToString());
+            Console.Out.Flush();
+        }
+        catch { }
+    }
 
     static void ReadNetworkBytes()
     {
@@ -324,8 +622,6 @@ class FullscreenWatcher
     {
         try
         {
-            // 1. Foreground window full-screen check
-            // An active video player, game, or browser in fullscreen is always the foreground window
             IntPtr fg = GetForegroundWindow();
             if (fg != IntPtr.Zero)
             {
@@ -342,7 +638,6 @@ class FullscreenWatcher
                         RECT r;
                         if (GetWindowRect(fg, out r))
                         {
-                            // Window must strictly cover the monitor vertically and horizontally
                             if (r.Left <= 5 && r.Top <= 5 && r.Right >= primaryW - 5 && r.Bottom >= primaryH - 5)
                             {
                                 return true;
@@ -369,9 +664,6 @@ class FullscreenWatcher
                 }
             }
 
-            // 2. Shell User Notification State
-            // QUNS_BUSY (2), QUNS_RUNNING_D3D_FULL_SCREEN (3), QUNS_PRESENTATION_MODE (4)
-            // NEVER check QUNS_APP (7) because 7 occurs during normal app launches!
             int notifState = 0;
             SHQueryUserNotificationState(out notifState);
             if (notifState == 2 || notifState == 3 || notifState == 4)
@@ -383,7 +675,6 @@ class FullscreenWatcher
                     string cls = sbClass.ToString();
                     if (!IsExcludedClass(cls))
                     {
-                        // Verify foreground window covers full screen height
                         RECT r;
                         if (GetWindowRect(fg, out r))
                         {
@@ -429,13 +720,14 @@ class FullscreenWatcher
         }
 
         SetupDiskCounters("C:");
+        InitNVML();
 
         bool lastFullscreen = false;
         bool isFirst = true;
         int falseStreak = 0;
         int tickCounter = 0;
 
-        // Monitor stdin for commands: "SET_DISK:<drive>" or process exit
+        // Monitor stdin for commands: "SET_DISK:<drive>", "TABS_ON", "TABS_OFF", "PROCS_ON", "PROCS_OFF"
         new Thread(delegate()
         {
             try
@@ -457,6 +749,16 @@ class FullscreenWatcher
                     {
                         tabsEnabled = false;
                     }
+                    else if (line == "PROCS_ON")
+                    {
+                        procsEnabled = true;
+                        ReadTopProcesses();
+                    }
+                    else if (line == "PROCS_OFF")
+                    {
+                        procsEnabled = false;
+                        prevProcTimes.Clear();
+                    }
                 }
             }
             catch { }
@@ -472,11 +774,13 @@ class FullscreenWatcher
                     Process parent = Process.GetProcessById((int)ownPid);
                     if (parent == null || parent.HasExited)
                     {
+                        if (nvmlLoaded) { try { nvmlShutdown(); } catch { } }
                         Environment.Exit(0);
                     }
                 }
                 catch
                 {
+                    if (nvmlLoaded) { try { nvmlShutdown(); } catch { } }
                     Environment.Exit(0);
                 }
             }
@@ -523,7 +827,19 @@ class FullscreenWatcher
                 ReadNetworkBytes();
             }
 
-            // 4. Browser tabs check (every 4 seconds in background STA thread, only if flyout open)
+            // 4. NVML GPU check (every 2 seconds)
+            if (tickCounter % 8 == 0)
+            {
+                ReadGpuStats();
+            }
+
+            // 5. Native Process List snapshot (every 2 seconds, only when flyout is open)
+            if (procsEnabled && tickCounter % 8 == 0)
+            {
+                ReadTopProcesses();
+            }
+
+            // 6. Browser tabs check (every 4 seconds in background STA thread, only if flyout open)
             if (tabsEnabled && tickCounter % 16 == 0)
             {
                 TriggerBrowserTabsCheck(hDesk);
