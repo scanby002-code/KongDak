@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Windows.Automation;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Net.NetworkInformation;
 
 class FullscreenWatcher
 {
@@ -134,6 +135,47 @@ class FullscreenWatcher
                 Console.WriteLine(string.Format("DISK_SPEED:{0}|{1:F0}|{2:F0}", monitoredDrive, r, w));
                 Console.Out.Flush();
             }
+        }
+        catch { }
+    }
+
+    static volatile bool tabsEnabled = false;
+
+    static void ReadNetworkBytes()
+    {
+        try
+        {
+            long totalRx = 0;
+            long totalTx = 0;
+            NetworkInterface[] interfaces = NetworkInterface.GetAllNetworkInterfaces();
+            foreach (NetworkInterface ni in interfaces)
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                    ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+
+                string desc = (ni.Name + " " + ni.Description).ToLowerInvariant();
+                if (desc.Contains("virtual") || desc.Contains("vmware") || desc.Contains("vbox") ||
+                    desc.Contains("hyper-v") || desc.Contains("vethernet") || desc.Contains("pseudo") ||
+                    desc.Contains("wsl") || desc.Contains("tap") || desc.Contains("vpn"))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    IPv4InterfaceStatistics stats = ni.GetIPv4Statistics();
+                    if (stats != null)
+                    {
+                        totalRx += stats.BytesReceived;
+                        totalTx += stats.BytesSent;
+                    }
+                }
+                catch { }
+            }
+
+            Console.WriteLine(string.Format("NET_BYTES:{0}|{1}", totalRx, totalTx));
+            Console.Out.Flush();
         }
         catch { }
     }
@@ -401,10 +443,19 @@ class FullscreenWatcher
                 string line;
                 while ((line = Console.ReadLine()) != null)
                 {
+                    line = line.Trim();
                     if (line.StartsWith("SET_DISK:"))
                     {
                         string d = line.Substring("SET_DISK:".Length).Trim();
                         SetupDiskCounters(d);
+                    }
+                    else if (line == "TABS_ON")
+                    {
+                        tabsEnabled = true;
+                    }
+                    else if (line == "TABS_OFF")
+                    {
+                        tabsEnabled = false;
                     }
                 }
             }
@@ -465,14 +516,15 @@ class FullscreenWatcher
                 CheckTrayPosition();
             }
 
-            // 3. Disk speed check (every 1 second)
+            // 3. Disk speed & Network bytes check (every 1 second)
             if (tickCounter % 4 == 0)
             {
                 ReadDiskSpeed();
+                ReadNetworkBytes();
             }
 
-            // 4. Browser tabs check (every 4 seconds in background STA thread)
-            if (tickCounter % 16 == 0)
+            // 4. Browser tabs check (every 4 seconds in background STA thread, only if flyout open)
+            if (tabsEnabled && tickCounter % 16 == 0)
             {
                 TriggerBrowserTabsCheck(hDesk);
             }

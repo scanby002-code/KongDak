@@ -1,7 +1,9 @@
 const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { exec, spawn } = require('child_process');
+const os = require('os');
+const net = require('net');
+const { exec, spawn, execFile } = require('child_process');
 const si = require('systeminformation');
 
 // App identity & clean custom data directory
@@ -33,7 +35,13 @@ app.setPath('userData', customUserData);
 
 function logDebug(msg) {
   try {
-    const logPath = path.join(customUserData, 'pulsedock.log');
+    const userData = app.getPath('userData');
+    const logPath = path.join(userData, 'debug.log');
+    try {
+      if (fs.existsSync(logPath) && fs.statSync(logPath).size > 1024 * 1024) {
+        fs.writeFileSync(logPath, `[${new Date().toISOString()}] (log reset > 1MB)\n`);
+      }
+    } catch (_) {}
     fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${msg}\n`);
   } catch (e) {}
 }
@@ -69,17 +77,37 @@ let isFlyoutOpen = false;
 let lastFlyoutOpenedTime = 0;
 let isModalOpen = false;
 
-function closeFlyout() {
-  if (!isFlyoutOpen) return;
-  isFlyoutOpen = false;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.setBounds(getTargetBounds(false));
-    mainWindow.webContents.send('toggle-flyout-state', false);
-    mainWindow.setAlwaysOnTop(true, 'screen-saver');
+function sendWatcherCommand(cmd) {
+  if (fullscreenWatcherProcess && fullscreenWatcherProcess.stdin && !fullscreenWatcherProcess.stdin.destroyed) {
+    try {
+      fullscreenWatcherProcess.stdin.write(`${cmd}\r\n`);
+    } catch (e) {}
   }
 }
 
-const os = require('os');
+function setFlyoutState(open) {
+  isFlyoutOpen = open;
+  if (isFlyoutOpen) {
+    lastFlyoutOpenedTime = Date.now();
+    sendWatcherCommand('TABS_ON');
+  } else {
+    sendWatcherCommand('TABS_OFF');
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
+    mainWindow.webContents.send('toggle-flyout-state', isFlyoutOpen);
+    if (isFlyoutOpen) {
+      mainWindow.focus();
+    } else {
+      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    }
+  }
+}
+
+function closeFlyout() {
+  if (!isFlyoutOpen) return;
+  setFlyoutState(false);
+}
 
 // Default configuration
 const configPath = path.join(app.getPath('userData'), 'pulsedock-config.json');
@@ -230,30 +258,45 @@ let cachedGpu = {
   memTotalGB: '12.0'
 };
 
-async function updateGpuSpecs() {
-  try {
-    const graphics = await si.graphics();
-    if (graphics && graphics.controllers && graphics.controllers.length > 0) {
-      const primaryGpu = graphics.controllers.find(g => g.utilizationGpu !== undefined) || graphics.controllers[0];
-      const model = primaryGpu.model || 'NVIDIA GeForce RTX 2060';
-      const vramMB = primaryGpu.memoryTotal || primaryGpu.vram || 12288;
-      const vramGB = Math.round(vramMB / 1024);
-      cachedGpu.model = `${model} (${vramGB} GB)`;
-      cachedGpu.usage = primaryGpu.utilizationGpu || 0;
-      cachedGpu.temp = primaryGpu.temperatureGpu || null;
-      if (primaryGpu.memoryTotal) {
-        cachedGpu.memTotalMB = primaryGpu.memoryTotal;
-        cachedGpu.memTotalGB = (primaryGpu.memoryTotal / 1024).toFixed(1);
-      }
-      if (primaryGpu.memoryUsed) {
-        cachedGpu.memUsedMB = primaryGpu.memoryUsed;
-        cachedGpu.memUsedGB = (primaryGpu.memoryUsed / 1024).toFixed(1);
+function initGpuStaticInfo() {
+  execFile('nvidia-smi', ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], { windowsHide: true }, (err, stdout) => {
+    if (!err && stdout) {
+      const parts = stdout.trim().split(',');
+      if (parts.length >= 2) {
+        const model = parts[0].trim();
+        const totalMB = parseInt(parts[1].trim(), 10) || 12288;
+        const totalGB = Math.round(totalMB / 1024);
+        cachedGpu.model = `${model} (${totalGB} GB)`;
+        cachedGpu.memTotalMB = totalMB;
+        cachedGpu.memTotalGB = (totalMB / 1024).toFixed(1);
       }
     }
-  } catch (e) {}
+  });
 }
-updateGpuSpecs();
-setInterval(updateGpuSpecs, 30000); // 30s background refresh (never chokes 1s loop!)
+initGpuStaticInfo();
+
+function updateGpuMetrics() {
+  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() || isFullscreenActive) {
+    return;
+  }
+  execFile('nvidia-smi', ['--query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'], { windowsHide: true }, (err, stdout) => {
+    if (!err && stdout) {
+      const parts = stdout.trim().split(',');
+      if (parts.length >= 4) {
+        cachedGpu.usage = parseInt(parts[0].trim(), 10) || 0;
+        cachedGpu.temp = parseInt(parts[1].trim(), 10) || null;
+        const usedMB = parseInt(parts[2].trim(), 10) || 0;
+        const totalMB = parseInt(parts[3].trim(), 10) || cachedGpu.memTotalMB;
+        cachedGpu.memUsedMB = usedMB;
+        cachedGpu.memUsedGB = (usedMB / 1024).toFixed(1);
+        cachedGpu.memTotalMB = totalMB;
+        cachedGpu.memTotalGB = (totalMB / 1024).toFixed(1);
+      }
+    }
+  });
+}
+updateGpuMetrics();
+setInterval(updateGpuMetrics, 5000);
 
 // Weather Data Cache
 let cachedWeather = {
@@ -306,28 +349,128 @@ async function fetchWeather() {
 fetchWeather();
 setInterval(fetchWeather, 15 * 60 * 1000);
 
-// Network Adapter & Local IP Cache (Stats-inspired)
+// Network Adapter & Local IP Cache (via native os.networkInterfaces)
 let cachedNetInfo = {
   iface: '이더넷',
   ip4: '192.168.0.210'
 };
 
-async function updateNetInfo() {
+function updateNetInfo() {
   try {
-    const ifaces = await si.networkInterfaces();
-    if (ifaces && Array.isArray(ifaces)) {
-      const active = ifaces.find(i => i.operstate === 'up' && i.ip4 && i.ip4 !== '127.0.0.1') || ifaces[0];
-      if (active) {
-        cachedNetInfo = {
-          iface: active.iface || '이더넷',
-          ip4: active.ip4 || '127.0.0.1'
-        };
+    const ifaces = os.networkInterfaces();
+    if (ifaces) {
+      for (const [name, addrs] of Object.entries(ifaces)) {
+        if (!addrs || !Array.isArray(addrs)) continue;
+        const found = addrs.find(a => !a.internal && a.family === 'IPv4' && a.address !== '127.0.0.1');
+        if (found) {
+          cachedNetInfo = {
+            iface: name,
+            ip4: found.address
+          };
+          break;
+        }
       }
     }
   } catch (e) {}
 }
 updateNetInfo();
-setInterval(updateNetInfo, 15000);
+setInterval(updateNetInfo, 30000);
+
+// Disk Space Cache (via native fs.statfsSync, drive letters C~Z detected once at startup)
+const driveLetters = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+const detectedDrives = [];
+for (const l of driveLetters) {
+  try {
+    fs.statfsSync(l + ':\\');
+    detectedDrives.push(l + ':');
+  } catch (e) {}
+}
+
+let cachedDisks = [];
+function updateDiskSpace() {
+  const disks = [];
+  for (const mount of detectedDrives) {
+    try {
+      const s = fs.statfsSync(mount + '\\');
+      const total = s.bsize * s.blocks;
+      const free = s.bsize * s.bavail;
+      const used = total - free;
+      disks.push({
+        mount,
+        type: 'NTFS',
+        sizeGB: Math.round(total / (1024 * 1024 * 1024)),
+        usedGB: Math.round(used / (1024 * 1024 * 1024)),
+        availableGB: Math.round(free / (1024 * 1024 * 1024)),
+        usePercent: total > 0 ? Math.round((used / total) * 100) : 0
+      });
+    } catch (e) {}
+  }
+  if (disks.length > 0) {
+    cachedDisks = disks;
+  }
+}
+updateDiskSpace();
+setInterval(updateDiskSpace, 30000);
+
+// Latency Measurement (via native net.Socket TCP connect to 1.1.1.1:443, 10s interval, 2s timeout, overlap protection)
+let isLatencyChecking = false;
+let cachedLatency = 24;
+
+function measureLatency() {
+  if (isLatencyChecking) return;
+  isLatencyChecking = true;
+  const start = Date.now();
+  const socket = new net.Socket();
+  socket.setTimeout(2000);
+
+  const cleanup = () => {
+    socket.removeAllListeners();
+    socket.destroy();
+    isLatencyChecking = false;
+  };
+
+  socket.connect(443, '1.1.1.1', () => {
+    cachedLatency = Math.round(Date.now() - start);
+    cleanup();
+  });
+
+  socket.on('error', cleanup);
+  socket.on('timeout', cleanup);
+}
+measureLatency();
+setInterval(measureLatency, 10000);
+
+// CPU Load Calculation (via native os.cpus previous vs current diff)
+let lastCpuTimes = null;
+
+function calculateCpuLoad() {
+  const cpus = os.cpus();
+  if (!cpus || cpus.length === 0) {
+    return { current: 0, coresLoad: [] };
+  }
+
+  if (!lastCpuTimes || lastCpuTimes.length !== cpus.length) {
+    lastCpuTimes = cpus.map(c => ({ ...c.times }));
+    return { current: 0, coresLoad: cpus.map(() => 0) };
+  }
+
+  let totalIdle = 0;
+  let totalTick = 0;
+  const coresLoad = cpus.map((c, i) => {
+    const prev = lastCpuTimes[i];
+    const curr = c.times;
+    const idle = curr.idle - prev.idle;
+    const total = (curr.user - prev.user) + (curr.nice - prev.nice) +
+                  (curr.sys - prev.sys) + (curr.irq - prev.irq) + idle;
+    totalIdle += idle;
+    totalTick += total;
+    return total > 0 ? Math.min(100, Math.max(0, Math.round(((total - idle) / total) * 100))) : 0;
+  });
+
+  lastCpuTimes = cpus.map(c => ({ ...c.times }));
+  const overall = totalTick > 0 ? Math.min(100, Math.max(0, Math.round(((totalTick - totalIdle) / totalTick) * 100))) : 0;
+  return { current: overall, coresLoad };
+}
 
 const PILL_WIDTH = 480;
 const PILL_HEIGHT = 40;
@@ -405,6 +548,9 @@ process.on('exit', (code) => {
 
 let fullscreenWatcherProcess = null;
 let isFullscreenActive = false;
+let lastNetBytes = null;
+let cachedNetRxSec = 0;
+let cachedNetTxSec = 0;
 
 function getWatcherExePath() {
   const candidates = [
@@ -440,6 +586,7 @@ function startFullscreenWatcher() {
         fullscreenWatcherProcess.stdin.write(`SET_DISK:${config.selectedDrive}\r\n`);
       } catch (e) {}
     }
+    sendWatcherCommand(isFlyoutOpen ? 'TABS_ON' : 'TABS_OFF');
 
     let buffer = '';
     fullscreenWatcherProcess.stdout.on('data', (data) => {
@@ -469,6 +616,23 @@ function startFullscreenWatcher() {
               writeBytes: parseFloat(parts[2]) || 0
             };
           }
+        } else if (line.startsWith('NET_BYTES:')) {
+          const parts = line.substring(10).split('|');
+          if (parts.length >= 2) {
+            const rx = parseInt(parts[0], 10) || 0;
+            const tx = parseInt(parts[1], 10) || 0;
+            const now = Date.now();
+            if (lastNetBytes) {
+              const dt = Math.max(0.1, (now - lastNetBytes.time) / 1000);
+              if (rx >= lastNetBytes.rx) {
+                cachedNetRxSec = Math.round((rx - lastNetBytes.rx) / dt);
+              }
+              if (tx >= lastNetBytes.tx) {
+                cachedNetTxSec = Math.round((tx - lastNetBytes.tx) / dt);
+              }
+            }
+            lastNetBytes = { rx, tx, time: now };
+          }
         } else if (line.startsWith('BROWSER_TABS:')) {
           try {
             const jsonStr = line.substring(13);
@@ -497,6 +661,7 @@ function onFullscreenEnter() {
     if (isFlyoutOpen) closeFlyout();
     mainWindow.hide();
   }
+  updateMetricsSchedule();
 }
 
 function onFullscreenExit() {
@@ -507,6 +672,7 @@ function onFullscreenExit() {
     mainWindow.showInactive();
     mainWindow.setAlwaysOnTop(true, 'screen-saver');
   }
+  updateMetricsSchedule();
 }
 
 function createWindow() {
@@ -587,7 +753,7 @@ function createWindow() {
       if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !isFullscreenActive) {
         mainWindow.setAlwaysOnTop(true, 'screen-saver');
       }
-    }, 400);
+    }, 2000);
 
     mainWindow.on('closed', () => {
       logDebug('mainWindow closed');
@@ -624,15 +790,7 @@ function createTray() {
         {
           label: isEn ? 'Open Detailed Flyout' : '상세 정보 창 열기/닫기',
           click: () => {
-            isFlyoutOpen = !isFlyoutOpen;
-            if (isFlyoutOpen) {
-              lastFlyoutOpenedTime = Date.now();
-            }
-            mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
-            mainWindow.webContents.send('toggle-flyout-state', isFlyoutOpen);
-            if (isFlyoutOpen) {
-              mainWindow.focus();
-            }
+            setFlyoutState(!isFlyoutOpen);
           }
         },
         {
@@ -735,15 +893,7 @@ function createTray() {
           mainWindow.showInactive();
           mainWindow.setAlwaysOnTop(true, 'screen-saver');
         } else {
-          isFlyoutOpen = !isFlyoutOpen;
-          if (isFlyoutOpen) {
-            lastFlyoutOpenedTime = Date.now();
-          }
-          mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
-          mainWindow.webContents.send('toggle-flyout-state', isFlyoutOpen);
-          if (isFlyoutOpen) {
-            mainWindow.focus();
-          }
+          setFlyoutState(!isFlyoutOpen);
         }
       }
     });
@@ -793,15 +943,7 @@ function setAlwaysOnTop(enabled) {
 
 // IPC Handlers
 ipcMain.on('toggle-flyout', (event, expand) => {
-  isFlyoutOpen = expand;
-  if (isFlyoutOpen) {
-    lastFlyoutOpenedTime = Date.now();
-  }
-  const bounds = getTargetBounds(isFlyoutOpen);
-  mainWindow.setBounds(bounds);
-  if (isFlyoutOpen) {
-    mainWindow.focus();
-  }
+  setFlyoutState(expand);
 });
 
 ipcMain.on('set-modal-open', (event, isOpen) => {
@@ -1059,8 +1201,6 @@ ipcMain.handle('kill-process', async (event, pid) => {
 // Real Metrics Collection Loop
 let tickCount = 0;
 let cachedTopProcesses = [];
-let cachedLatency = 24;
-let cachedDisks = [];
 
 function resolveProcessRole(name, cmd = '', pPath = '') {
   const lowerName = (name || '').toLowerCase();
@@ -1106,97 +1246,107 @@ function resolveProcessRole(name, cmd = '', pPath = '') {
   return { role: pPath ? pPath.split('\\').pop() : '응용 프로그램', short: '', isSub: false };
 }
 
+let isCollectingMetrics = false;
+let isProcessesChecking = false;
+let lastProcessesCheckTime = 0;
+let metricsInterval = null;
+let currentMetricsIntervalMs = 1000;
+
+function updateMetricsSchedule() {
+  const isHiddenOrFullscreen = isFullscreenActive || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible();
+  const desiredMs = isHiddenOrFullscreen ? 5000 : (config.refreshRate || 1000);
+  if (desiredMs !== currentMetricsIntervalMs || !metricsInterval) {
+    if (metricsInterval) clearInterval(metricsInterval);
+    currentMetricsIntervalMs = desiredMs;
+    metricsInterval = setInterval(collectMetrics, currentMetricsIntervalMs);
+  }
+}
+
 async function collectMetrics() {
+  if (isCollectingMetrics) return;
+  isCollectingMetrics = true;
+
   try {
     tickCount++;
 
-    // Ultra-fast metrics: Node.js native os (< 1ms) + fast CPU/Net (~30ms)
-    const [load, net] = await Promise.all([
-      si.currentLoad(),
-      si.networkStats()
-    ]);
+    const load = calculateCpuLoad();
 
     const totalBytes = os.totalmem();
     const freeBytes = os.freemem();
     const usedBytes = totalBytes - freeBytes;
     const memPercent = Math.round((usedBytes / totalBytes) * 100);
 
-    // Sum network stats over active interfaces
-    let rx_sec = 0;
-    let tx_sec = 0;
-    if (net && Array.isArray(net)) {
-      for (const iface of net) {
-        if (iface.operstate === 'up' || iface.rx_sec > 0 || iface.tx_sec > 0) {
-          rx_sec += iface.rx_sec || 0;
-          tx_sec += iface.tx_sec || 0;
-        }
-      }
-    }
+    const rx_sec = cachedNetRxSec;
+    const tx_sec = cachedNetTxSec;
 
-    // Ping check every 4 ticks (4s)
-    if (tickCount % 4 === 0) {
-      si.inetLatency('1.1.1.1').then(lat => {
-        if (lat) cachedLatency = Math.round(lat);
-      }).catch(() => {});
-    }
-
-    // Processes check only if flyout is open
+    // Processes check only if flyout is open (every 5 seconds, no overlap)
     let systemSummary = {
       uptime: '1시간 0분',
       totalProcesses: 180,
       threadCount: 2200
     };
 
-    if (isFlyoutOpen && (tickCount % 2 === 0 || cachedTopProcesses.length === 0)) {
-      try {
-        const procs = await si.processes();
-        let tabIndex = 0;
-        const validList = procs.list
-          .filter(p => p.name !== 'System Idle Process' && p.pid > 4)
-          .sort((a, b) => (b.cpu + (b.mem * 2)) - (a.cpu + (a.mem * 2)))
-          .slice(0, 20)
-          .map(p => {
-            const roleInfo = resolveProcessRole(p.name, p.command, p.path);
-            const protection = getSystemProcessProtection(p.name, p.pid);
-            let tabTitle = null;
-            const pLower = p.name.toLowerCase();
-            if ((pLower.includes('chrome') || pLower.includes('aside') || pLower.includes('msedge') || pLower.includes('whale')) && roleInfo.roleShort === '탭') {
-              if (cachedBrowserTabs.length > 0) {
-                tabTitle = cachedBrowserTabs[tabIndex % cachedBrowserTabs.length];
-                tabIndex++;
-              }
-            }
-            return {
-              pid: p.pid,
-              parentPid: p.parentPid || 0,
-              name: p.name,
-              cpu: Math.round(p.cpu * 10) / 10,
-              mem: Math.round((p.mem / 100) * (totalBytes / (1024 * 1024 * 1024)) * 1024),
-              command: p.command || '',
-              path: p.path || '',
-              role: roleInfo.role,
-              roleShort: roleInfo.short,
-              isSub: roleInfo.isSub,
-              isProtected: protection.isProtected,
-              protectReason: protection.reason,
-              tabTitle: tabTitle,
-              openTabs: cachedBrowserTabs
-            };
-          });
-        cachedTopProcesses = validList;
+    if (isFlyoutOpen) {
+      const now = Date.now();
+      if (!isProcessesChecking && (now - lastProcessesCheckTime >= 5000 || cachedTopProcesses.length === 0)) {
+        isProcessesChecking = true;
+        si.processes().then(procs => {
+          try {
+            let tabIndex = 0;
+            const validList = procs.list
+              .filter(p => p.name !== 'System Idle Process' && p.pid > 4)
+              .sort((a, b) => (b.cpu + (b.mem * 2)) - (a.cpu + (a.mem * 2)))
+              .slice(0, 20)
+              .map(p => {
+                const roleInfo = resolveProcessRole(p.name, p.command, p.path);
+                const protection = getSystemProcessProtection(p.name, p.pid);
+                let tabTitle = null;
+                const pLower = p.name.toLowerCase();
+                if ((pLower.includes('chrome') || pLower.includes('aside') || pLower.includes('msedge') || pLower.includes('whale')) && roleInfo.roleShort === '탭') {
+                  if (cachedBrowserTabs.length > 0) {
+                    tabTitle = cachedBrowserTabs[tabIndex % cachedBrowserTabs.length];
+                    tabIndex++;
+                  }
+                }
+                return {
+                  pid: p.pid,
+                  parentPid: p.parentPid || 0,
+                  name: p.name,
+                  cpu: Math.round(p.cpu * 10) / 10,
+                  mem: Math.round((p.mem / 100) * (totalBytes / (1024 * 1024 * 1024)) * 1024),
+                  command: p.command || '',
+                  path: p.path || '',
+                  role: roleInfo.role,
+                  roleShort: roleInfo.short,
+                  isSub: roleInfo.isSub,
+                  isProtected: protection.isProtected,
+                  protectReason: protection.reason,
+                  tabTitle: tabTitle,
+                  openTabs: cachedBrowserTabs
+                };
+              });
+            cachedTopProcesses = validList;
 
-        const uptimeSec = os.uptime();
-        const upHours = Math.floor(uptimeSec / 3600);
-        const upMins = Math.floor((uptimeSec % 3600) / 60);
-        systemSummary = {
-          uptime: `${upHours}시간 ${upMins}분`,
-          upHours,
-          upMins,
-          totalProcesses: procs.all || procs.list.length || 0,
-          threadCount: procs.threads || ((procs.list.length || 100) * 14)
-        };
-      } catch (e) {
-        console.error('Processes error:', e);
+            const uptimeSec = os.uptime();
+            const upHours = Math.floor(uptimeSec / 3600);
+            const upMins = Math.floor((uptimeSec % 3600) / 60);
+            systemSummary = {
+              uptime: `${upHours}시간 ${upMins}분`,
+              upHours,
+              upMins,
+              totalProcesses: procs.all || procs.list.length || 0,
+              threadCount: procs.threads || ((procs.list.length || 100) * 14)
+            };
+          } catch (e) {
+            console.error('Processes error:', e);
+          } finally {
+            isProcessesChecking = false;
+            lastProcessesCheckTime = Date.now();
+          }
+        }).catch(() => {
+          isProcessesChecking = false;
+          lastProcessesCheckTime = Date.now();
+        });
       }
     } else {
       const uptimeSec = os.uptime();
@@ -1211,23 +1361,6 @@ async function collectMetrics() {
       };
     }
 
-    // Disk space check every 10 ticks
-    if (tickCount % 10 === 0 || tickCount === 1 || cachedDisks.length === 0) {
-      try {
-        const fsSize = await si.fsSize();
-        if (fsSize && fsSize.length > 0) {
-          cachedDisks = fsSize.map(d => ({
-            mount: d.mount,
-            type: d.type,
-            sizeGB: Math.round(d.size / (1024 * 1024 * 1024)),
-            usedGB: Math.round(d.used / (1024 * 1024 * 1024)),
-            availableGB: Math.round((d.size - d.used) / (1024 * 1024 * 1024)),
-            usePercent: Math.round(d.use)
-          }));
-        }
-      } catch (e) {}
-    }
-
     const selectedMount = config.selectedDrive || (cachedDisks[0] ? cachedDisks[0].mount : 'C:');
     const diskInfo = cachedDisks.find(d => d.mount.toLowerCase() === selectedMount.toLowerCase()) || cachedDisks[0] || null;
 
@@ -1237,8 +1370,8 @@ async function collectMetrics() {
         brand: cachedCpuInfo.brand,
         speed: cachedCpuInfo.speed,
         cores: cachedCpuInfo.cores,
-        current: Math.round(load.currentLoad),
-        coresLoad: (load.cpus || []).map(c => Math.round(c.load))
+        current: Math.round(load.current),
+        coresLoad: (load.coresLoad || []).map(c => Math.round(c))
       },
       mem: {
         totalGB: (totalBytes / (1024 * 1024 * 1024)).toFixed(1),
@@ -1265,14 +1398,10 @@ async function collectMetrics() {
     }
   } catch (err) {
     console.error('Error collecting metrics:', err);
+  } finally {
+    isCollectingMetrics = false;
+    updateMetricsSchedule();
   }
-}
-
-let metricsInterval = null;
-function restartMetricsInterval() {
-  if (metricsInterval) clearInterval(metricsInterval);
-  const rate = config.refreshRate || 1000;
-  metricsInterval = setInterval(collectMetrics, rate);
 }
 
 app.whenReady().then(() => {
@@ -1280,7 +1409,7 @@ app.whenReady().then(() => {
 
   // Run initial tick and start refresh interval
   collectMetrics();
-  restartMetricsInterval();
+  updateMetricsSchedule();
 
   app.on('will-quit', () => {
     if (metricsInterval) clearInterval(metricsInterval);
