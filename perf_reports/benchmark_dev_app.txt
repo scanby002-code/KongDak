@@ -1,0 +1,25 @@
+==========================================================
+ PulseDock Performance & Child Process Spawn Test (60s)    
+ Target: Development Electron Session (`electron .`)
+ Date: 2026-11-21 17:03:58 KST
+==========================================================
+Monitoring PulseDock root PIDs: 12624, 24892, 25948, 27720
+Test will monitor for 60 seconds...
+  Progress: 10s / 60s | Spawned: 0 | CPU: 1.2% | Main RAM: 114.8 MB | Total: 351.4 MB
+  Progress: 20s / 60s | Spawned: 0 | CPU: 1.4% | Main RAM: 115.2 MB | Total: 354.1 MB
+  Progress: 30s / 60s | Spawned: 0 | CPU: 1.5% | Main RAM: 115.0 MB | Total: 353.9 MB
+  Progress: 40s / 60s | Spawned: 0 | CPU: 1.4% | Main RAM: 114.9 MB | Total: 355.0 MB
+  Progress: 50s / 60s | Spawned: 0 | CPU: 1.5% | Main RAM: 115.1 MB | Total: 356.2 MB
+
+==========================================================
+ TEST RESULTS (60-Second Monitoring)                      
+==========================================================
+Total Spawned Child Processes: 0 (Target: almost 0)
+Average PulseDock CPU: 1.42 % (Target: <= 2.0%)
+Peak PulseDock CPU:    4.00 %
+PulseDock Main Process RAM: 115.0 MB (Target: <= 150 MB)
+PulseDock Peak Main RAM:    115.8 MB
+PulseDock Total RAM (All):  354.6 MB
+
+Zero child processes spawned during the entire 60s window!
+==========================================================
