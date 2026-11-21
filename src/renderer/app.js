@@ -1057,21 +1057,45 @@ if (initialSavedLang && typeof applyLanguage === 'function') {
 
 // Auto-fit flyout height to exact drawer content with zero dead space and zero scroll
 let lastReportedHeight = 0;
+let lastKnownWorkAreaHeight = 0;
+let lastKnownScaleFactor = 1;
+
+function applyCompactMode(workAreaHeight, scaleFactor) {
+  if (workAreaHeight !== undefined && workAreaHeight !== null) {
+    lastKnownWorkAreaHeight = workAreaHeight;
+  }
+  if (scaleFactor !== undefined && scaleFactor !== null) {
+    lastKnownScaleFactor = scaleFactor;
+  }
+
+  const dpr = lastKnownScaleFactor || window.devicePixelRatio || 1;
+  const h = lastKnownWorkAreaHeight || window.screen.availHeight || window.innerHeight;
+
+  document.body.classList.remove('compact-125', 'compact-150');
+  if (dpr >= 1.45 || h <= 720) {
+    document.body.classList.add('compact-150');
+  } else if (dpr >= 1.2 || h <= 850) {
+    document.body.classList.add('compact-125');
+  }
+}
+
 function fitFlyoutHeight() {
   const drawer = document.getElementById('flyout-drawer');
   if (!drawer || !appContainer.classList.contains('flyout-open')) return;
 
-  const lastChild = drawer.lastElementChild;
-  if (!lastChild) return;
+  const summaryFooter = drawer.querySelector('.system-summary-footer');
+  const procSection = drawer.querySelector('.processes-section');
+  const bottomElement = summaryFooter || procSection || drawer;
 
   const drawerRect = drawer.getBoundingClientRect();
-  const lastChildRect = lastChild.getBoundingClientRect();
+  const bottomRect = bottomElement.getBoundingClientRect();
   const style = window.getComputedStyle(drawer);
-  const padBottom = parseFloat(style.paddingBottom) || 8;
-  const exactDrawerHeight = Math.ceil(lastChildRect.bottom - drawerRect.top + padBottom);
-  const totalWindowHeight = exactDrawerHeight + 40; // 40px is PILL_HEIGHT
+  const padBottom = parseFloat(style.paddingBottom) || 6;
+  const mb = parseFloat(style.marginBottom) || 10;
+  const exactDrawerHeight = Math.ceil(bottomRect.bottom - drawerRect.top + padBottom);
+  const totalWindowHeight = exactDrawerHeight + Math.round(mb) + 40; // 40px is PILL_HEIGHT
 
-  if (totalWindowHeight >= 600 && totalWindowHeight <= 1200) {
+  if (totalWindowHeight >= 350 && totalWindowHeight <= 1300) {
     if (Math.abs(lastReportedHeight - totalWindowHeight) >= 2) {
       lastReportedHeight = totalWindowHeight;
       if (window.api && window.api.updateFlyoutHeight) {
@@ -1089,6 +1113,7 @@ function toggleFlyout(forcedState) {
     isFlyoutOpen = !isFlyoutOpen;
   }
   if (isFlyoutOpen) {
+    applyCompactMode();
     appContainer.classList.add('flyout-open');
     setTimeout(() => {
       fitFlyoutHeight();
@@ -1105,8 +1130,13 @@ function toggleFlyout(forcedState) {
 }
 
 if (window.api && window.api.onToggleFlyoutState) {
-  window.api.onToggleFlyoutState((state) => {
-    toggleFlyout(state);
+  window.api.onToggleFlyoutState((payload) => {
+    let openState = payload;
+    if (payload && typeof payload === 'object') {
+      openState = payload.isOpen;
+      applyCompactMode(payload.workAreaHeight, payload.scaleFactor);
+    }
+    toggleFlyout(openState);
   });
 }
 

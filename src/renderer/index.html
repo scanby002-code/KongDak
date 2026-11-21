@@ -212,7 +212,7 @@
             </div>
             <span class="chart-badge" id="chart-cpu-val">0%</span>
           </div>
-          <canvas id="canvas-cpu" width="460" height="38"></canvas>
+          <canvas id="canvas-cpu" width="460" height="26"></canvas>
         </div>
 
         <div class="chart-box">
@@ -223,7 +223,7 @@
             </div>
             <span class="chart-badge" id="chart-ram-val">0%</span>
           </div>
-          <canvas id="canvas-ram" width="460" height="38"></canvas>
+          <canvas id="canvas-ram" width="460" height="26"></canvas>
         </div>
 
         <div class="chart-box">
@@ -231,7 +231,7 @@
             <span class="chart-title" data-i18n="netChartTitle">네트워크 트래픽 스트림 (다운로드 / 업로드)</span>
             <span class="chart-badge" id="chart-net-val">0 B/s</span>
           </div>
-          <canvas id="canvas-net" width="460" height="38"></canvas>
+          <canvas id="canvas-net" width="460" height="26"></canvas>
         </div>
       </div>
 
@@ -320,7 +320,7 @@
       <div class="processes-section">
         <div class="section-header-row">
           <span class="section-title" data-i18n="procSectionTitle">🔥 리소스 점유 상위 프로세스 (Top 10)</span>
-          <span class="section-sub" data-i18n="procSectionSub">컬럼 헤더 클릭 시 오름차순/내림차순 정렬</span>
+          <span class="section-sub" data-i18n="procSectionSub">헤더 클릭 시 정렬</span>
         </div>
         <div class="process-table-container">
           <table class="proc-table">
@@ -368,10 +368,10 @@
         </div>
       </div>
 
-      <!-- Rich Process Tooltip Popover (Flicker-Free & Protected Process Info) -->
-      <div class="proc-tooltip-popover" id="proc-tooltip-popover"></div>
-
     </div>
+
+    <!-- Rich Process Tooltip Popover (Flicker-Free & Protected Process Info) -->
+    <div class="proc-tooltip-popover" id="proc-tooltip-popover"></div>
 
   </div>
 

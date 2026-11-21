@@ -1,0 +1,20 @@
+[
+  {
+    "scale": "100%",
+    "windowHeight": "779px",
+    "workAreaHeight": "1032px",
+    "tenthRowVisible": "완전 표시 (스크롤 없음)"
+  },
+  {
+    "scale": "125%",
+    "windowHeight": "708px",
+    "workAreaHeight": "824px",
+    "tenthRowVisible": "완전 표시 (스크롤 없음)"
+  },
+  {
+    "scale": "150%",
+    "windowHeight": "656px",
+    "workAreaHeight": "680px",
+    "tenthRowVisible": "완전 표시 (스크롤 없음)"
+  }
+]

@@ -96,8 +96,19 @@ function setFlyoutState(open) {
     sendWatcherCommand('TABS_OFF');
   }
   if (mainWindow && !mainWindow.isDestroyed()) {
+    const curBounds = mainWindow.getBounds();
+    const currentPoint = {
+      x: curBounds.x + Math.floor(curBounds.width / 2),
+      y: curBounds.y + Math.floor(curBounds.height / 2)
+    };
+    const curDisplay = screen.getDisplayNearestPoint(currentPoint) || screen.getPrimaryDisplay();
+
     mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
-    mainWindow.webContents.send('toggle-flyout-state', isFlyoutOpen);
+    mainWindow.webContents.send('toggle-flyout-state', {
+      isOpen: isFlyoutOpen,
+      workAreaHeight: curDisplay.workArea.height,
+      scaleFactor: curDisplay.scaleFactor || 1
+    });
     if (isFlyoutOpen) {
       mainWindow.focus();
     } else {
@@ -479,7 +490,7 @@ function calculateCpuLoad() {
 
 const PILL_WIDTH = 480;
 const PILL_HEIGHT = 40;
-const DEFAULT_FLYOUT_HEIGHT = 840; // Calibrated natural height: exactly fits Top 10 + footer with zero bottom dead space
+const DEFAULT_FLYOUT_HEIGHT = 560; // Compact natural height: fits Top 10 + footer without clipping
 let dynamicFlyoutHeight = DEFAULT_FLYOUT_HEIGHT;
 
 let dynamicTrayLeft = 0;
@@ -487,20 +498,33 @@ let cachedDiskSpeed = { drive: 'C:', readBytes: 0, writeBytes: 0 };
 let cachedBrowserTabs = [];
 
 function getTargetBounds(forFlyout = isFlyoutOpen) {
-  const primaryDisplay = screen.getPrimaryDisplay();
-  const bounds = primaryDisplay.bounds;
-  const workArea = primaryDisplay.workArea;
+  let currentPoint = { x: 0, y: 0 };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const curBounds = mainWindow.getBounds();
+    currentPoint = {
+      x: curBounds.x + Math.floor(curBounds.width / 2),
+      y: curBounds.y + Math.floor(curBounds.height / 2)
+    };
+  } else {
+    currentPoint = (screen.getCursorScreenPoint && screen.getCursorScreenPoint()) || { x: 0, y: 0 };
+  }
+  const display = screen.getDisplayNearestPoint(currentPoint) || screen.getPrimaryDisplay();
+  const bounds = display.bounds;
+  const workArea = display.workArea;
 
-  const taskbarHeight = Math.max(40, bounds.height - workArea.height);
-  const taskbarY = workArea.height;
   const pillWidth = PILL_WIDTH;
   const pillHeight = PILL_HEIGHT;
-  // Dynamic height fitted to content: zero bottom dead space and zero scroll
-  const maxAllowedHeight = workArea.height - 20;
-  const flyoutHeight = Math.min(dynamicFlyoutHeight, maxAllowedHeight);
+
+  // Determine taskbar orientation
+  const isTopTaskbar = workArea.y > bounds.y;
+  const isLeftTaskbar = workArea.x > bounds.x;
+  const isRightTaskbar = workArea.width < bounds.width && workArea.x === bounds.x;
+
+  let taskbarHeight = bounds.height - workArea.height;
+  if (taskbarHeight < 40) taskbarHeight = 40;
 
   // Dynamic Tray Tracking: Docks exactly 12px to the left of Windows 11 Tray chevron (TrayNotifyWnd)
-  const scale = primaryDisplay.scaleFactor || 1;
+  const scale = display.scaleFactor || 1;
   let logicalTrayLeft = dynamicTrayLeft;
   if (logicalTrayLeft > bounds.width) {
     logicalTrayLeft = Math.round(logicalTrayLeft / scale);
@@ -510,18 +534,39 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
   if (logicalTrayLeft > 500) {
     defaultX = logicalTrayLeft - 12 - pillWidth;
   } else {
-    // Calibrated safe default (~12px before tray)
-    defaultX = bounds.width - 322 - pillWidth;
+    defaultX = bounds.x + bounds.width - 322 - pillWidth;
   }
-  const x = (config.taskbarX !== null && config.taskbarX !== undefined) ? config.taskbarX : defaultX;
+  let x = (config.taskbarX !== null && config.taskbarX !== undefined) ? config.taskbarX : defaultX;
+  // Ensure x is within screen bounds
+  x = Math.max(bounds.x + 8, Math.min(x, bounds.x + bounds.width - pillWidth - 8));
 
   // The taskbar pill bar is strictly anchored in the taskbar:
-  const pillY = taskbarY + Math.floor((taskbarHeight - pillHeight) / 2);
+  let pillY;
+  if (isTopTaskbar) {
+    const tbH = workArea.y - bounds.y;
+    pillY = bounds.y + Math.floor((tbH - pillHeight) / 2);
+  } else if (isLeftTaskbar || isRightTaskbar) {
+    pillY = workArea.y + workArea.height - pillHeight - 8;
+  } else {
+    // Bottom taskbar
+    const tbY = workArea.y + workArea.height;
+    pillY = tbY + Math.floor((taskbarHeight - pillHeight) / 2);
+  }
 
   if (forFlyout) {
-    // Flyout drawer opens upward; the bottom of the window is anchored at (pillY + pillHeight),
-    // guaranteeing that the taskbar pill NEVER shifts horizontally or vertically when opening/closing!
-    const y = (pillY + pillHeight) - flyoutHeight;
+    // Target height cannot exceed workArea.height - 16
+    const maxAllowedHeight = Math.max(300, workArea.height - 16);
+    const flyoutHeight = Math.min(dynamicFlyoutHeight, maxAllowedHeight);
+
+    let y;
+    if (isTopTaskbar) {
+      y = pillY;
+    } else {
+      y = (pillY + pillHeight) - flyoutHeight;
+      if (y < workArea.y + 8) {
+        y = workArea.y + 8;
+      }
+    }
     return { x, y, width: pillWidth, height: flyoutHeight };
   } else {
     return { x, y: pillY, width: pillWidth, height: pillHeight };
@@ -1000,10 +1045,10 @@ ipcMain.on('set-modal-open', (event, isOpen) => {
 });
 
 ipcMain.on('update-flyout-height', (event, newHeight) => {
-  if (typeof newHeight === 'number' && newHeight >= 500 && newHeight <= 1300) {
+  if (typeof newHeight === 'number' && newHeight >= 350 && newHeight <= 1300) {
     if (Math.abs(dynamicFlyoutHeight - newHeight) >= 2) {
       dynamicFlyoutHeight = newHeight;
-      if (isFlyoutOpen && mainWindow) {
+      if (isFlyoutOpen && mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.setBounds(getTargetBounds(true));
       }
     }

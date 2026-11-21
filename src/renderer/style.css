@@ -865,25 +865,26 @@ body.mode-taskbar .metric-chip:active {
   width: 100%;
   max-width: 480px;
   box-sizing: border-box;
-  padding: 8px 12px;
+  padding: 6px 10px;
   background: #1e2029; /* Solid, rich dark background */
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 18px 18px 6px 6px;
+  border-radius: 16px;
   box-shadow: none !important; /* NO box-shadow: eliminates rectangular/right-angled corner smudge */
-  gap: 5px;
+  gap: 4px;
   overflow-y: hidden; /* Zero scroll: All Top 10 processes and info fully visible at once */
   overflow-x: hidden;
   animation: slideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  margin-bottom: 10px; /* 8~12px gap above taskbar */
 }
 
 body.mode-taskbar .flyout-drawer {
   margin-top: 0;
-  margin-bottom: 0;
+  margin-bottom: 10px; /* 8~12px gap above taskbar */
   width: 100%;
   max-width: 480px;
   box-sizing: border-box;
-  border-bottom: none;
-  border-radius: 18px 18px 6px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
   box-shadow: none !important;
   animation: slideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -1359,14 +1360,15 @@ body.bg-light .net-ip-badge {
 .chart-section {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
+  margin-bottom: 2px;
 }
 
 .chart-box {
   background: var(--bg-card);
   border: 1px solid var(--border-glass);
   border-radius: var(--radius-card);
-  padding: 4px 8px;
+  padding: 3px 6px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
@@ -1374,40 +1376,40 @@ body.bg-light .net-ip-badge {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 2px;
+  margin-bottom: 1px;
 }
 
 .chart-head-left {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .chart-spec-badge {
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 600;
   color: #38bdf8;
   background: rgba(56, 189, 248, 0.15);
-  padding: 1px 5px;
+  padding: 1px 4px;
   border-radius: 4px;
   border: 1px solid rgba(56, 189, 248, 0.3);
 }
 
 .chart-title {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 600;
   color: var(--text-dim);
 }
 
 .chart-badge {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   color: var(--accent-primary);
 }
 
 canvas {
   width: 100%;
-  height: 46px;
+  height: 26px; /* Reduced 20~30% from 38px/46px */
   display: block;
 }
 
@@ -1415,17 +1417,18 @@ canvas {
 .cards-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px;
+  gap: 3px;
+  margin-bottom: 2px;
 }
 
 .info-card {
   background: var(--bg-card);
   border: 1px solid var(--border-glass);
   border-radius: var(--radius-card);
-  padding: 4px 8px;
+  padding: 3px 6px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1.5px;
   transition: border-color 0.2s, background 0.2s;
 }
 
@@ -1645,29 +1648,30 @@ body.bg-light .card-disk-speed {
 .processes-section {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   background: var(--bg-card);
   border: 1px solid var(--border-glass);
   border-radius: var(--radius-card);
-  padding: 5px 8px;
+  padding: 3px 6px;
 }
 
 .section-header-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding-bottom: 2px;
+  padding-bottom: 1px;
 }
 
 .section-title {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   color: var(--text-main);
 }
 
 .section-sub {
-  font-size: 9px;
+  font-size: 8.5px;
   color: var(--text-sub);
+  white-space: nowrap;
 }
 
 .process-table-container {
@@ -1678,13 +1682,14 @@ body.bg-light .card-disk-speed {
 .proc-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 10px;
+  font-size: 9.5px;
   table-layout: fixed; /* Rigid layout: perfectly fixes column widths & prevents any shifting */
 }
 
 .proc-table th {
   text-align: left;
-  padding: 3px 6px;
+  padding: 2px 4px;
+  font-size: 9px;
   font-weight: 600;
   color: var(--text-sub);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
@@ -1742,10 +1747,11 @@ body.bg-light .proc-table tbody tr.selected {
 }
 
 .proc-table td {
-  padding: 2.5px 6px;
+  padding: 1.5px 4px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.03);
   color: var(--text-dim);
-  line-height: 1.25;
+  font-size: 9px;
+  line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1843,10 +1849,12 @@ body.bg-light .proc-role-badge.badge-gpu {
 }
 
 .kill-btn {
-  padding: 1.5px 5px;
+  padding: 0 4px;
+  height: 15px;
   font-size: 8.5px;
+  line-height: 13px;
   font-weight: 600;
-  border-radius: 4px;
+  border-radius: 3px;
   border: 1px solid rgba(239, 68, 68, 0.3);
   background: rgba(239, 68, 68, 0.15);
   color: #fca5a5;
@@ -2133,12 +2141,12 @@ body.bg-light .ptip-path {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 8px;
-  margin-top: 3px;
+  padding: 2px 6px;
+  margin-top: 2px;
   background: rgba(0, 0, 0, 0.35);
-  border-radius: 8px;
+  border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.06);
-  font-size: 9.5px;
+  font-size: 8.5px;
   color: var(--text-sub);
 }
 
@@ -2197,4 +2205,132 @@ body.bg-light .ptip-path {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.3);
+}
+
+/* ==========================================================================
+   Compact Modes for High-DPI Display Scaling (125% / 150%)
+   ========================================================================== */
+body.compact-125 .flyout-drawer,
+.app-container.compact-125 .flyout-drawer {
+  padding: 5px 8px;
+  gap: 3px;
+  margin-bottom: 8px;
+}
+body.compact-125 canvas,
+.app-container.compact-125 canvas {
+  height: 22px;
+}
+body.compact-125 .chart-box,
+.app-container.compact-125 .chart-box {
+  padding: 2px 5px;
+}
+body.compact-125 .info-card,
+.app-container.compact-125 .info-card {
+  padding: 2px 5px;
+  gap: 1px;
+}
+body.compact-125 .card-name,
+body.compact-125 .chart-title,
+.app-container.compact-125 .card-name,
+.app-container.compact-125 .chart-title {
+  font-size: 9px;
+}
+body.compact-125 .card-main-val,
+.app-container.compact-125 .card-main-val {
+  font-size: 11px !important;
+}
+body.compact-125 .card-sub,
+.app-container.compact-125 .card-sub {
+  font-size: 8px;
+}
+body.compact-125 .processes-section,
+.app-container.compact-125 .processes-section {
+  padding: 2.5px 5px;
+  gap: 1.5px;
+}
+body.compact-125 .proc-table th,
+.app-container.compact-125 .proc-table th {
+  padding: 1.5px 3px;
+  font-size: 8.5px;
+}
+body.compact-125 .proc-table td,
+.app-container.compact-125 .proc-table td {
+  padding: 1px 3px;
+  font-size: 8.5px;
+  line-height: 1.1;
+}
+body.compact-125 .kill-btn,
+.app-container.compact-125 .kill-btn {
+  height: 14px;
+  font-size: 8px;
+  line-height: 12px;
+  padding: 0 3px;
+}
+body.compact-125 .system-summary-footer,
+.app-container.compact-125 .system-summary-footer {
+  padding: 1.5px 4px;
+  font-size: 8px;
+}
+
+/* Extra Compact Mode for 150% Scale */
+body.compact-150 .flyout-drawer,
+.app-container.compact-150 .flyout-drawer {
+  padding: 4px 6px;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+body.compact-150 canvas,
+.app-container.compact-150 canvas {
+  height: 18px;
+}
+body.compact-150 .chart-box,
+.app-container.compact-150 .chart-box {
+  padding: 1.5px 4px;
+}
+body.compact-150 .info-card,
+.app-container.compact-150 .info-card {
+  padding: 1.5px 4px;
+  gap: 0.5px;
+}
+body.compact-150 .card-name,
+body.compact-150 .chart-title,
+.app-container.compact-150 .card-name,
+.app-container.compact-150 .chart-title {
+  font-size: 8.5px;
+}
+body.compact-150 .card-main-val,
+.app-container.compact-150 .card-main-val {
+  font-size: 10px !important;
+}
+body.compact-150 .card-sub,
+.app-container.compact-150 .card-sub {
+  font-size: 7.5px;
+}
+body.compact-150 .processes-section,
+.app-container.compact-150 .processes-section {
+  padding: 2px 4px;
+  gap: 1px;
+}
+body.compact-150 .proc-table th,
+.app-container.compact-150 .proc-table th {
+  padding: 1px 2px;
+  font-size: 8px;
+}
+body.compact-150 .proc-table td,
+.app-container.compact-150 .proc-table td {
+  padding: 0.8px 2px;
+  font-size: 8px;
+  line-height: 1.05;
+}
+body.compact-150 .kill-btn,
+.app-container.compact-150 .kill-btn {
+  height: 13px;
+  font-size: 7.5px;
+  line-height: 11px;
+  padding: 0 2px;
+}
+body.compact-150 .system-summary-footer,
+.app-container.compact-150 .system-summary-footer {
+  padding: 1px 3px;
+  font-size: 7.5px;
 }
