@@ -73,6 +73,7 @@ app.on('second-instance', () => {
 
 let mainWindow = null;
 let isFullscreenActive = false; // updateGpuMetrics 등에서 일찍 참조하므로 파일 상단에서 선언
+let fullscreenWatcherProcess = null;
 let tray = null;
 let isFlyoutOpen = false;
 let lastFlyoutOpenedTime = 0;
@@ -550,7 +551,6 @@ process.on('exit', (code) => {
   logDebug('process.exit code=' + code);
 });
 
-let fullscreenWatcherProcess = null;
 let lastNetBytes = null;
 let cachedNetRxSec = 0;
 let cachedNetTxSec = 0;
