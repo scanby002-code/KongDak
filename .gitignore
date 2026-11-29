@@ -5,3 +5,5 @@ debug.log
 launcher_debug.log
 electron_run.log
 fs_out.txt
+
+_backup_tools/
