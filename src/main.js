@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, clipboard, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -86,6 +86,10 @@ let lastFlyoutOpenedTime = 0;
 let lastFlyoutClosedTime = 0;
 let flyoutFocusRetryTimer = null;
 let isModalOpen = false;
+let isScreenLocked = false;
+let isSystemSuspended = false;
+let watcherDiskState = null;
+let watcherDiskIntervalMs = 0;
 
 function reassertTopmost() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -112,19 +116,47 @@ function sendWatcherCommand(cmd) {
   }
 }
 
+function isStripDiskEnabled() {
+  return !!(config.taskbarStrip && config.modules && config.modules.disk === true);
+}
+
+function isDiskTrackingActive() {
+  return !isFullscreenActive && !isScreenLocked && !isSystemSuspended && (isFlyoutOpen || isStripDiskEnabled());
+}
+
+function syncWatcherDiskState() {
+  if (!fullscreenWatcherProcess) return;
+  const needFlyout = isFlyoutOpen && !isFullscreenActive && !isScreenLocked && !isSystemSuspended;
+  const needStrip = isStripDiskEnabled() && !isFullscreenActive && !isScreenLocked && !isSystemSuspended;
+  const shouldEnable = needFlyout || needStrip;
+  const desiredInterval = needFlyout ? 1000 : 2000;
+  if (shouldEnable !== watcherDiskState) {
+    watcherDiskState = shouldEnable;
+    sendWatcherCommand(shouldEnable ? 'DISK_ON' : 'DISK_OFF');
+    if (shouldEnable) {
+      watcherDiskIntervalMs = desiredInterval;
+      sendWatcherCommand(`DISK_INTERVAL:${desiredInterval}`);
+    }
+  } else if (shouldEnable && desiredInterval !== watcherDiskIntervalMs) {
+    watcherDiskIntervalMs = desiredInterval;
+    sendWatcherCommand(`DISK_INTERVAL:${desiredInterval}`);
+  }
+}
+
 function setFlyoutState(open) {
   isFlyoutOpen = open;
   if (isFlyoutOpen) {
     lastFlyoutOpenedTime = Date.now();
-    sendWatcherCommand('DISK_ON');
     sendWatcherCommand('PROCS_ON');
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
-    refreshDiskAsync(selMount, { allowNetwork: false });
+    if (driveTypes.size > 0 && Date.now() - lastDiskRefresh >= 60000) {
+      refreshDiskAsync(selMount, { reason: 'flyout', allowNetwork: false });
+    }
   } else {
     lastFlyoutClosedTime = Date.now();
-    sendWatcherCommand('DISK_OFF');
     sendWatcherCommand('PROCS_OFF');
   }
+  syncWatcherDiskState();
   if (mainWindow && !mainWindow.isDestroyed()) {
     const curBounds = mainWindow.getBounds();
     const currentPoint = {
@@ -186,14 +218,19 @@ let config = {
   taskbarX: null,
   trayOffset: 263, // Calibrated: perfectly flush next to Windows 11 tray chevron (~12px margin)
   refreshRate: 1000,
-  modules: { cpu: true, gpu: true, ram: true, net: true, weather: true }
+  modules: { cpu: true, gpu: true, ram: true, net: true, weather: true, disk: false }
 };
 
 // Load config
 try {
   if (fs.existsSync(configPath)) {
     const data = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    const defaultModules = { ...config.modules };
     config = { ...config, ...data };
+    config.modules = { ...defaultModules, ...(data.modules || {}) };
+    if (!data.modules || typeof data.modules.disk !== 'boolean') {
+      config.modules.disk = false;
+    }
     if (!Object.prototype.hasOwnProperty.call(data, 'taskbarStrip')) {
       config.taskbarStrip = false;
     }
@@ -274,6 +311,32 @@ function setAutoStart(enable) {
   }
 }
 
+function deduplicateRunRegistryKeys(autoStartEnabled) {
+  if (process.platform !== 'win32') return;
+  exec('reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"', (err, stdout) => {
+    if (err || !stdout) return;
+    const keepName = autoStartEnabled ? 'electron.app.PulseDock' : null;
+    let keptOne = false;
+    for (const rawLine of stdout.split(/\r?\n/)) {
+      const m = rawLine.match(/^\s*([^\s]+)\s+REG_SZ\s+(.*)$/i);
+      if (!m) continue;
+      const valName = m[1];
+      const valData = m[2] || '';
+      const isPulseDock = /pulsedock|wstats|wstat/i.test(valName) || /pulsedock|wstats|wstat/i.test(valData);
+      if (!isPulseDock) continue;
+      if (!autoStartEnabled) {
+        exec(`reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "${valName}" /f`, () => {});
+        continue;
+      }
+      if (!keptOne && (valName === keepName || valName === 'PulseDock')) {
+        keptOne = true;
+      } else {
+        exec(`reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "${valName}" /f`, () => {});
+      }
+    }
+  });
+}
+
 function syncAutoStartState() {
   if (process.platform === 'win32') {
     try {
@@ -281,6 +344,7 @@ function syncAutoStartState() {
       if (typeof settings.openAtLogin === 'boolean') {
         config.autoStart = settings.openAtLogin;
       }
+      deduplicateRunRegistryKeys(!!config.autoStart);
       saveConfig();
       if (tray && typeof updateContextMenu === 'function') {
         updateContextMenu();
@@ -407,14 +471,21 @@ let detectedDrives = [(config.selectedDrive || 'C:').replace(/\\+$/, '').toUpper
 const diskInFlight = new Set();
 const diskCache = new Map();
 let lastDiskRefresh = 0;
+let startupDiskDone = false;
+let hadDiskWriteSinceRefresh = false;
 
 function refreshDiskAsync(mount, opts = {}) {
   if (!mount) return;
+  if (driveTypes.size === 0) return; // Guard: do not statfs before DRIVES list arrives
+  if (!opts.allowWhenOff && !isFlyoutOpen && !isStripDiskEnabled()) return;
   const normMount = mount.replace(/\\+$/, '').toUpperCase();
   const dtype = driveTypes.get(normMount);
   if (dtype === 4 && !opts.allowNetwork) return; // Skip automatic polling on network drives (4)
   if (diskInFlight.has(normMount)) return;
   diskInFlight.add(normMount);
+  lastDiskRefresh = Date.now();
+  const reason = opts.reason || 'select';
+  logDebug(`DISK_STATFS:${normMount}|${reason}`);
 
   fs.promises.statfs(normMount + '\\')
     .then((s) => {
@@ -450,17 +521,11 @@ function refreshDiskAsync(mount, opts = {}) {
     .finally(() => {
       diskInFlight.delete(normMount);
       lastDiskRefresh = Date.now();
+      if (isStripDiskEnabled()) {
+        sendStripMetrics();
+      }
     });
 }
-
-function updateSelectedDiskSpace() {
-  if (isFullscreenActive) return;
-  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) return;
-  const target = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
-  refreshDiskAsync(target, { allowNetwork: false });
-}
-updateSelectedDiskSpace();
-setInterval(updateSelectedDiskSpace, 30000);
 
 // Latency Measurement (via native net.Socket TCP connect to 1.1.1.1:443, 10s interval, 2s timeout, overlap protection)
 let isLatencyChecking = false;
@@ -706,10 +771,12 @@ function startFullscreenWatcher() {
       fullscreenWatcherProcess.stdout.setEncoding('utf8');
     }
 
+    watcherDiskState = null;
+    watcherDiskIntervalMs = 0;
     if (config.selectedDrive) {
       sendWatcherCommand(`SET_DISK:${config.selectedDrive}`);
     }
-    sendWatcherCommand(isFlyoutOpen ? 'DISK_ON' : 'DISK_OFF');
+    syncWatcherDiskState();
     sendWatcherCommand(isFlyoutOpen ? 'PROCS_ON' : 'PROCS_OFF');
     sendDockHwnd();
     if (config.taskbarStrip) {
@@ -787,6 +854,8 @@ function startFullscreenWatcher() {
           logDebug(line.trim());
         } else if (line.startsWith('DOCK_RAISED:')) {
           logDebug(line.trim());
+        } else if (line.startsWith('DISK_PDH_')) {
+          logDebug(line.trim());
         } else if (line.startsWith('DRIVES:')) {
           const raw = line.substring(7).trim();
           const mounts = [];
@@ -804,8 +873,9 @@ function startFullscreenWatcher() {
           if (mounts.length > 0) {
             detectedDrives = mounts;
             const selMount = (config.selectedDrive || mounts[0]).replace(/\\+$/, '').toUpperCase();
-            if (mounts.includes(selMount)) {
-              refreshDiskAsync(selMount, { allowNetwork: false });
+            if (!startupDiskDone && mounts.includes(selMount) && isDiskTrackingActive()) {
+              startupDiskDone = true;
+              refreshDiskAsync(selMount, { reason: 'startup', allowNetwork: false });
             }
           }
         } else if (line.startsWith('TRAY_LEFT:')) {
@@ -819,11 +889,22 @@ function startFullscreenWatcher() {
         } else if (line.startsWith('DISK_SPEED:')) {
           const parts = line.substring(11).split('|');
           if (parts.length >= 3) {
+            const drv = (parts[0] || '').toUpperCase();
+            const rB = parseFloat(parts[1]);
+            const wB = parseFloat(parts[2]);
             cachedDiskSpeed = {
-              drive: parts[0],
-              readBytes: parseFloat(parts[1]) || 0,
-              writeBytes: parseFloat(parts[2]) || 0
+              drive: drv,
+              readBytes: isNaN(rB) ? -1 : rB,
+              writeBytes: isNaN(wB) ? -1 : wB
             };
+            const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
+            if (drv === selMount && cachedDiskSpeed.writeBytes > 0) {
+              hadDiskWriteSinceRefresh = true;
+            }
+            if (hadDiskWriteSinceRefresh && Date.now() - lastDiskRefresh >= 60000 && isDiskTrackingActive() && driveTypes.size > 0) {
+              hadDiskWriteSinceRefresh = false;
+              refreshDiskAsync(selMount, { reason: 'write', allowNetwork: false });
+            }
           }
         } else if (line.startsWith('NET_BYTES:')) {
           const parts = line.substring(10).split('|');
@@ -954,6 +1035,7 @@ function onFullscreenEnter() {
     mainWindow.hide();
   }
   updateMetricsSchedule();
+  syncWatcherDiskState();
 }
 
 function onFullscreenExit() {
@@ -969,6 +1051,7 @@ function onFullscreenExit() {
     }
   }
   updateMetricsSchedule();
+  syncWatcherDiskState();
 }
 
 function createWindow() {
@@ -1292,6 +1375,10 @@ function sendStripMetrics() {
   if (!config.taskbarStrip) return;
   const mods = config.modules || {};
   const enabledList = ['cpu', 'gpu', 'ram', 'net', 'weather'].filter(k => mods[k] !== false);
+  const diskModOn = (mods.disk === true);
+  if (diskModOn) {
+    enabledList.push('disk');
+  }
   const cpuVal = Math.round(Number(lastStripMetrics.cpu) || 0);
   const ramVal = Math.round(Number(lastStripMetrics.ram) || 0);
   const gpuVal = (typeof lastStripMetrics.gpu === 'number' && lastStripMetrics.gpu >= 0) ? Math.round(lastStripMetrics.gpu) : -1;
@@ -1310,7 +1397,19 @@ function sendStripMetrics() {
   const txNum = Number(lastStripMetrics.tx) || 0;
   const netActive = (rxNum > 50 * 1024 || txNum > 20 * 1024) ? 1 : 0;
   const theme = config.theme || 'cyber-neon';
-  sendWatcherCommand(`STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}`);
+  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}`;
+  if (diskModOn) {
+    const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
+    const dc = diskCache.get(selMount);
+    const dok = (dc && dc.ok) ? 1 : 0;
+    const dtot = dok ? dc.sizeGB : 0;
+    const dused = dok ? dc.usedGB : 0;
+    const speedMatch = cachedDiskSpeed && (cachedDiskSpeed.drive || '').toUpperCase() === selMount;
+    const dr = (speedMatch && cachedDiskSpeed.readBytes >= 0) ? Math.round(Number(cachedDiskSpeed.readBytes)) : -1;
+    const dw = (speedMatch && cachedDiskSpeed.writeBytes >= 0) ? Math.round(Number(cachedDiskSpeed.writeBytes)) : -1;
+    cmd += `|dk=${selMount}|dtot=${dtot}|dused=${dused}|dr=${dr}|dw=${dw}|dok=${dok}`;
+  }
+  sendWatcherCommand(cmd);
 }
 
 function fallbackStripToClassicBar(reason) {
@@ -1367,6 +1466,7 @@ function setTaskbarStrip(enabled) {
     try { updateTrayContextMenu(); } catch (_) {}
   }
   updateMetricsSchedule();
+  syncWatcherDiskState();
   if (config.taskbarStrip) {
     sendStripMetrics();
     collectMetrics();
@@ -1445,8 +1545,15 @@ ipcMain.on('set-refresh-rate', (event, rate) => {
 
 ipcMain.on('set-modules', (event, modules) => {
   if (modules && typeof modules === 'object') {
+    const prevDisk = !!(config.modules && config.modules.disk === true);
     config.modules = { ...config.modules, ...modules };
+    config.modules.disk = (config.modules.disk === true);
     saveConfig();
+    syncWatcherDiskState();
+    if (!prevDisk && config.modules.disk === true && driveTypes.size > 0 && lastDiskRefresh === 0) {
+      const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
+      refreshDiskAsync(selMount, { reason: 'select', allowNetwork: false });
+    }
     if (config.taskbarStrip) {
       sendStripMetrics();
     }
@@ -1499,16 +1606,18 @@ ipcMain.on('set-selected-drive', (event, drive) => {
   if (drive && typeof drive === 'string') {
     const normDrive = drive.replace(/\\+$/, '').toUpperCase();
     config.selectedDrive = normDrive;
+    hadDiskWriteSinceRefresh = false;
     saveConfig();
     sendWatcherCommand(`SET_DISK:${normDrive}`);
-    refreshDiskAsync(normDrive, { allowNetwork: true });
+    refreshDiskAsync(normDrive, { reason: 'select', allowNetwork: true });
     collectMetrics();
   }
 });
 
 ipcMain.on('refresh-drive-list', () => {
+  if (driveTypes.size === 0 || (!isFlyoutOpen && !isStripDiskEnabled())) return;
   for (const m of detectedDrives) {
-    refreshDiskAsync(m, { allowNetwork: false });
+    refreshDiskAsync(m, { reason: 'flyout', allowNetwork: false });
   }
 });
 
@@ -1846,6 +1955,31 @@ async function collectMetrics() {
 
 app.whenReady().then(() => {
   createWindow();
+
+  powerMonitor.on('lock-screen', () => {
+    isScreenLocked = true;
+    logDebug('powerMonitor: lock-screen (DISK_OFF)');
+    syncWatcherDiskState();
+    updateMetricsSchedule();
+  });
+  powerMonitor.on('unlock-screen', () => {
+    isScreenLocked = false;
+    logDebug('powerMonitor: unlock-screen (restore disk)');
+    syncWatcherDiskState();
+    updateMetricsSchedule();
+  });
+  powerMonitor.on('suspend', () => {
+    isSystemSuspended = true;
+    logDebug('powerMonitor: suspend (DISK_OFF)');
+    syncWatcherDiskState();
+    updateMetricsSchedule();
+  });
+  powerMonitor.on('resume', () => {
+    isSystemSuspended = false;
+    logDebug('powerMonitor: resume (restore disk)');
+    syncWatcherDiskState();
+    updateMetricsSchedule();
+  });
 
   // Run initial tick and start refresh interval
   collectMetrics();

@@ -924,6 +924,14 @@ if (window.api) {
           ? window.t('storageSub', { pct: Math.max(0, 100 - data.disk.usePercent) })
           : `${Math.max(0, 100 - data.disk.usePercent)}% 여유 공간`;
       }
+
+      const pillDiskRing = document.getElementById('pill-disk-ring');
+      const pillDiskBadge = document.getElementById('pill-disk-badge');
+      const pillDiskVal = document.getElementById('pill-disk-val');
+      const drvLetter = (data.disk.mount || 'C:').charAt(0).toUpperCase();
+      if (pillDiskBadge) pillDiskBadge.textContent = drvLetter;
+      if (pillDiskRing) setRingProgress(pillDiskRing, data.disk.ok === false ? 0 : (data.disk.usePercent || 0));
+      if (pillDiskVal) pillDiskVal.textContent = data.disk.ok === false ? `${drvLetter}: --` : `${data.disk.usedGB}/${data.disk.sizeGB}G`;
     }
 
     if (Array.isArray(data.openTabs)) {
@@ -931,8 +939,23 @@ if (window.api) {
     }
 
     if (data.diskSpeed) {
-      const readFmt = formatBytes(data.diskSpeed.readBytes);
-      const writeFmt = formatBytes(data.diskSpeed.writeBytes);
+      const hasSpeed = Number(data.diskSpeed.readBytes) >= 0 && Number(data.diskSpeed.writeBytes) >= 0;
+      const fmtCompact = (b) => {
+        const n = Number(b);
+        if (isNaN(n) || n < 0) return '--';
+        if (n < 50) return '0B';
+        const u = ['B', 'K', 'M', 'G', 'T'];
+        const i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+        return `${i === 0 ? Math.round(n) : (n / Math.pow(1024, i)).toFixed(1)}${u[i]}`;
+      };
+      const pillDiskSpeed = document.getElementById('pill-disk-speed');
+      if (pillDiskSpeed) {
+        pillDiskSpeed.textContent = hasSpeed
+          ? `R ${fmtCompact(data.diskSpeed.readBytes)} · W ${fmtCompact(data.diskSpeed.writeBytes)}`
+          : 'R -- · W --';
+      }
+      const readFmt = hasSpeed ? formatBytes(data.diskSpeed.readBytes) : '--';
+      const writeFmt = hasSpeed ? formatBytes(data.diskSpeed.writeBytes) : '--';
       const cardDiskSpeed = document.getElementById('card-disk-speed');
       const cardDiskSpeedDetail = document.getElementById('card-disk-speed-detail');
       if (cardDiskSpeed) {
@@ -1243,8 +1266,8 @@ if (window.api) {
         updateAutoStartUI(cfg.autoStart);
       }
       if (cfg.modules) {
-        Object.keys(cfg.modules).forEach(mod => {
-          const isVis = cfg.modules[mod] !== false;
+        Object.keys(chipMap).forEach(mod => {
+          const isVis = mod === 'disk' ? (cfg.modules[mod] === true) : (cfg.modules[mod] !== false);
           applyModuleVisibility(mod, isVis);
           const pill = document.querySelector(`#module-toggles .mod-pill[data-mod="${mod}"]`);
           if (pill) {
@@ -1323,7 +1346,8 @@ const chipMap = {
   gpu: document.getElementById('chip-gpu'),
   ram: document.getElementById('chip-ram'),
   net: document.getElementById('chip-net'),
-  weather: document.getElementById('chip-weather')
+  weather: document.getElementById('chip-weather'),
+  disk: document.getElementById('chip-disk')
 };
 
 function applyModuleVisibility(mod, isVisible) {
