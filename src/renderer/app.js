@@ -93,6 +93,7 @@ const drivePicker = document.getElementById('drive-picker');
 const drivePickerList = document.getElementById('drive-picker-list');
 let availableDisks = [];
 let currentSelectedDrive = 'C:';
+let latestOpenTabs = [];
 
 function renderDrivePicker() {
   if (!drivePickerList || availableDisks.length === 0) return;
@@ -101,10 +102,17 @@ function renderDrivePicker() {
     const item = document.createElement('div');
     const isAct = d.mount.toLowerCase() === currentSelectedDrive.toLowerCase();
     item.className = `drive-item ${isAct ? 'active' : ''}`;
-    const freePct = Math.max(0, 100 - d.usePercent);
+    let detailHtml;
+    if (d.ok === false) {
+      const hint = d.isNetwork ? '네트워크 (선택 시 조회)' : '연결 안 됨 (-- GB)';
+      detailHtml = `<span style="opacity:0.7;">${hint}</span>`;
+    } else {
+      const freePct = Math.max(0, 100 - d.usePercent);
+      detailHtml = `<span>${d.usedGB} / ${d.sizeGB} GB <small style="opacity:0.8;">(${freePct}% 여유)</small></span>`;
+    }
     item.innerHTML = `
       <span><strong>${d.mount}</strong> (${d.type || 'NTFS'})</span>
-      <span>${d.usedGB} / ${d.sizeGB} GB <small style="opacity:0.8;">(${freePct}% 여유)</small></span>
+      ${detailHtml}
     `;
     item.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -127,7 +135,11 @@ function renderDrivePicker() {
 if (cardStorage && drivePicker) {
   cardStorage.addEventListener('click', (e) => {
     if (e.target.closest('.drive-picker-popover')) return;
+    const willOpen = !drivePicker.classList.contains('open');
     drivePicker.classList.toggle('open');
+    if (willOpen && window.api && window.api.refreshDriveList) {
+      window.api.refreshDriveList();
+    }
   });
 
   window.addEventListener('click', (e) => {
@@ -420,10 +432,11 @@ function buildProcTooltipHtml(proc) {
   // Open Browser Tabs
   let tabsSectionHtml = '';
   const isBrowserProc = proc.name && (proc.name.toLowerCase().includes('chrome') || proc.name.toLowerCase().includes('edge') || proc.name.toLowerCase().includes('whale') || proc.name.toLowerCase().includes('brave'));
-  if (isBrowserProc && proc.openTabs && proc.openTabs.length > 0) {
-    const sectionTitle = isEn ? `📑 Detected Browser Tabs (${proc.openTabs.length}):` : `📑 감지된 브라우저 탭 (${proc.openTabs.length}개):`;
+  const resolvedOpenTabs = (proc.openTabs && proc.openTabs.length > 0) ? proc.openTabs : latestOpenTabs;
+  if (isBrowserProc && resolvedOpenTabs && resolvedOpenTabs.length > 0) {
+    const sectionTitle = isEn ? `📑 Detected Browser Tabs (${resolvedOpenTabs.length}):` : `📑 감지된 브라우저 탭 (${resolvedOpenTabs.length}개):`;
     const maxTabsToShow = 6;
-    const tabItems = proc.openTabs.slice(0, maxTabsToShow).map((tabTitle, idx) => {
+    const tabItems = resolvedOpenTabs.slice(0, maxTabsToShow).map((tabTitle, idx) => {
       let icon = '📄';
       const lowTitle = (tabTitle || '').toLowerCase();
       if (lowTitle.includes('youtube')) icon = '📺';
@@ -440,8 +453,8 @@ function buildProcTooltipHtml(proc) {
       `;
     }).join('');
 
-    const extraNote = proc.openTabs.length > maxTabsToShow
-      ? `<div style="font-size:9px; color:#64748b; margin-top:2px;">+ ${proc.openTabs.length - maxTabsToShow}개 탭 추가 실행 중</div>`
+    const extraNote = resolvedOpenTabs.length > maxTabsToShow
+      ? `<div style="font-size:9px; color:#64748b; margin-top:2px;">+ ${resolvedOpenTabs.length - maxTabsToShow}개 탭 추가 실행 중</div>`
       : '';
 
     tabsSectionHtml = `
@@ -573,8 +586,16 @@ function renderProcessListTable() {
       </td>
     `;
 
-    // Row hover for flicker-free custom rich tooltip
+    // Row hover for flicker-free custom rich tooltip (on-demand browser tab scan only for browser rows)
     tr.addEventListener('mouseenter', () => {
+      const lowName = (proc.name || '').toLowerCase();
+      if (
+        (lowName.includes('chrome') || lowName.includes('msedge') || lowName.includes('whale')) &&
+        window.api &&
+        window.api.requestBrowserTabs
+      ) {
+        window.api.requestBrowserTabs();
+      }
       showProcTooltip(proc, tr);
     });
     tr.addEventListener('mouseleave', (e) => {
@@ -892,11 +913,21 @@ if (window.api) {
           ? window.t('storageCardName', { drive: data.disk.mount })
           : `저장공간 (${data.disk.mount})`;
       }
-      cardDiskVal.textContent = `${data.disk.usedGB} GB / ${data.disk.sizeGB} GB`;
-      barDisk.style.width = `${data.disk.usePercent}%`;
-      cardDiskSub.textContent = typeof window.t === 'function'
-        ? window.t('storageSub', { pct: Math.max(0, 100 - data.disk.usePercent) })
-        : `${Math.max(0, 100 - data.disk.usePercent)}% 여유 공간`;
+      if (data.disk.ok === false) {
+        cardDiskVal.textContent = '-- / -- GB';
+        barDisk.style.width = '0%';
+        cardDiskSub.textContent = data.disk.isNetwork ? '네트워크 (선택 시 조회)' : '연결 상태: --';
+      } else {
+        cardDiskVal.textContent = `${data.disk.usedGB} GB / ${data.disk.sizeGB} GB`;
+        barDisk.style.width = `${data.disk.usePercent}%`;
+        cardDiskSub.textContent = typeof window.t === 'function'
+          ? window.t('storageSub', { pct: Math.max(0, 100 - data.disk.usePercent) })
+          : `${Math.max(0, 100 - data.disk.usePercent)}% 여유 공간`;
+      }
+    }
+
+    if (Array.isArray(data.openTabs)) {
+      latestOpenTabs = data.openTabs;
     }
 
     if (data.diskSpeed) {
@@ -1091,9 +1122,11 @@ function fitFlyoutHeight() {
   const bottomRect = bottomElement.getBoundingClientRect();
   const style = window.getComputedStyle(drawer);
   const padBottom = parseFloat(style.paddingBottom) || 6;
-  const mb = parseFloat(style.marginBottom) || 10;
+  const isStrip = document.body.classList.contains('strip-mode');
+  const mb = isStrip ? 0 : (parseFloat(style.marginBottom) || 10);
+  const barOffset = isStrip ? 0 : 40; // 40px is PILL_HEIGHT
   const exactDrawerHeight = Math.ceil(bottomRect.bottom - drawerRect.top + padBottom);
-  const totalWindowHeight = exactDrawerHeight + Math.round(mb) + 40; // 40px is PILL_HEIGHT
+  const totalWindowHeight = exactDrawerHeight + Math.round(mb) + barOffset;
 
   if (totalWindowHeight >= 350 && totalWindowHeight <= 1300) {
     if (Math.abs(lastReportedHeight - totalWindowHeight) >= 2) {
@@ -1134,6 +1167,9 @@ if (window.api && window.api.onToggleFlyoutState) {
     let openState = payload;
     if (payload && typeof payload === 'object') {
       openState = payload.isOpen;
+      if (payload.stripMode !== undefined) {
+        applyStripModeUI(!!payload.stripMode);
+      }
       applyCompactMode(payload.workAreaHeight, payload.scaleFactor);
     }
     toggleFlyout(openState);
@@ -1172,6 +1208,9 @@ themeDots.forEach((dot) => {
     dot.classList.add('active');
     currentTheme = dot.getAttribute('data-theme');
     updateBodyClasses();
+    if (window.api && window.api.setTheme) {
+      window.api.setTheme(currentTheme);
+    }
     setTimeout(updateCharts, 50);
   });
 });
@@ -1219,7 +1258,38 @@ if (window.api) {
           p.classList.toggle('active', parseInt(p.getAttribute('data-rate'), 10) === cfg.refreshRate);
         });
       }
+      applyStripModeUI(!!cfg.taskbarStrip);
     }
+  });
+}
+
+function applyStripModeUI(enabled) {
+  document.body.classList.toggle('strip-mode', !!enabled);
+  const stripPills = document.querySelectorAll('#taskbar-strip-toggles .range-pill');
+  stripPills.forEach(p => {
+    const val = p.getAttribute('data-strip') === 'true';
+    p.classList.toggle('active', val === !!enabled);
+  });
+  if (typeof fitFlyoutHeight === 'function') {
+    setTimeout(fitFlyoutHeight, 30);
+  }
+}
+
+const stripModePills = document.querySelectorAll('#taskbar-strip-toggles .range-pill');
+stripModePills.forEach(pill => {
+  pill.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const enabled = pill.getAttribute('data-strip') === 'true';
+    applyStripModeUI(enabled);
+    if (window.api && window.api.setTaskbarStrip) {
+      window.api.setTaskbarStrip(enabled);
+    }
+  });
+});
+
+if (window.api && window.api.onStripModeChanged) {
+  window.api.onStripModeChanged((enabled) => {
+    applyStripModeUI(enabled);
   });
 }
 

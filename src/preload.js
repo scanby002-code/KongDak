@@ -21,7 +21,10 @@ contextBridge.exposeInMainWorld('api', {
   updateTaskbarX: (newX) => ipcRenderer.send('update-taskbar-x', newX),
   updateFlyoutHeight: (height) => ipcRenderer.send('update-flyout-height', height),
   setBgMode: (mode) => ipcRenderer.send('set-bg-mode', mode),
+  setTheme: (theme) => ipcRenderer.send('set-theme', theme),
   setSelectedDrive: (drive) => ipcRenderer.send('set-selected-drive', drive),
+  refreshDriveList: () => ipcRenderer.send('refresh-drive-list'),
+  requestBrowserTabs: () => ipcRenderer.send('request-browser-tabs'),
   setLang: (lang) => ipcRenderer.send('set-lang', lang),
   setModalOpen: (isOpen) => ipcRenderer.send('set-modal-open', isOpen),
   setAutoStart: (enable) => ipcRenderer.send('set-auto-start', enable),
@@ -40,6 +43,10 @@ contextBridge.exposeInMainWorld('api', {
   copyToClipboard: (text) => ipcRenderer.send('copy-to-clipboard', text),
   setRefreshRate: (rate) => ipcRenderer.send('set-refresh-rate', rate),
   setModules: (modules) => ipcRenderer.send('set-modules', modules),
+  setTaskbarStrip: (enabled) => ipcRenderer.send('set-taskbar-strip', !!enabled),
+  onStripModeChanged: (callback) => {
+    ipcRenderer.on('strip-mode-changed', (event, enabled) => callback(!!enabled));
+  },
 
   // Request initial config
   getConfig: () => ipcRenderer.invoke('get-config')

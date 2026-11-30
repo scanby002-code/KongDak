@@ -61,10 +61,14 @@ app.on('second-instance', () => {
   logDebug('second-instance triggered: restoring and displaying PulseDock');
   if (mainWindow && !mainWindow.isDestroyed()) {
     isFullscreenActive = false;
-    mainWindow.setBounds(getTargetBounds(false));
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.showInactive();
-    mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    if (config.taskbarStrip && !isFlyoutOpen) {
+      mainWindow.hide();
+    } else {
+      mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.showInactive();
+      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    }
   } else {
     createWindow();
   }
@@ -73,10 +77,32 @@ app.on('second-instance', () => {
 let mainWindow = null;
 let isFullscreenActive = false; // updateGpuMetrics 등에서 일찍 참조하므로 파일 상단에서 선언
 let fullscreenWatcherProcess = null;
+let watcherRestartDelay = 2000;
+let watcherStartedAt = 0;
+let watcherRestartTimer = null;
 let tray = null;
 let isFlyoutOpen = false;
 let lastFlyoutOpenedTime = 0;
+let lastFlyoutClosedTime = 0;
+let flyoutFocusRetryTimer = null;
 let isModalOpen = false;
+
+function reassertTopmost() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!mainWindow.isVisible() || isFullscreenActive || !config.alwaysOnTop) return;
+  mainWindow.setAlwaysOnTop(true, 'screen-saver');
+}
+
+function sendDockHwnd() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!config.alwaysOnTop) {
+    sendWatcherCommand('DOCK_HWND:0');
+    return;
+  }
+  const buf = mainWindow.getNativeWindowHandle();
+  const hwnd = buf.length >= 8 ? buf.readBigUInt64LE(0) : BigInt(buf.readUInt32LE(0));
+  sendWatcherCommand(`DOCK_HWND:${hwnd.toString()}`);
+}
 
 function sendWatcherCommand(cmd) {
   if (fullscreenWatcherProcess && fullscreenWatcherProcess.stdin && !fullscreenWatcherProcess.stdin.destroyed) {
@@ -90,10 +116,13 @@ function setFlyoutState(open) {
   isFlyoutOpen = open;
   if (isFlyoutOpen) {
     lastFlyoutOpenedTime = Date.now();
-    sendWatcherCommand('TABS_ON');
+    sendWatcherCommand('DISK_ON');
     sendWatcherCommand('PROCS_ON');
+    const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
+    refreshDiskAsync(selMount, { allowNetwork: false });
   } else {
-    sendWatcherCommand('TABS_OFF');
+    lastFlyoutClosedTime = Date.now();
+    sendWatcherCommand('DISK_OFF');
     sendWatcherCommand('PROCS_OFF');
   }
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -107,14 +136,33 @@ function setFlyoutState(open) {
     mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
     mainWindow.webContents.send('toggle-flyout-state', {
       isOpen: isFlyoutOpen,
+      stripMode: !!config.taskbarStrip,
       workAreaHeight: curDisplay.workArea.height,
       scaleFactor: curDisplay.scaleFactor || 1
     });
+    if (flyoutFocusRetryTimer) {
+      clearTimeout(flyoutFocusRetryTimer);
+      flyoutFocusRetryTimer = null;
+    }
     if (isFlyoutOpen) {
+      if (config.taskbarStrip && !mainWindow.isVisible()) {
+        mainWindow.show();
+      }
       mainWindow.focus();
+      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      flyoutFocusRetryTimer = setTimeout(() => {
+        flyoutFocusRetryTimer = null;
+        if (isFlyoutOpen && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isFocused()) {
+          mainWindow.focus();
+        }
+      }, 150);
+      collectMetrics();
+    } else if (config.taskbarStrip) {
+      mainWindow.hide();
     } else {
       mainWindow.setAlwaysOnTop(true, 'screen-saver');
     }
+    updateMetricsSchedule();
   }
 }
 
@@ -132,6 +180,7 @@ let config = {
   lang: 'auto', // 'auto' | 'ko' | 'en'
   alwaysOnTop: true,
   autoStart: false, // Windows startup auto-run
+  taskbarStrip: true, // Native child taskbar strip enabled by default for new installs
   selectedDrive: 'C:',
   floatingPos: null,
   taskbarX: null,
@@ -145,6 +194,9 @@ try {
   if (fs.existsSync(configPath)) {
     const data = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     config = { ...config, ...data };
+    if (!Object.prototype.hasOwnProperty.call(data, 'taskbarStrip')) {
+      config.taskbarStrip = false;
+    }
     // Migrate legacy or oversized test offset (365px created 102px blank space)
     if (config.trayOffset === 365 || !config.trayOffset) {
       config.trayOffset = 263;
@@ -153,6 +205,19 @@ try {
   }
 } catch (e) {
   console.error('Failed to load config:', e);
+}
+
+if (process.argv.includes('--taskbar-strip')) {
+  config.taskbarStrip = true;
+}
+
+function formatStripRate(bytesPerSec) {
+  const bytes = Number(bytesPerSec) || 0;
+  if (bytes <= 0) return '0 B/s';
+  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  const val = (bytes / Math.pow(1024, i)).toFixed(i > 0 ? 1 : 0);
+  return `${val} ${units[i]}`;
 }
 
 function saveConfig() {
@@ -182,7 +247,7 @@ function setAutoStart(enable) {
 
   const exeTarget = getAutoStartExecutablePath();
 
-  // 1. Electron built-in LoginItemSettings
+  // 1. Electron built-in LoginItemSettings (single source of truth; no duplicate reg add)
   try {
     app.setLoginItemSettings({
       openAtLogin: config.autoStart,
@@ -193,18 +258,11 @@ function setAutoStart(enable) {
     console.error('setLoginItemSettings error:', err);
   }
 
-  // 2. Windows Registry HKCU\Software\Microsoft\Windows\CurrentVersion\Run
-  if (process.platform === 'win32') {
-    if (config.autoStart) {
-      const regCmd = `reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "PulseDock" /t REG_SZ /d "\\"${exeTarget}\\"" /f`;
-      exec(regCmd, (err) => {
-        if (err) console.error('Failed to add registry run key:', err);
-      });
-    } else {
-      exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "PulseDock" /f', () => {});
-      exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "wStats" /f', () => {});
-      exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "wStat" /f', () => {});
-    }
+  // Clean up legacy Run keys only when disabling so old entries don't linger
+  if (process.platform === 'win32' && !config.autoStart) {
+    exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "PulseDock" /f', () => {});
+    exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "wStats" /f', () => {});
+    exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "wStat" /f', () => {});
   }
 
   if (tray && typeof updateContextMenu === 'function') {
@@ -343,41 +401,66 @@ function updateNetInfo() {
 updateNetInfo();
 setInterval(updateNetInfo, 30000);
 
-// Disk Space Cache (via native fs.statfsSync, drive letters C~Z detected once at startup)
-const driveLetters = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
-const detectedDrives = [];
-for (const l of driveLetters) {
-  try {
-    fs.statfsSync(l + ':\\');
-    detectedDrives.push(l + ':');
-  } catch (e) {}
-}
+// Disk Space Cache (zero sync statfsSync loops: drive list via helper GetLogicalDrives, async statfs on selected drive only)
+const driveTypes = new Map();
+let detectedDrives = [(config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase()];
+const diskInFlight = new Set();
+const diskCache = new Map();
+let lastDiskRefresh = 0;
 
-let cachedDisks = [];
-function updateDiskSpace() {
-  const disks = [];
-  for (const mount of detectedDrives) {
-    try {
-      const s = fs.statfsSync(mount + '\\');
-      const total = s.bsize * s.blocks;
-      const free = s.bsize * s.bavail;
-      const used = total - free;
-      disks.push({
-        mount,
-        type: 'NTFS',
-        sizeGB: Math.round(total / (1024 * 1024 * 1024)),
-        usedGB: Math.round(used / (1024 * 1024 * 1024)),
-        availableGB: Math.round(free / (1024 * 1024 * 1024)),
+function refreshDiskAsync(mount, opts = {}) {
+  if (!mount) return;
+  const normMount = mount.replace(/\\+$/, '').toUpperCase();
+  const dtype = driveTypes.get(normMount);
+  if (dtype === 4 && !opts.allowNetwork) return; // Skip automatic polling on network drives (4)
+  if (diskInFlight.has(normMount)) return;
+  diskInFlight.add(normMount);
+
+  fs.promises.statfs(normMount + '\\')
+    .then((s) => {
+      const total = Number(s.bsize) * Number(s.blocks);
+      const free = Number(s.bsize) * Number(s.bavail);
+      const used = Math.max(0, total - free);
+      const GB = 1024 ** 3;
+      diskCache.set(normMount, {
+        mount: normMount,
+        type: dtype === 4 ? 'Network' : dtype === 2 ? 'Removable' : 'NTFS',
+        driveType: dtype || 3,
+        isNetwork: dtype === 4,
+        ok: true,
+        sizeGB: Math.round(total / GB),
+        usedGB: Math.round(used / GB),
+        availableGB: Math.round(free / GB),
         usePercent: total > 0 ? Math.round((used / total) * 100) : 0
       });
-    } catch (e) {}
-  }
-  if (disks.length > 0) {
-    cachedDisks = disks;
-  }
+    })
+    .catch(() => {
+      diskCache.set(normMount, {
+        mount: normMount,
+        type: dtype === 4 ? 'Network' : dtype === 2 ? 'Removable' : 'NTFS',
+        driveType: dtype || 3,
+        isNetwork: dtype === 4,
+        ok: false,
+        sizeGB: 0,
+        usedGB: 0,
+        availableGB: 0,
+        usePercent: 0
+      });
+    })
+    .finally(() => {
+      diskInFlight.delete(normMount);
+      lastDiskRefresh = Date.now();
+    });
 }
-updateDiskSpace();
-setInterval(updateDiskSpace, 30000);
+
+function updateSelectedDiskSpace() {
+  if (isFullscreenActive) return;
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) return;
+  const target = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
+  refreshDiskAsync(target, { allowNetwork: false });
+}
+updateSelectedDiskSpace();
+setInterval(updateSelectedDiskSpace, 30000);
 
 // Latency Measurement (via native net.Socket TCP connect to 1.1.1.1:443, 10s interval, 2s timeout, overlap protection)
 let isLatencyChecking = false;
@@ -385,6 +468,8 @@ let cachedLatency = 24;
 
 function measureLatency() {
   if (isLatencyChecking) return;
+  if (isFullscreenActive) return;
+  if (!config.taskbarStrip && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) return;
   isLatencyChecking = true;
   const start = Date.now();
   const socket = new net.Socket();
@@ -445,8 +530,14 @@ const DEFAULT_FLYOUT_HEIGHT = 560; // Compact natural height: fits Top 10 + foot
 let dynamicFlyoutHeight = DEFAULT_FLYOUT_HEIGHT;
 
 let dynamicTrayLeft = 0;
+let stripScreenBounds = null;
+let stripFallbackReason = null;
+let stripNoTraySince = 0;
+let stripTestFreezeScheduled = false;
+let lastStripMetrics = { cpu: 0, gpu: -1, ram: 0, rx: 0, tx: 0 };
 let cachedDiskSpeed = { drive: 'C:', readBytes: 0, writeBytes: 0 };
 let cachedBrowserTabs = [];
+let lastBrowserTabsScanAt = 0;
 
 function getTargetBounds(forFlyout = isFlyoutOpen) {
   let currentPoint = { x: 0, y: 0 };
@@ -507,7 +598,26 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
   if (forFlyout) {
     // Target height cannot exceed workArea.height - 16
     const maxAllowedHeight = Math.max(300, workArea.height - 16);
-    const flyoutHeight = Math.min(dynamicFlyoutHeight, maxAllowedHeight);
+    const defaultH = config.taskbarStrip ? (DEFAULT_FLYOUT_HEIGHT - PILL_HEIGHT) : dynamicFlyoutHeight;
+    const effectiveH = (dynamicFlyoutHeight === DEFAULT_FLYOUT_HEIGHT && config.taskbarStrip) ? defaultH : dynamicFlyoutHeight;
+    const flyoutHeight = Math.min(effectiveH, maxAllowedHeight);
+
+    if (config.taskbarStrip) {
+      let flyX = x;
+      if (stripScreenBounds && stripScreenBounds.right > 0) {
+        const rightDip = Math.round(stripScreenBounds.right / scale);
+        flyX = Math.max(workArea.x + 8, Math.min(rightDip - pillWidth, workArea.x + workArea.width - pillWidth - 8));
+      } else if (logicalTrayLeft > 500) {
+        flyX = Math.max(workArea.x + 8, Math.min(logicalTrayLeft - 8 - pillWidth, workArea.x + workArea.width - pillWidth - 8));
+      }
+      let flyY;
+      if (isTopTaskbar) {
+        flyY = workArea.y + 8;
+      } else {
+        flyY = Math.max(workArea.y + 8, (workArea.y + workArea.height - 8) - flyoutHeight);
+      }
+      return { x: flyX, y: flyY, width: pillWidth, height: flyoutHeight };
+    }
 
     let y;
     if (isTopTaskbar) {
@@ -529,7 +639,14 @@ process.on('uncaughtException', (err) => {
 });
 
 app.on('will-quit', () => {
+  app.isQuitting = true;
+  if (watcherRestartTimer) {
+    clearTimeout(watcherRestartTimer);
+    watcherRestartTimer = null;
+  }
   if (fullscreenWatcherProcess) {
+    try { sendWatcherCommand('STRIP_OFF'); } catch (e) {}
+    try { sendWatcherCommand('QUIT'); } catch (e) {}
     try { fullscreenWatcherProcess.kill(); } catch (e) {}
   }
   logDebug('will-quit');
@@ -565,6 +682,11 @@ function getWatcherExePath() {
 }
 
 function startFullscreenWatcher() {
+  if (app.isQuitting || fullscreenWatcherProcess) return;
+  if (watcherRestartTimer) {
+    clearTimeout(watcherRestartTimer);
+    watcherRestartTimer = null;
+  }
   const exePath = getWatcherExePath();
   if (!exePath) {
     console.warn('fullscreen_watcher.exe not found at any candidate path');
@@ -576,17 +698,24 @@ function startFullscreenWatcher() {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'ignore']
     });
+    watcherStartedAt = Date.now();
+    if (fullscreenWatcherProcess.stdin) {
+      fullscreenWatcherProcess.stdin.on('error', () => {});
+    }
     if (fullscreenWatcherProcess.stdout) {
       fullscreenWatcherProcess.stdout.setEncoding('utf8');
     }
 
-    if (config.selectedDrive && fullscreenWatcherProcess.stdin && !fullscreenWatcherProcess.stdin.destroyed) {
-      try {
-        fullscreenWatcherProcess.stdin.write(`SET_DISK:${config.selectedDrive}\r\n`);
-      } catch (e) {}
+    if (config.selectedDrive) {
+      sendWatcherCommand(`SET_DISK:${config.selectedDrive}`);
     }
-    sendWatcherCommand(isFlyoutOpen ? 'TABS_ON' : 'TABS_OFF');
+    sendWatcherCommand(isFlyoutOpen ? 'DISK_ON' : 'DISK_OFF');
     sendWatcherCommand(isFlyoutOpen ? 'PROCS_ON' : 'PROCS_OFF');
+    sendDockHwnd();
+    if (config.taskbarStrip) {
+      sendWatcherCommand('STRIP_ON');
+      sendStripMetrics();
+    }
 
     let buffer = '';
     fullscreenWatcherProcess.stdout.on('data', (data) => {
@@ -599,6 +728,86 @@ function startFullscreenWatcher() {
           onFullscreenEnter();
         } else if (line.includes('FULLSCREEN:0')) {
           onFullscreenExit();
+        } else if (line.trim() === 'STRIP_CLICK') {
+          logDebug('STRIP_CLICK received');
+          if (!isFullscreenActive) {
+            if (!isFlyoutOpen && Date.now() - lastFlyoutClosedTime < 250) {
+              return;
+            }
+            setFlyoutState(!isFlyoutOpen);
+          }
+        } else if (line.startsWith('STRIP_BOUNDS:')) {
+          const parts = line.substring(13).trim().split(',');
+          if (parts.length === 4) {
+            const l = parseInt(parts[0], 10);
+            const t = parseInt(parts[1], 10);
+            const r = parseInt(parts[2], 10);
+            const b = parseInt(parts[3], 10);
+            if (!isNaN(l) && !isNaN(t) && !isNaN(r) && !isNaN(b) && r > l) {
+              stripScreenBounds = { left: l, top: t, right: r, bottom: b };
+              if (config.taskbarStrip && isFlyoutOpen && mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.setBounds(getTargetBounds(true));
+              }
+            }
+          }
+        } else if (line.trim() === 'STRIP_ERROR:hung') {
+          logDebug(line.trim());
+          if (config.taskbarStrip) {
+            fallbackStripToClassicBar('hung');
+          }
+        } else if (line.startsWith('STRIP_ERROR:no_Shell_TrayWnd')) {
+          logDebug(line.trim());
+          if (config.taskbarStrip) {
+            if (stripNoTraySince === 0) {
+              stripNoTraySince = Date.now();
+            } else if (Date.now() - stripNoTraySince >= 60000) {
+              sendWatcherCommand('STRIP_OFF');
+              fallbackStripToClassicBar('no_Shell_TrayWnd>60s');
+            }
+          }
+        } else if (line.startsWith('STRIP_READY:')) {
+          logDebug(line.trim());
+          stripNoTraySince = 0;
+          if (!stripTestFreezeScheduled && process.env.PULSEDOCK_STRIP_TEST === '1' && process.env.PULSEDOCK_STRIP_TEST_FREEZE_MS) {
+            const freezeMs = parseInt(process.env.PULSEDOCK_STRIP_TEST_FREEZE_MS, 10);
+            if (freezeMs > 0 && freezeMs <= 10000) {
+              stripTestFreezeScheduled = true;
+              setTimeout(() => {
+                logDebug(`PULSEDOCK_STRIP_TEST: sending STRIP_TEST_FREEZE:${freezeMs}`);
+                sendWatcherCommand(`STRIP_TEST_FREEZE:${freezeMs}`);
+              }, 2000);
+            }
+          }
+        } else if (line.startsWith('STRIP_RECREATED:') || line.startsWith('STRIP_RECOVERED')) {
+          logDebug(line.trim());
+          stripNoTraySince = 0;
+        } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_THEME:')) {
+          logDebug(line.trim());
+        } else if (line.startsWith('FULLSCREEN_WHY:')) {
+          logDebug(line.trim());
+        } else if (line.startsWith('DOCK_RAISED:')) {
+          logDebug(line.trim());
+        } else if (line.startsWith('DRIVES:')) {
+          const raw = line.substring(7).trim();
+          const mounts = [];
+          if (raw) {
+            for (const token of raw.split('|')) {
+              const colonIdx = token.indexOf(':');
+              if (colonIdx > 0) {
+                const mount = `${token.slice(0, colonIdx).toUpperCase()}:`;
+                const dtype = parseInt(token.slice(colonIdx + 1), 10) || 3;
+                driveTypes.set(mount, dtype);
+                mounts.push(mount);
+              }
+            }
+          }
+          if (mounts.length > 0) {
+            detectedDrives = mounts;
+            const selMount = (config.selectedDrive || mounts[0]).replace(/\\+$/, '').toUpperCase();
+            if (mounts.includes(selMount)) {
+              refreshDiskAsync(selMount, { allowNetwork: false });
+            }
+          }
         } else if (line.startsWith('TRAY_LEFT:')) {
           const tLeft = parseInt(line.substring(10), 10);
           if (tLeft > 200 && Math.abs(tLeft - dynamicTrayLeft) >= 2) {
@@ -683,7 +892,7 @@ function startFullscreenWatcher() {
                 const protection = getSystemProcessProtection(p.name, p.pid);
                 let tabTitle = null;
                 const pLower = p.name.toLowerCase();
-                if ((pLower.includes('chrome') || pLower.includes('aside') || pLower.includes('msedge') || pLower.includes('whale')) && roleInfo.roleShort === '탭') {
+                if ((pLower.includes('chrome') || pLower.includes('msedge') || pLower.includes('whale')) && (roleInfo.short === '탭' || roleInfo.short === '메인')) {
                   if (cachedBrowserTabs.length > 0) {
                     tabTitle = cachedBrowserTabs[tabIndex % cachedBrowserTabs.length];
                     tabIndex++;
@@ -702,8 +911,7 @@ function startFullscreenWatcher() {
                   isSub: roleInfo.isSub,
                   isProtected: protection.isProtected,
                   protectReason: protection.reason,
-                  tabTitle: tabTitle,
-                  openTabs: cachedBrowserTabs
+                  tabTitle: tabTitle
                 };
               });
               cachedTopProcesses = validList;
@@ -720,9 +928,17 @@ function startFullscreenWatcher() {
 
     fullscreenWatcherProcess.on('exit', () => {
       fullscreenWatcherProcess = null;
-      if (!app.isQuitting) {
-        setTimeout(startFullscreenWatcher, 2000);
+      if (app.isQuitting) return;
+      if (Date.now() - watcherStartedAt > 60000) {
+        watcherRestartDelay = 2000;
       }
+      const delay = watcherRestartDelay;
+      watcherRestartDelay = Math.min(watcherRestartDelay * 2, 60000);
+      logDebug(`fullscreen_watcher exited; restarting in ${delay}ms`);
+      watcherRestartTimer = setTimeout(() => {
+        watcherRestartTimer = null;
+        startFullscreenWatcher();
+      }, delay);
     });
   } catch (err) {
     console.error('Failed to spawn fullscreen watcher:', err);
@@ -745,8 +961,12 @@ function onFullscreenExit() {
   isFullscreenActive = false;
   logDebug('onFullscreenExit: restoring PulseDock');
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.showInactive();
-    mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    if (config.taskbarStrip && !isFlyoutOpen) {
+      mainWindow.hide();
+    } else {
+      mainWindow.showInactive();
+      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    }
   }
   updateMetricsSchedule();
 }
@@ -799,6 +1019,12 @@ function createWindow() {
 
     // Immediately show inactive on launch so it renders above taskbar without stealing focus
     mainWindow.once('ready-to-show', () => {
+      if (isFullscreenActive) return;
+      if (config.taskbarStrip && !isFlyoutOpen) {
+        mainWindow.hide();
+        logDebug('mainWindow kept hidden for taskbarStrip mode (ready-to-show)');
+        return;
+      }
       mainWindow.showInactive();
       mainWindow.setAlwaysOnTop(true, 'screen-saver');
       logDebug('mainWindow shown via ready-to-show');
@@ -806,6 +1032,8 @@ function createWindow() {
 
     // Fallback ensure visible
     setTimeout(() => {
+      if (isFullscreenActive) return;
+      if (config.taskbarStrip && !isFlyoutOpen) return;
       if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
         mainWindow.showInactive();
         mainWindow.setAlwaysOnTop(true, 'screen-saver');
@@ -820,16 +1048,10 @@ function createWindow() {
           closeFlyout();
         }
       }
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !isFullscreenActive) {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !isFullscreenActive && config.alwaysOnTop) {
         mainWindow.setAlwaysOnTop(true, 'screen-saver');
       }
     });
-
-    setInterval(() => {
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !isFullscreenActive) {
-        mainWindow.setAlwaysOnTop(true, 'screen-saver');
-      }
-    }, 2000);
 
     mainWindow.on('closed', () => {
       logDebug('mainWindow closed');
@@ -980,6 +1202,16 @@ function createTray() {
           checked: !!config.autoStart,
           click: (menuItem) => setAutoStart(menuItem.checked)
         },
+        {
+          label: isEn ? 'Native Taskbar Strip (Exp)' : '작업표시줄 네이티브 스트립 (실험)',
+          type: 'checkbox',
+          checked: !!config.taskbarStrip,
+          click: (menuItem) => setTaskbarStrip(menuItem.checked)
+        },
+        ...(stripFallbackReason ? [{
+          label: isEn ? 'Reverted to classic bar (strip error)' : '표시창 오류로 기존 바로 전환됨',
+          enabled: false
+        }] : []),
         { type: 'separator' },
         {
           label: isEn ? 'Quit PulseDock' : 'PulseDock 종료 (Quit)',
@@ -992,6 +1224,7 @@ function createTray() {
             }
             if (fullscreenWatcherProcess) {
               try {
+                sendWatcherCommand('STRIP_OFF');
                 sendWatcherCommand('QUIT');
                 fullscreenWatcherProcess.kill();
               } catch (_) {}
@@ -1003,11 +1236,18 @@ function createTray() {
       tray.setContextMenu(contextMenu);
     };
 
+    updateTrayContextMenu = updateContextMenu;
     updateContextMenu();
 
     tray.on('click', () => {
+      logDebug(`tray.on(click): taskbarStrip=${!!config.taskbarStrip} isFlyoutOpen=${isFlyoutOpen}`);
       if (mainWindow) {
-        if (!mainWindow.isVisible()) {
+        if (config.taskbarStrip) {
+          if (!isFlyoutOpen && Date.now() - lastFlyoutClosedTime < 250) {
+            return;
+          }
+          setFlyoutState(!isFlyoutOpen);
+        } else if (!mainWindow.isVisible()) {
           mainWindow.showInactive();
           mainWindow.setAlwaysOnTop(true, 'screen-saver');
         } else {
@@ -1046,6 +1286,93 @@ function createDefaultTrayIconBuffer() {
   return buffer;
 }
 
+let updateTrayContextMenu = null;
+
+function sendStripMetrics() {
+  if (!config.taskbarStrip) return;
+  const mods = config.modules || {};
+  const enabledList = ['cpu', 'gpu', 'ram', 'net', 'weather'].filter(k => mods[k] !== false);
+  const cpuVal = Math.round(Number(lastStripMetrics.cpu) || 0);
+  const ramVal = Math.round(Number(lastStripMetrics.ram) || 0);
+  const gpuVal = (typeof lastStripMetrics.gpu === 'number' && lastStripMetrics.gpu >= 0) ? Math.round(lastStripMetrics.gpu) : -1;
+  const rxStr = formatStripRate(lastStripMetrics.rx);
+  const txStr = formatStripRate(lastStripMetrics.tx);
+  const hasTemp = cachedWeather && cachedWeather.temp !== undefined && cachedWeather.temp !== null && cachedWeather.temp !== '--' && !isNaN(Number(cachedWeather.temp));
+  const tempStr = hasTemp ? `${Math.round(Number(cachedWeather.temp))}\u00B0C` : '';
+  const wico = (cachedWeather && cachedWeather.icon) ? String(cachedWeather.icon) : 'cloudy';
+  let wcond = (cachedWeather && cachedWeather.condition) ? String(cachedWeather.condition) : '흐림';
+  const isEn = config.lang === 'en' || (config.lang === 'auto' && !(app.getLocale() || '').toLowerCase().startsWith('ko'));
+  if (isEn) {
+    const condMap = { '맑음': 'Clear', '흐림': 'Cloudy', '비': 'Rain', '눈': 'Snow', '안개': 'Fog' };
+    wcond = condMap[wcond] || wcond;
+  }
+  const rxNum = Number(lastStripMetrics.rx) || 0;
+  const txNum = Number(lastStripMetrics.tx) || 0;
+  const netActive = (rxNum > 50 * 1024 || txNum > 20 * 1024) ? 1 : 0;
+  const theme = config.theme || 'cyber-neon';
+  sendWatcherCommand(`STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}`);
+}
+
+function fallbackStripToClassicBar(reason) {
+  stripFallbackReason = reason;
+  stripNoTraySince = 0;
+  config.taskbarStrip = false;
+  stripScreenBounds = null;
+  logDebug(`fallbackStripToClassicBar: reason=${reason}, restoring classic bar (config not saved)`);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('strip-mode-changed', false);
+    if (!isFullscreenActive) {
+      mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
+      if (isFlyoutOpen) {
+        mainWindow.show();
+        mainWindow.focus();
+      } else {
+        mainWindow.showInactive();
+      }
+      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      logDebug(`classic bar restored after strip fallback (visible=${mainWindow.isVisible()})`);
+    }
+  }
+  if (updateTrayContextMenu) {
+    try { updateTrayContextMenu(); } catch (_) {}
+  }
+  updateMetricsSchedule();
+}
+
+function setTaskbarStrip(enabled) {
+  stripFallbackReason = null;
+  stripNoTraySince = 0;
+  config.taskbarStrip = !!enabled;
+  if (!config.taskbarStrip) {
+    stripScreenBounds = null;
+  }
+  saveConfig();
+  sendWatcherCommand(config.taskbarStrip ? 'STRIP_ON' : 'STRIP_OFF');
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('strip-mode-changed', config.taskbarStrip);
+    if (isFlyoutOpen) {
+      mainWindow.setBounds(getTargetBounds(true));
+      if (!mainWindow.isVisible()) mainWindow.show();
+      mainWindow.focus();
+      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    } else if (config.taskbarStrip) {
+      mainWindow.hide();
+    } else if (!isFullscreenActive) {
+      mainWindow.setBounds(getTargetBounds(false));
+      mainWindow.showInactive();
+      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    }
+  }
+  if (updateTrayContextMenu) {
+    try { updateTrayContextMenu(); } catch (_) {}
+  }
+  updateMetricsSchedule();
+  if (config.taskbarStrip) {
+    sendStripMetrics();
+    collectMetrics();
+  }
+}
+
 function setMode(newMode) {
   config.mode = newMode;
   saveConfig();
@@ -1060,6 +1387,7 @@ function setMode(newMode) {
 function setAlwaysOnTop(enabled) {
   config.alwaysOnTop = enabled;
   mainWindow.setAlwaysOnTop(enabled);
+  sendDockHwnd();
   saveConfig();
 }
 
@@ -1090,6 +1418,16 @@ ipcMain.on('set-bg-mode', (event, mode) => {
   }
 });
 
+ipcMain.on('set-theme', (event, theme) => {
+  if (['cyber-neon', 'sapphire', 'emerald', 'stealth-dark'].includes(theme)) {
+    config.theme = theme;
+    saveConfig();
+    if (config.taskbarStrip) {
+      sendStripMetrics();
+    }
+  }
+});
+
 ipcMain.on('copy-to-clipboard', (event, text) => {
   if (text) {
     clipboard.writeText(text);
@@ -1101,7 +1439,7 @@ ipcMain.on('set-refresh-rate', (event, rate) => {
   if (r >= 500 && r <= 5000) {
     config.refreshRate = r;
     saveConfig();
-    restartMetricsInterval();
+    updateMetricsSchedule();
   }
 });
 
@@ -1109,7 +1447,14 @@ ipcMain.on('set-modules', (event, modules) => {
   if (modules && typeof modules === 'object') {
     config.modules = { ...config.modules, ...modules };
     saveConfig();
+    if (config.taskbarStrip) {
+      sendStripMetrics();
+    }
   }
+});
+
+ipcMain.on('set-taskbar-strip', (event, enabled) => {
+  setTaskbarStrip(!!enabled);
 });
 
 ipcMain.on('set-lang', (event, lang) => {
@@ -1119,6 +1464,9 @@ ipcMain.on('set-lang', (event, lang) => {
     if (tray) {
       // updateContextMenu will re-render tray menu
       tray.setToolTip(lang === 'en' ? 'PulseDock - Windows Hardware Monitor' : 'PulseDock - 윈도우 작업표시줄 하드웨어 모니터');
+    }
+    if (config.taskbarStrip) {
+      sendStripMetrics();
     }
   }
 });
@@ -1149,14 +1497,26 @@ ipcMain.on('close-window', () => {
 
 ipcMain.on('set-selected-drive', (event, drive) => {
   if (drive && typeof drive === 'string') {
-    config.selectedDrive = drive;
+    const normDrive = drive.replace(/\\+$/, '').toUpperCase();
+    config.selectedDrive = normDrive;
     saveConfig();
-    if (fullscreenWatcherProcess && fullscreenWatcherProcess.stdin && !fullscreenWatcherProcess.stdin.destroyed) {
-      try {
-        fullscreenWatcherProcess.stdin.write(`SET_DISK:${drive}\r\n`);
-      } catch (e) {}
-    }
+    sendWatcherCommand(`SET_DISK:${normDrive}`);
+    refreshDiskAsync(normDrive, { allowNetwork: true });
     collectMetrics();
+  }
+});
+
+ipcMain.on('refresh-drive-list', () => {
+  for (const m of detectedDrives) {
+    refreshDiskAsync(m, { allowNetwork: false });
+  }
+});
+
+ipcMain.on('request-browser-tabs', () => {
+  if (!isFlyoutOpen || isFullscreenActive) return;
+  if (Date.now() - lastBrowserTabsScanAt >= 30000) {
+    lastBrowserTabsScanAt = Date.now();
+    sendWatcherCommand('TABS_SCAN');
   }
 });
 
@@ -1375,7 +1735,7 @@ let metricsInterval = null;
 let currentMetricsIntervalMs = 1000;
 
 function updateMetricsSchedule() {
-  const isHiddenOrFullscreen = isFullscreenActive || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible();
+  const isHiddenOrFullscreen = isFullscreenActive || !mainWindow || mainWindow.isDestroyed() || (!config.taskbarStrip && !mainWindow.isVisible());
   const desiredMs = isHiddenOrFullscreen ? 5000 : (config.refreshRate || 1000);
   if (desiredMs !== currentMetricsIntervalMs || !metricsInterval) {
     if (metricsInterval) clearInterval(metricsInterval);
@@ -1412,8 +1772,25 @@ async function collectMetrics() {
       threadCount: cachedTotalThreads || 2500
     };
 
-    const selectedMount = config.selectedDrive || (cachedDisks[0] ? cachedDisks[0].mount : 'C:');
-    const diskInfo = cachedDisks.find(d => d.mount.toLowerCase() === selectedMount.toLowerCase()) || cachedDisks[0] || null;
+    const allDisks = detectedDrives.map(m => {
+      const norm = m.toUpperCase();
+      const cached = diskCache.get(norm);
+      if (cached) return cached;
+      const dtype = driveTypes.get(norm) || 3;
+      return {
+        mount: norm,
+        type: dtype === 4 ? 'Network' : dtype === 2 ? 'Removable' : 'NTFS',
+        driveType: dtype,
+        isNetwork: dtype === 4,
+        ok: false,
+        sizeGB: 0,
+        usedGB: 0,
+        availableGB: 0,
+        usePercent: 0
+      };
+    });
+    const selectedMount = (config.selectedDrive || (allDisks[0] ? allDisks[0].mount : 'C:')).replace(/\\+$/, '').toUpperCase();
+    const diskInfo = allDisks.find(d => d.mount.toLowerCase() === selectedMount.toLowerCase()) || allDisks[0] || null;
 
     const payload = {
       weather: cachedWeather,
@@ -1439,12 +1816,24 @@ async function collectMetrics() {
       gpu: cachedGpu,
       disk: diskInfo,
       diskSpeed: cachedDiskSpeed,
-      allDisks: cachedDisks,
+      allDisks: allDisks,
       topProcesses: cachedTopProcesses,
+      openTabs: cachedBrowserTabs,
       systemSummary: systemSummary
     };
 
-    if (mainWindow && !mainWindow.isDestroyed()) {
+    lastStripMetrics = {
+      cpu: Math.round(load.current),
+      gpu: (cachedGpu && typeof cachedGpu.usage === 'number') ? Math.round(cachedGpu.usage) : -1,
+      ram: memPercent,
+      rx: rx_sec,
+      tx: tx_sec
+    };
+    if (config.taskbarStrip) {
+      sendStripMetrics();
+    }
+
+    if (mainWindow && !mainWindow.isDestroyed() && (!config.taskbarStrip || isFlyoutOpen)) {
       mainWindow.webContents.send('metrics-update', payload);
     }
   } catch (err) {

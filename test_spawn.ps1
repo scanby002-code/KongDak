@@ -209,6 +209,27 @@ Write-Host "Test will monitor for $($Duration) seconds..." -ForegroundColor Whit
 $cpuSamples = [System.Collections.Generic.List[double]]::new()
 $memSamples = [System.Collections.Generic.List[double]]::new()
 $mainMemSamples = [System.Collections.Generic.List[double]]::new()
+$perRoleCpuSec = @{ main = 0.0; renderer = 0.0; gpu = 0.0; watcher = 0.0; other = 0.0 }
+$perRoleMemSamples = @{ main = [System.Collections.Generic.List[double]]::new(); renderer = [System.Collections.Generic.List[double]]::new(); gpu = [System.Collections.Generic.List[double]]::new(); watcher = [System.Collections.Generic.List[double]]::new(); other = [System.Collections.Generic.List[double]]::new() }
+$procRoleCache = @{}
+
+function Get-PulseRole($lp) {
+    if ($procRoleCache.ContainsKey($lp.Id)) { return $procRoleCache[$lp.Id] }
+    $role = 'other'
+    if ($lp.ProcessName -eq 'fullscreen_watcher') {
+        $role = 'watcher'
+    } else {
+        try {
+            $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$($lp.Id)" -ErrorAction SilentlyContinue
+            $cmd = if ($cim -and $cim.CommandLine) { $cim.CommandLine } else { '' }
+            if ($cmd -match '--type=renderer') { $role = 'renderer' }
+            elseif ($cmd -match '--type=gpu-process') { $role = 'gpu' }
+            elseif ($cmd -notmatch '--type=') { $role = 'main' }
+        } catch { $role = 'main' }
+    }
+    $procRoleCache[$lp.Id] = $role
+    return $role
+}
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $lastCpuTime = @{}
@@ -218,6 +239,7 @@ $printedEventIndex = 0
 
 foreach ($p in (Get-Process -Id @($pulsePids) -ErrorAction SilentlyContinue)) {
     $lastCpuTime[$p.Id] = $p.TotalProcessorTime.TotalSeconds
+    [void](Get-PulseRole $p)
 }
 
 $totalDuration = $Duration
@@ -263,14 +285,23 @@ while ($sw.Elapsed.TotalSeconds -lt $totalDuration) {
 
             $currentTotalCpuSec = 0
             $prevTotalCpuSec = 0
+            $roleMemSum = @{ main = 0.0; renderer = 0.0; gpu = 0.0; watcher = 0.0; other = 0.0 }
             foreach ($lp in $liveProcs) {
-                $currentTotalCpuSec += $lp.TotalProcessorTime.TotalSeconds
-                if ($lastCpuTime.ContainsKey($lp.Id)) {
-                    $prevTotalCpuSec += $lastCpuTime[$lp.Id]
-                } else {
-                    $prevTotalCpuSec += $lp.TotalProcessorTime.TotalSeconds
+                $curSec = $lp.TotalProcessorTime.TotalSeconds
+                $prevSec = if ($lastCpuTime.ContainsKey($lp.Id)) { $lastCpuTime[$lp.Id] } else { $curSec }
+                $deltaSec = [Math]::Max(0.0, ($curSec - $prevSec))
+                $currentTotalCpuSec += $curSec
+                $prevTotalCpuSec += $prevSec
+                $lastCpuTime[$lp.Id] = $curSec
+
+                $role = Get-PulseRole $lp
+                $perRoleCpuSec[$role] += $deltaSec
+                if ($roleMemSum.ContainsKey($role)) {
+                    $roleMemSum[$role] += ($lp.WorkingSet64 / 1MB)
                 }
-                $lastCpuTime[$lp.Id] = $lp.TotalProcessorTime.TotalSeconds
+            }
+            foreach ($rk in @('main', 'renderer', 'gpu', 'watcher', 'other')) {
+                $perRoleMemSamples[$rk].Add($roleMemSum[$rk])
             }
 
             $cpuPercent = (($currentTotalCpuSec - $prevTotalCpuSec) / ($timeDelta * [Environment]::ProcessorCount)) * 100
@@ -329,12 +360,22 @@ Write-Host ""
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host " TEST RESULTS ($($Duration)-Second Monitoring)            " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "Total Spawned Child Processes: $($spawnedChildPids.Count)" -ForegroundColor $(if ($spawnedChildPids.Count -le 15) { "Green" } else { "Red" })
-Write-Host "Average Combined CPU (PulseDock + Watcher): $('{0:F2}' -f $avgCpu) % (Target: <= 2.0%)" -ForegroundColor $(if ($avgCpu -le 2.0) { "Green" } else { "Yellow" })
+Write-Host "Total Spawned Child Processes: $($spawnedChildPids.Count)" -ForegroundColor $(if ($spawnedChildPids.Count -eq 0) { "Green" } else { "Yellow" })
+Write-Host "Average Combined CPU (PulseDock + Watcher): $('{0:F2}' -f $avgCpu) % (Target: <= 1.0%)" -ForegroundColor $(if ($avgCpu -le 1.0) { "Green" } else { "Yellow" })
 Write-Host "Peak Combined CPU:    $('{0:F2}' -f $peakCpu) %" -ForegroundColor Gray
-Write-Host "PulseDock Main Process RAM: $('{0:F1}' -f $avgMainMem) MB (Target: <= 150 MB)" -ForegroundColor $(if ($avgMainMem -le 150.0) { "Green" } else { "Yellow" })
+Write-Host "PulseDock Main Process RAM: $('{0:F1}' -f $avgMainMem) MB (Target: <= 100 MB)" -ForegroundColor $(if ($avgMainMem -le 100.0) { "Green" } else { "Yellow" })
 Write-Host "PulseDock Peak Main RAM:    $('{0:F1}' -f $peakMainMem) MB" -ForegroundColor Gray
 Write-Host "PulseDock + Watcher Total RAM: $('{0:F1}' -f $avgMem) MB" -ForegroundColor Gray
+
+$elapsedTotalSec = [Math]::Max(1.0, $sw.Elapsed.TotalSeconds)
+$cpuDenom = $elapsedTotalSec * [Environment]::ProcessorCount
+Write-Host ""
+Write-Host "Per-Process Breakdown (Avg CPU / Avg RAM):" -ForegroundColor Cyan
+foreach ($rk in @('main', 'renderer', 'gpu', 'watcher', 'other')) {
+    $roleCpuPct = ($perRoleCpuSec[$rk] / $cpuDenom) * 100.0
+    $roleMemAvg = if ($perRoleMemSamples[$rk].Count -gt 0) { ($perRoleMemSamples[$rk] | Measure-Object -Average).Average } else { 0.0 }
+    Write-Host ("  - {0,-10}: {1:F2}% CPU | {2:F1} MB RAM" -f $rk, $roleCpuPct, $roleMemAvg) -ForegroundColor White
+}
 
 if ($spawnedDetails.Count -gt 0) {
     Write-Host ""
