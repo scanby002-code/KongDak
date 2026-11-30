@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const net = require('net');
-const { exec, spawn, execFile } = require('child_process');
+const { spawn } = require('child_process');
 
 // App identity & clean custom data directory
 app.setName('PulseDock');
@@ -90,6 +90,7 @@ let isScreenLocked = false;
 let isSystemSuspended = false;
 let watcherDiskState = null;
 let watcherDiskIntervalMs = 0;
+let runKeyCleanedAtStartup = false;
 
 function reassertTopmost() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -295,11 +296,9 @@ function setAutoStart(enable) {
     console.error('setLoginItemSettings error:', err);
   }
 
-  // Clean up legacy Run keys only when disabling so old entries don't linger
-  if (process.platform === 'win32' && !config.autoStart) {
-    exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "PulseDock" /f', () => {});
-    exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "wStats" /f', () => {});
-    exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "wStat" /f', () => {});
+  // Clean up exact PulseDock/legacy Run keys natively in helper (zero child spawns)
+  if (process.platform === 'win32') {
+    sendWatcherCommand(`RUNKEY_CLEAN:${config.autoStart ? 'on' : 'off'}`);
   }
 
   if (tray && typeof updateContextMenu === 'function') {
@@ -311,32 +310,6 @@ function setAutoStart(enable) {
   }
 }
 
-function deduplicateRunRegistryKeys(autoStartEnabled) {
-  if (process.platform !== 'win32') return;
-  exec('reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"', (err, stdout) => {
-    if (err || !stdout) return;
-    const keepName = autoStartEnabled ? 'electron.app.PulseDock' : null;
-    let keptOne = false;
-    for (const rawLine of stdout.split(/\r?\n/)) {
-      const m = rawLine.match(/^\s*([^\s]+)\s+REG_SZ\s+(.*)$/i);
-      if (!m) continue;
-      const valName = m[1];
-      const valData = m[2] || '';
-      const isPulseDock = /pulsedock|wstats|wstat/i.test(valName) || /pulsedock|wstats|wstat/i.test(valData);
-      if (!isPulseDock) continue;
-      if (!autoStartEnabled) {
-        exec(`reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "${valName}" /f`, () => {});
-        continue;
-      }
-      if (!keptOne && (valName === keepName || valName === 'PulseDock')) {
-        keptOne = true;
-      } else {
-        exec(`reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "${valName}" /f`, () => {});
-      }
-    }
-  });
-}
-
 function syncAutoStartState() {
   if (process.platform === 'win32') {
     try {
@@ -344,7 +317,6 @@ function syncAutoStartState() {
       if (typeof settings.openAtLogin === 'boolean') {
         config.autoStart = settings.openAtLogin;
       }
-      deduplicateRunRegistryKeys(!!config.autoStart);
       saveConfig();
       if (tray && typeof updateContextMenu === 'function') {
         updateContextMenu();
@@ -506,17 +478,25 @@ function refreshDiskAsync(mount, opts = {}) {
       });
     })
     .catch(() => {
-      diskCache.set(normMount, {
-        mount: normMount,
-        type: dtype === 4 ? 'Network' : dtype === 2 ? 'Removable' : 'NTFS',
-        driveType: dtype || 3,
-        isNetwork: dtype === 4,
-        ok: false,
-        sizeGB: 0,
-        usedGB: 0,
-        availableGB: 0,
-        usePercent: 0
-      });
+      const prev = diskCache.get(normMount);
+      if (prev && prev.ok) {
+        diskCache.set(normMount, {
+          ...prev,
+          ok: false
+        });
+      } else {
+        diskCache.set(normMount, {
+          mount: normMount,
+          type: dtype === 4 ? 'Network' : dtype === 2 ? 'Removable' : 'NTFS',
+          driveType: dtype || 3,
+          isNetwork: dtype === 4,
+          ok: false,
+          sizeGB: 0,
+          usedGB: 0,
+          availableGB: 0,
+          usePercent: 0
+        });
+      }
     })
     .finally(() => {
       diskInFlight.delete(normMount);
@@ -778,6 +758,10 @@ function startFullscreenWatcher() {
     }
     syncWatcherDiskState();
     sendWatcherCommand(isFlyoutOpen ? 'PROCS_ON' : 'PROCS_OFF');
+    if (!runKeyCleanedAtStartup && process.platform === 'win32') {
+      runKeyCleanedAtStartup = true;
+      sendWatcherCommand(`RUNKEY_CLEAN:${config.autoStart ? 'on' : 'off'}`);
+    }
     sendDockHwnd();
     if (config.taskbarStrip) {
       sendWatcherCommand('STRIP_ON');
@@ -1402,8 +1386,8 @@ function sendStripMetrics() {
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     const dc = diskCache.get(selMount);
     const dok = (dc && dc.ok) ? 1 : 0;
-    const dtot = dok ? dc.sizeGB : 0;
-    const dused = dok ? dc.usedGB : 0;
+    const dtot = dc ? (dc.sizeGB || 0) : 0;
+    const dused = dc ? (dc.usedGB || 0) : 0;
     const speedMatch = cachedDiskSpeed && (cachedDiskSpeed.drive || '').toUpperCase() === selMount;
     const dr = (speedMatch && cachedDiskSpeed.readBytes >= 0) ? Math.round(Number(cachedDiskSpeed.readBytes)) : -1;
     const dw = (speedMatch && cachedDiskSpeed.writeBytes >= 0) ? Math.round(Number(cachedDiskSpeed.writeBytes)) : -1;

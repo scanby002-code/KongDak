@@ -769,6 +769,38 @@ class FullscreenWatcher
     static volatile int diskPollTicks = 4; // 4=1000ms (flyout), 8=2000ms (strip only)
     static volatile string pendingDisk = null;
     static uint lastDriveMask = 0;
+    static readonly string[] runKeyTargetNames = new string[] { "PulseDock", "wStat", "wStats", "electron.app.PulseDock" };
+
+    static void CleanRunRegistryKeys(bool keepElectronEntry)
+    {
+        try
+        {
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+            {
+                if (key == null) return;
+                string[] names = key.GetValueNames();
+                foreach (string name in names)
+                {
+                    bool isTarget = false;
+                    for (int i = 0; i < runKeyTargetNames.Length; i++)
+                    {
+                        if (string.Equals(name, runKeyTargetNames[i], StringComparison.OrdinalIgnoreCase))
+                        {
+                            isTarget = true;
+                            break;
+                        }
+                    }
+                    if (!isTarget) continue;
+                    if (keepElectronEntry && string.Equals(name, "electron.app.PulseDock", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    try { key.DeleteValue(name, false); } catch { }
+                }
+            }
+        }
+        catch { }
+    }
 
     static void EmitDrivesIfChanged(bool force)
     {
@@ -2893,6 +2925,11 @@ class FullscreenWatcher
                         {
                             diskPollTicks = (ms >= 1500) ? 8 : 4;
                         }
+                    }
+                    else if (line.StartsWith("RUNKEY_CLEAN:"))
+                    {
+                        string mode = line.Substring("RUNKEY_CLEAN:".Length).Trim();
+                        CleanRunRegistryKeys(string.Equals(mode, "on", StringComparison.OrdinalIgnoreCase));
                     }
                     else if (line == "TABS_SCAN")
                     {
