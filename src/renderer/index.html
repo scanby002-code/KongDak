@@ -96,7 +96,7 @@
       <!-- Drawer Header Bar -->
       <div class="drawer-header">
         <div class="brand">
-          <img src="../../tray-icon.png" width="20" height="20" class="brand-gauge-icon" alt="PulseDock Logo" style="border-radius: 50%; box-shadow: 0 0 10px rgba(0, 242, 254, 0.45); flex-shrink: 0;">
+          <img src="./assets/logo.png" width="20" height="20" class="brand-gauge-icon" alt="PulseDock Logo" style="border-radius: 50%; box-shadow: 0 0 10px rgba(0, 242, 254, 0.45); flex-shrink: 0;">
           <span class="brand-name">PulseDock</span>
           <span class="brand-tag">PRO</span>
         </div>
@@ -198,6 +198,16 @@
             <button class="range-pill active" data-rate="1000" title="1초 (실시간 모니터링)">1초</button>
             <button class="range-pill" data-rate="2000" title="2초 (균형 모드)">2초</button>
             <button class="range-pill" data-rate="3000" title="3초 (초절전 모드)">3초</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="control-strip strip-mode-control-strip">
+        <div class="strip-mode-bar">
+          <span class="section-label" data-i18n="taskbarDisplayLabel">작업표시줄 표시 방식:</span>
+          <div class="range-pills" id="taskbar-strip-toggles">
+            <button class="range-pill active" data-strip="false" data-i18n="stripModeClassic">기존 바</button>
+            <button class="range-pill" data-strip="true" data-i18n="stripModeNative">네이티브 표시창(권장)</button>
           </div>
         </div>
       </div>

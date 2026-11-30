@@ -462,9 +462,7 @@ body.mode-taskbar .app-container {
   align-items: center;
   height: 44px;
   padding: 0 8px 0 10px;
-  background: var(--bg-glass);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: rgba(15, 23, 42, 0.92);
   border: 1px solid var(--border-glass);
   border-radius: var(--radius-pill);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
@@ -902,6 +900,23 @@ body.mode-taskbar .flyout-drawer {
 
 .app-container.flyout-open .flyout-drawer {
   display: flex;
+}
+
+body.strip-mode .pill-bar {
+  display: none !important;
+}
+
+body.strip-mode .flyout-drawer,
+body.mode-taskbar.strip-mode .flyout-drawer {
+  margin-bottom: 0 !important;
+}
+
+.strip-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
 }
 
 @keyframes slideDown {

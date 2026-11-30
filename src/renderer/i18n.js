@@ -71,7 +71,10 @@ const I18N = {
     autoStartShort: '시작시 실행',
     autoStartTitleOn: '윈도우 시작 시 자동 실행 (켜짐 - 클릭하여 끄기)',
     autoStartTitleOff: '윈도우 시작 시 자동 실행 (꺼짐 - 클릭하여 켜기)',
-    trayAutoStart: '윈도우 시작 시 자동 실행'
+    trayAutoStart: '윈도우 시작 시 자동 실행',
+    taskbarDisplayLabel: '작업표시줄 표시 방식:',
+    stripModeClassic: '기존 바',
+    stripModeNative: '네이티브 표시창(권장)'
   },
   en: {
     brandDock: 'PRO',
@@ -142,7 +145,10 @@ const I18N = {
     autoStartShort: 'Auto-Start',
     autoStartTitleOn: 'Start with Windows (Enabled - Click to Disable)',
     autoStartTitleOff: 'Start with Windows (Disabled - Click to Enable)',
-    trayAutoStart: 'Start with Windows'
+    trayAutoStart: 'Start with Windows',
+    taskbarDisplayLabel: 'Taskbar Style:',
+    stripModeClassic: 'Classic Bar',
+    stripModeNative: 'Native Strip (Rec)'
   }
 };
 

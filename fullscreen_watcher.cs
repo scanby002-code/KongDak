@@ -5,12 +5,34 @@ using System.Threading;
 using System.Diagnostics;
 using System.Windows.Automation;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Net.NetworkInformation;
 using System.Globalization;
+using Microsoft.Win32;
 
 class FullscreenWatcher
 {
+    static readonly object stdoutLock = new object();
+    static StreamWriter utf8Stdout = null;
+
+    static void WriteStdoutLine(string line)
+    {
+        if (line == null) return;
+        lock (stdoutLock)
+        {
+            try
+            {
+                if (utf8Stdout == null)
+                {
+                    utf8Stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+                }
+                utf8Stdout.WriteLine(line);
+            }
+            catch { }
+        }
+    }
+
     [DllImport("user32.dll")]
     public static extern bool SetProcessDPIAware();
 
@@ -62,6 +84,25 @@ class FullscreenWatcher
     public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
     [DllImport("user32.dll")]
+    static extern IntPtr GetTopWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool AllowSetForegroundWindow(uint dwProcessId);
+
+    const uint GW_HWNDNEXT = 2;
+    static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+    const uint SWP_NOSIZE = 0x0001;
+    const uint SWP_NOMOVE = 0x0002;
+    const uint SWP_NOACTIVATE = 0x0010;
+    const uint SWP_NOOWNERZORDER = 0x0200;
+
+    [DllImport("user32.dll")]
     public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
 
     [DllImport("user32.dll")]
@@ -69,6 +110,256 @@ class FullscreenWatcher
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
     public static extern IntPtr LoadLibrary(string lpFileName);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern IntPtr LoadLibraryExW(string lpLibFileName, IntPtr hFile, uint dwFlags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern bool QueryFullProcessImageNameW(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetLogicalDrives();
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint GetDriveTypeW(string lpRootPathName);
+
+    // ==========================================
+    // Phase 1 Prototype: Native Taskbar Strip Win32 P/Invokes
+    // ==========================================
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PAINTSTRUCT
+    {
+        public IntPtr hdc;
+        public int fErase;
+        public RECT rcPaint;
+        public int fRestore;
+        public int fIncUpdate;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public byte[] rgbReserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam;
+        public IntPtr lParam;
+        public uint time;
+        public POINT pt;
+    }
+
+    public delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct WNDCLASSEXW
+    {
+        public uint cbSize;
+        public uint style;
+        public WndProcDelegate lpfnWndProc;
+        public int cbClsExtra;
+        public int cbWndExtra;
+        public IntPtr hInstance;
+        public IntPtr hIcon;
+        public IntPtr hCursor;
+        public IntPtr hbrBackground;
+        public string lpszMenuName;
+        public string lpszClassName;
+        public IntPtr hIconSm;
+    }
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern ushort RegisterClassExW(ref WNDCLASSEXW lpwcx);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern IntPtr CreateWindowExW(
+        uint dwExStyle, string lpClassName, string lpWindowName, uint dwStyle,
+        int x, int y, int nWidth, int nHeight,
+        IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool DestroyWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr DefWindowProcW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll")]
+    public static extern bool TranslateMessage(ref MSG lpMsg);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr DispatchMessageW(ref MSG lpMsg);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern void PostQuitMessage(int nExitCode);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr BeginPaint(IntPtr hWnd, out PAINTSTRUCT lpPaint);
+
+    [DllImport("user32.dll")]
+    public static extern bool EndPaint(IntPtr hWnd, ref PAINTSTRUCT lpPaint);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    public static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, bool bErase);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeoutW(
+        IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam,
+        uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern int MapWindowPoints(IntPtr hWndFrom, IntPtr hWndTo, ref POINT lpPoints, uint cPoints);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint RegisterWindowMessageW(string lpString);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetTimer(IntPtr hWnd, IntPtr nIDEvent, uint uElapse, IntPtr lpTimerFunc);
+
+    [DllImport("user32.dll")]
+    public static extern bool KillTimer(IntPtr hWnd, IntPtr uIDEvent);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr LoadCursorW(IntPtr hInstance, IntPtr lpCursorName);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr GetModuleHandleW(string lpModuleName);
+
+    [DllImport("user32.dll")]
+    public static extern int FillRect(IntPtr hDC, ref RECT lprc, IntPtr hbr);
+
+    [DllImport("user32.dll")]
+    public static extern int FrameRect(IntPtr hDC, ref RECT lprc, IntPtr hbr);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int DrawTextW(IntPtr hdc, string lpchText, int cchText, ref RECT lprc, uint format);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateSolidBrush(int color);
+
+    [DllImport("gdi32.dll")]
+    public static extern bool DeleteObject(IntPtr hObject);
+
+    [DllImport("gdi32.dll")]
+    public static extern int SetTextColor(IntPtr hdc, int color);
+
+    [DllImport("gdi32.dll")]
+    public static extern int SetBkMode(IntPtr hdc, int mode);
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr CreateFontW(
+        int cHeight, int cWidth, int cEscapement, int cOrientation, int cWeight,
+        uint bItalic, uint bUnderline, uint bStrikeOut, uint iCharSet,
+        uint iOutPrecision, uint iClipPrecision, uint iQuality, uint iPitchAndFamily, string pszFaceName);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr SelectObject(IntPtr hdc, IntPtr h);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SIZE
+    {
+        public int cx;
+        public int cy;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool GetTextExtentPoint32W(IntPtr hdc, string lpString, int cbString, out SIZE lpSize);
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetTextFaceW(IntPtr hdc, int c, StringBuilder lpName);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BLENDFUNCTION
+    {
+        public byte BlendOp;
+        public byte BlendFlags;
+        public byte SourceConstantAlpha;
+        public byte AlphaFormat;
+    }
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    public static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER pbmi, uint iUsage, out IntPtr ppvBits, IntPtr hSection, uint dwOffset);
+
+    [DllImport("msimg32.dll")]
+    public static extern bool AlphaBlend(
+        IntPtr hdcDest, int xoriginDest, int yoriginDest, int wDest, int hDest,
+        IntPtr hdcSrc, int xoriginSrc, int yoriginSrc, int wSrc, int hSrc, BLENDFUNCTION ftn);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool UpdateLayeredWindow(
+        IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize,
+        IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, uint dwFlags);
+
+    const uint ULW_ALPHA = 0x00000002;
+
+    const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    const uint SYNCHRONIZE = 0x00100000;
+    const uint LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800;
+    const uint LOAD_WITH_ALTERED_SEARCH_PATH = 0x00000008;
 
     // ==========================================
     // NVML (NVIDIA Management Library) P/Invoke
@@ -119,6 +410,10 @@ class FullscreenWatcher
     public static extern int NtQuerySystemInformation(int SystemInformationClass, IntPtr SystemInformation, int SystemInformationLength, out int ReturnLength);
 
     const int SystemProcessInformation = 5;
+    const int STATUS_INFO_LENGTH_MISMATCH = unchecked((int)0xC0000004);
+    const int STATUS_BUFFER_TOO_SMALL = unchecked((int)0xC0000023);
+    static IntPtr procBuf = IntPtr.Zero;
+    static int procBufSize = 0;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct UNICODE_STRING
@@ -184,6 +479,117 @@ class FullscreenWatcher
                cls == "CEF-OSC-WIDGET";
     }
 
+    static long dockHwndValue = 0;
+    static DateTime raiseWindowStart = DateTime.MinValue;
+    static int raiseCount = 0;
+    static DateTime raisePausedUntil = DateTime.MinValue;
+
+    static string GetExeNameByPid(uint pid)
+    {
+        if (pid == 0) return "";
+        IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == IntPtr.Zero) return "";
+        try
+        {
+            StringBuilder sb = new StringBuilder(520);
+            int len = sb.Capacity;
+            if (!QueryFullProcessImageNameW(h, 0, sb, ref len)) return "";
+            return Path.GetFileName(sb.ToString()).ToLowerInvariant();
+        }
+        finally
+        {
+            CloseHandle(h);
+        }
+    }
+
+    static bool IsShellProcess(string exe)
+    {
+        return exe == "explorer.exe" || exe == "startmenuexperiencehost.exe" ||
+               exe == "searchhost.exe" || exe == "searchapp.exe" ||
+               exe == "shellexperiencehost.exe" || exe == "shellhost.exe" ||
+               exe == "textinputhost.exe";
+    }
+
+    static IntPtr fsCacheHwnd = IntPtr.Zero;
+    static string fsCacheExe = "";
+
+    static string GetForegroundExeCached(IntPtr fg, uint fgPid)
+    {
+        if (fg != fsCacheHwnd)
+        {
+            fsCacheHwnd = fg;
+            fsCacheExe = GetExeNameByPid(fgPid);
+        }
+        return fsCacheExe;
+    }
+
+    static bool IsTaskbarSurfaceClass(string cls)
+    {
+        return cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" ||
+               cls == "NotifyIconOverflowWindow" || cls == "TopLevelWindowForOverflowXamlIsland" ||
+               cls == "XamlExplorerHostIslandWindow";
+    }
+
+    static void EnsureDockOnTop()
+    {
+        if (DateTime.UtcNow < raisePausedUntil) return;
+        IntPtr dock = new IntPtr(Interlocked.Read(ref dockHwndValue));
+        if (dock == IntPtr.Zero || !IsWindowVisible(dock)) return;
+        RECT rDock;
+        if (!GetWindowRect(dock, out rDock) || (rDock.Right - rDock.Left) < 30) return;
+
+        // Walk visible top-level Z-order from topmost down to `dock` on this desktop.
+        // Only raise if an intersecting taskbar/tray surface precedes `dock` AND `dock` itself is in this Z-order.
+        IntPtr cur = GetTopWindow(IntPtr.Zero);
+        string occludingClass = null;
+        int guard = 0;
+        while (cur != IntPtr.Zero && guard < 256)
+        {
+            guard++;
+            if (cur == dock)
+            {
+                if (occludingClass != null)
+                {
+                    DateTime nowR = DateTime.UtcNow;
+                    if ((nowR - raiseWindowStart).TotalSeconds > 2)
+                    {
+                        raiseWindowStart = nowR;
+                        raiseCount = 0;
+                    }
+                    if (++raiseCount > 3)
+                    {
+                        raisePausedUntil = nowR.AddSeconds(5);
+                        return;
+                    }
+                    SetWindowPos(dock, HWND_TOPMOST, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                    WriteStdoutLine("DOCK_RAISED:" + occludingClass);
+                }
+                return;
+            }
+            if (occludingClass == null && IsWindowVisible(cur))
+            {
+                StringBuilder cls = new StringBuilder(256);
+                GetClassName(cur, cls, 256);
+                string c = cls.ToString();
+                if (IsTaskbarSurfaceClass(c))
+                {
+                    RECT rSurf;
+                    if (GetWindowRect(cur, out rSurf))
+                    {
+                        bool intersects = !(rSurf.Right <= rDock.Left || rSurf.Left >= rDock.Right ||
+                                            rSurf.Bottom <= rDock.Top || rSurf.Top >= rDock.Bottom);
+                        if (intersects)
+                        {
+                            occludingClass = c;
+                        }
+                    }
+                }
+            }
+            cur = GetWindow(cur, GW_HWNDNEXT);
+        }
+    }
+
     static string monitoredDrive = "C:";
     static PerformanceCounter pcRead = null;
     static PerformanceCounter pcWrite = null;
@@ -220,15 +626,42 @@ class FullscreenWatcher
             {
                 float r = pcRead.NextValue();
                 float w = pcWrite.NextValue();
-                Console.WriteLine(string.Format("DISK_SPEED:{0}|{1:F0}|{2:F0}", monitoredDrive, r, w));
-                Console.Out.Flush();
+                WriteStdoutLine(string.Format("DISK_SPEED:{0}|{1:F0}|{2:F0}", monitoredDrive, r, w));
             }
         }
         catch { }
     }
 
-    static volatile bool tabsEnabled = false;
+    static volatile bool tabsScanRequested = false;
     static volatile bool procsEnabled = false;
+    static volatile bool procsKick = false;
+    static volatile bool procsResetRequested = false;
+    static volatile bool diskEnabled = false;
+    static volatile string pendingDisk = null;
+    static uint lastDriveMask = 0;
+
+    static void EmitDrivesIfChanged(bool force)
+    {
+        try
+        {
+            uint mask = GetLogicalDrives();
+            if (!force && mask == lastDriveMask) return;
+            lastDriveMask = mask;
+            List<string> parts = new List<string>();
+            for (int i = 2; i < 26; i++) // C(2) .. Z(25)
+            {
+                if ((mask & (1u << i)) != 0)
+                {
+                    char letter = (char)('A' + i);
+                    string root = letter + ":\\";
+                    uint dtype = GetDriveTypeW(root);
+                    parts.Add(string.Format("{0}:{1}", letter, dtype));
+                }
+            }
+            WriteStdoutLine("DRIVES:" + string.Join("|", parts.ToArray()));
+        }
+        catch { }
+    }
 
     // NVML GPU state
     static bool nvmlLoaded = false;
@@ -240,7 +673,17 @@ class FullscreenWatcher
     {
         try
         {
-            IntPtr hModule = LoadLibrary("nvml.dll");
+            IntPtr hModule = LoadLibraryExW("nvml.dll", IntPtr.Zero, LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if (hModule == IntPtr.Zero)
+            {
+                string pf = Environment.GetEnvironmentVariable("ProgramW6432")
+                            ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                string p = Path.Combine(pf, @"NVIDIA Corporation\NVSMI\nvml.dll");
+                if (File.Exists(p))
+                {
+                    hModule = LoadLibraryExW(p, IntPtr.Zero, LOAD_WITH_ALTERED_SEARCH_PATH);
+                }
+            }
             if (hModule == IntPtr.Zero)
             {
                 nvmlLoaded = false;
@@ -251,30 +694,38 @@ class FullscreenWatcher
             if (r == 0)
             {
                 uint count = 0;
-                nvmlDeviceGetCount(out count);
-                if (count > 0)
+                if (nvmlDeviceGetCount(out count) != 0 || count == 0)
                 {
-                    nvmlDeviceGetHandleByIndex(0, out nvmlDeviceHandle);
-                    StringBuilder sb = new StringBuilder(64);
-                    nvmlDeviceGetName(nvmlDeviceHandle, sb, 64);
-                    string rawName = sb.ToString();
-
-                    nvmlMemory_t mem = new nvmlMemory_t();
-                    if (nvmlDeviceGetMemoryInfo(nvmlDeviceHandle, ref mem) == 0)
-                    {
-                        gpuVramTotalMB = mem.total / 1024 / 1024;
-                        double gb = Math.Round(gpuVramTotalMB / 1024.0);
-                        gpuModelName = string.Format("{0} ({1} GB)", rawName, gb);
-                    }
-                    else
-                    {
-                        gpuModelName = rawName;
-                    }
-
-                    nvmlLoaded = true;
-                    Console.WriteLine(string.Format("GPU_STATIC:{0}|{1}", gpuModelName, gpuVramTotalMB));
-                    Console.Out.Flush();
+                    nvmlLoaded = false;
+                    return;
                 }
+                if (nvmlDeviceGetHandleByIndex(0, out nvmlDeviceHandle) != 0 || nvmlDeviceHandle == IntPtr.Zero)
+                {
+                    nvmlDeviceHandle = IntPtr.Zero;
+                    nvmlLoaded = false;
+                    return;
+                }
+                StringBuilder sb = new StringBuilder(64);
+                string rawName = "NVIDIA GPU";
+                if (nvmlDeviceGetName(nvmlDeviceHandle, sb, 64) == 0 && sb.Length > 0)
+                {
+                    rawName = sb.ToString();
+                }
+
+                nvmlMemory_t mem = new nvmlMemory_t();
+                if (nvmlDeviceGetMemoryInfo(nvmlDeviceHandle, ref mem) == 0)
+                {
+                    gpuVramTotalMB = mem.total / 1024 / 1024;
+                    double gb = Math.Round(gpuVramTotalMB / 1024.0);
+                    gpuModelName = string.Format("{0} ({1} GB)", rawName, gb);
+                }
+                else
+                {
+                    gpuModelName = rawName;
+                }
+
+                nvmlLoaded = true;
+                WriteStdoutLine(string.Format("GPU_STATIC:{0}|{1}", gpuModelName, gpuVramTotalMB));
             }
         }
         catch
@@ -301,13 +752,12 @@ class FullscreenWatcher
             {
                 uint memUsedMB = (uint)(mem.used / 1024 / 1024);
                 uint memTotalMB = (uint)(mem.total / 1024 / 1024);
-                Console.WriteLine(string.Format("GPU_STATS:{0}|{1}|{2}|{3}|{4}",
+                WriteStdoutLine(string.Format("GPU_STATS:{0}|{1}|{2}|{3}|{4}",
                     util.gpu,
                     rTemp == 0 ? temp.ToString() : "",
                     memUsedMB,
                     memTotalMB,
                     gpuModelName));
-                Console.Out.Flush();
             }
         }
         catch { }
@@ -331,21 +781,44 @@ class FullscreenWatcher
     static Dictionary<int, ProcTime> prevProcTimes = new Dictionary<int, ProcTime>();
     static DateTime prevProcSnapshotTime = DateTime.MinValue;
 
+    static bool QueryProcessSnapshot(out int validLength)
+    {
+        validLength = 0;
+        if (procBuf == IntPtr.Zero)
+        {
+            procBufSize = 0x80000;
+            procBuf = Marshal.AllocHGlobal(procBufSize);
+        }
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            int ret;
+            int status = NtQuerySystemInformation(SystemProcessInformation, procBuf, procBufSize, out ret);
+            if (status >= 0)
+            {
+                validLength = (ret > 0 && ret <= procBufSize) ? ret : procBufSize;
+                return true;
+            }
+            if (status != STATUS_INFO_LENGTH_MISMATCH && status != STATUS_BUFFER_TOO_SMALL)
+            {
+                return false;
+            }
+            int newSize = Math.Max(procBufSize * 2, ret + 0x10000);
+            if (newSize <= 0 || newSize > 0x4000000) return false;
+            IntPtr nb = Marshal.AllocHGlobal(newSize);
+            Marshal.FreeHGlobal(procBuf);
+            procBuf = nb;
+            procBufSize = newSize;
+        }
+        return false;
+    }
+
     static void ReadTopProcesses()
     {
         if (!procsEnabled) return;
         try
         {
-            int returnLength = 0;
-            int bufferSize = 0x20000;
-            IntPtr buffer = Marshal.AllocHGlobal(bufferSize);
-
-            while (NtQuerySystemInformation(SystemProcessInformation, buffer, bufferSize, out returnLength) == -1073741820)
-            {
-                Marshal.FreeHGlobal(buffer);
-                bufferSize = returnLength + 0x4000;
-                buffer = Marshal.AllocHGlobal(bufferSize);
-            }
+            int validLength;
+            if (!QueryProcessSnapshot(out validLength)) return;
 
             DateTime now = DateTime.UtcNow;
             double elapsedSec = prevProcSnapshotTime == DateTime.MinValue ? 1.0 : (now - prevProcSnapshotTime).TotalSeconds;
@@ -357,17 +830,29 @@ class FullscreenWatcher
             List<ProcItem> items = new List<ProcItem>();
             Dictionary<int, ProcTime> nextTimes = new Dictionary<int, ProcTime>();
 
-            IntPtr current = buffer;
-            while (current != IntPtr.Zero)
+            long baseAddr = procBuf.ToInt64();
+            long endAddr = baseAddr + validLength;
+            int structSize = Marshal.SizeOf(typeof(SYSTEM_PROCESS_INFORMATION));
+            long offset = 0;
+
+            while (true)
             {
-                SYSTEM_PROCESS_INFORMATION info = (SYSTEM_PROCESS_INFORMATION)Marshal.PtrToStructure(current, typeof(SYSTEM_PROCESS_INFORMATION));
+                long cur = baseAddr + offset;
+                if (cur < baseAddr || cur + structSize > endAddr) break;
+
+                SYSTEM_PROCESS_INFORMATION info = (SYSTEM_PROCESS_INFORMATION)Marshal.PtrToStructure(new IntPtr(cur), typeof(SYSTEM_PROCESS_INFORMATION));
                 totalProcs++;
                 totalThreads += (int)info.NumberOfThreads;
 
-                int pid = info.UniqueProcessId.ToInt32();
-                int parentPid = info.InheritedFromUniqueProcessId.ToInt32();
+                long rawPid = info.UniqueProcessId.ToInt64();
+                long rawParentPid = info.InheritedFromUniqueProcessId.ToInt64();
+                int pid = (rawPid >= 0 && rawPid <= int.MaxValue) ? (int)rawPid : 0;
+                int parentPid = (rawParentPid >= 0 && rawParentPid <= int.MaxValue) ? (int)rawParentPid : 0;
+
                 string name = "System";
-                if (info.ImageName.Buffer != IntPtr.Zero && info.ImageName.Length > 0)
+                long nameAddr = info.ImageName.Buffer.ToInt64();
+                if (nameAddr != 0 && info.ImageName.Length > 0 &&
+                    nameAddr >= baseAddr && nameAddr + info.ImageName.Length <= endAddr)
                 {
                     name = Marshal.PtrToStringUni(info.ImageName.Buffer, info.ImageName.Length / 2);
                 }
@@ -403,12 +888,11 @@ class FullscreenWatcher
                 }
 
                 if (info.NextEntryOffset == 0) break;
-                current = new IntPtr(current.ToInt64() + info.NextEntryOffset);
+                offset += info.NextEntryOffset;
             }
 
             prevProcTimes = nextTimes;
             prevProcSnapshotTime = now;
-            Marshal.FreeHGlobal(buffer);
 
             // Sort by CPU & memory score descending
             items.Sort((a, b) =>
@@ -433,8 +917,7 @@ class FullscreenWatcher
                 if (i < take - 1) sb.Append(",");
             }
             sb.Append("]");
-            Console.WriteLine(sb.ToString());
-            Console.Out.Flush();
+            WriteStdoutLine(sb.ToString());
         }
         catch { }
     }
@@ -472,8 +955,7 @@ class FullscreenWatcher
                 catch { }
             }
 
-            Console.WriteLine(string.Format("NET_BYTES:{0}|{1}", totalRx, totalTx));
-            Console.Out.Flush();
+            WriteStdoutLine(string.Format("NET_BYTES:{0}|{1}", totalRx, totalTx));
         }
         catch { }
     }
@@ -495,8 +977,7 @@ class FullscreenWatcher
                         if (rNotify.Left > 100 && rNotify.Left != lastTrayLeft)
                         {
                             lastTrayLeft = rNotify.Left;
-                            Console.WriteLine(string.Format("TRAY_LEFT:{0}", rNotify.Left));
-                            Console.Out.Flush();
+                            WriteStdoutLine(string.Format("TRAY_LEFT:{0}", rNotify.Left));
                         }
                     }
                 }
@@ -506,12 +987,19 @@ class FullscreenWatcher
     }
 
     static DateTime lastTabCheck = DateTime.MinValue;
-    static bool isTabChecking = false;
+    static volatile bool isTabChecking = false;
+
+    static bool IsRealBrowserWindow(IntPtr hWnd)
+    {
+        uint pid = 0;
+        GetWindowThreadProcessId(hWnd, out pid);
+        string exe = GetExeNameByPid(pid);
+        return exe == "chrome.exe" || exe == "msedge.exe" || exe == "whale.exe";
+    }
 
     static void TriggerBrowserTabsCheck(IntPtr hDesk)
     {
         if (isTabChecking) return;
-        if ((DateTime.Now - lastTabCheck).TotalSeconds < 3.5) return;
         lastTabCheck = DateTime.Now;
 
         Thread t = new Thread(delegate()
@@ -543,7 +1031,7 @@ class FullscreenWatcher
                 StringBuilder cls = new StringBuilder(256);
                 GetClassName(hWnd, cls, 256);
                 string className = cls.ToString();
-                if (className == "Chrome_WidgetWin_1")
+                if (className == "Chrome_WidgetWin_1" && IsRealBrowserWindow(hWnd))
                 {
                     StringBuilder tit = new StringBuilder(256);
                     GetWindowText(hWnd, tit, 256);
@@ -611,8 +1099,7 @@ class FullscreenWatcher
                     if (i < tabsFound.Count - 1) sb.Append(",");
                 }
                 sb.Append("]");
-                Console.WriteLine(sb.ToString());
-                Console.Out.Flush();
+                WriteStdoutLine(sb.ToString());
             }
         }
         catch { }
@@ -627,6 +1114,10 @@ class FullscreenWatcher
             {
                 uint fgPid = 0;
                 GetWindowThreadProcessId(fg, out fgPid);
+                if (IsShellProcess(GetForegroundExeCached(fg, fgPid)))
+                {
+                    return false;
+                }
                 if (fgPid != ownPid && ownPid != 0)
                 {
                     StringBuilder sbClass = new StringBuilder(256);
@@ -696,12 +1187,1392 @@ class FullscreenWatcher
         return false;
     }
 
+    // ==========================================
+    // Phase 1 Prototype: Native Taskbar Child Strip
+    // ==========================================
+    const uint WS_CHILD = 0x40000000;
+    const uint WS_VISIBLE = 0x10000000;
+    const uint WS_CLIPSIBLINGS = 0x04000000;
+    const uint WS_POPUP = 0x80000000;
+    const uint WS_EX_LAYERED = 0x00080000;
+    const uint LWA_ALPHA = 0x00000002;
+    const uint CS_HREDRAW = 0x0002;
+    const uint CS_VREDRAW = 0x0001;
+    const uint WM_DESTROY = 0x0002;
+    const uint WM_PAINT = 0x000F;
+    const uint WM_CLOSE = 0x0010;
+    const uint WM_ERASEBKGND = 0x0014;
+    const uint WM_SETTINGCHANGE = 0x001A;
+    const uint WM_MOUSEACTIVATE = 0x0021;
+    const uint WM_TIMER = 0x0113;
+    const uint WM_LBUTTONUP = 0x0202;
+    const int MA_NOACTIVATE = 3;
+    const uint WM_APP_STRIP_ON = 0x8001;
+    const uint WM_APP_STRIP_OFF = 0x8002;
+    const uint WM_APP_STRIP_TEXT = 0x8003;
+    const uint WM_APP_STRIP_FS = 0x8004;
+    const uint WM_APP_STRIP_FREEZE = 0x8005;
+    const uint WM_NULL = 0x0000;
+    const uint SMTO_ABORTIFHUNG = 0x0002;
+    const int SW_HIDE = 0;
+    const int SW_SHOWNOACTIVATE = 4;
+    const uint SWP_SHOWWINDOW = 0x0040;
+    const uint DT_LEFT = 0x00000000;
+    const uint DT_VCENTER = 0x00000004;
+    const uint DT_SINGLELINE = 0x00000020;
+    const uint DT_NOPREFIX = 0x00000800;
+    const uint DT_END_ELLIPSIS = 0x00008000;
+    const uint ERROR_CLASS_ALREADY_EXISTS = 1410;
+    static readonly IntPtr TIMER_TRAY_CHECK = new IntPtr(1);
+    static readonly IntPtr TIMER_NET_ANIM = new IntPtr(2);
+    static readonly IntPtr IDC_HAND = new IntPtr(32649);
+    static uint parentPid = 0;
+
+    static readonly object stripLock = new object();
+    static IntPtr stripDesktop = IntPtr.Zero;
+    static Thread stripThread = null;
+    static ManualResetEvent stripHostReady = new ManualResetEvent(false);
+    static IntPtr stripHostHwnd = IntPtr.Zero;
+    static IntPtr stripHwnd = IntPtr.Zero;
+    static IntPtr stripTrayHwnd = IntPtr.Zero;
+    static uint wmTaskbarCreated = 0;
+    static volatile bool stripEnabled = false;
+    static volatile bool stripFullscreen = false;
+    static volatile bool stripLightTheme = false;
+    static readonly bool stripTestEnabled = (Environment.GetEnvironmentVariable("PULSEDOCK_STRIP_TEST") == "1");
+    static volatile string stripText = "CPU --%  RAM --%  GPU --%  \u25BC0K \u25B20K";
+    static volatile int stripCpuVal = -1;
+    static volatile int stripGpuVal = -1;
+    static volatile int stripRamVal = -1;
+    static volatile string stripRxStr = "0 B/s";
+    static volatile string stripTxStr = "0 B/s";
+    static volatile string stripTempStr = "";
+    static volatile string stripWeatherIconKind = "cloudy";
+    static volatile string stripWeatherCondStr = "\uD750\uB9BC";
+    static volatile string stripThemeName = "cyber-neon";
+    static volatile bool stripModCpu = true;
+    static volatile bool stripModGpu = true;
+    static volatile bool stripModRam = true;
+    static volatile bool stripModNet = true;
+    static volatile bool stripModWeather = true;
+    static volatile bool stripHasStructuredData = false;
+    static volatile bool stripLayoutDirty = false;
+    static int stripCompactTier = 0;
+    static int stripFixedW = 260;
+    static int stripLastMeasuredW = 0;
+    static int stripLastMaxW = 0;
+    static string stripLayoutKey = "";
+    static int lastStripX = -1, lastStripY = -1, lastStripW = -1, lastStripH = -1;
+    static int stripTimerTick = 0;
+    static string lastRaisedTopClass = null;
+    static bool stripErrorActive = false;
+    static string lastStripErrorMsg = null;
+    static DateTime lastStripErrorTime = DateTime.MinValue;
+    static readonly ConcurrentQueue<string> stripLogQueue = new ConcurrentQueue<string>();
+    static readonly AutoResetEvent stripLogEvent = new AutoResetEvent(false);
+    static readonly object stripLogStartLock = new object();
+    static Thread stripLogThread = null;
+    static volatile bool stripLogStopping = false;
+    class StripSlotLayout
+    {
+        public string Kind; // "cpu" | "gpu" | "ram" | "net" | "weather"
+        public int X;
+        public int Width;
+    }
+
+    // Cached GDI+ 32-bit DIB surface & drawing resources (zero per-frame alloc)
+    static IntPtr stripDibMemDc = IntPtr.Zero;
+    static IntPtr stripDibHBitmap = IntPtr.Zero;
+    static IntPtr stripDibOldBitmap = IntPtr.Zero;
+    static IntPtr stripDibBits = IntPtr.Zero;
+    static System.Drawing.Bitmap stripDibBitmap = null;
+    static System.Drawing.Graphics stripDibGraphics = null;
+    static int stripDibW = 0, stripDibH = 0;
+
+    static double stripCacheScale = 0;
+    static bool stripCacheLight = false;
+    static string stripCacheTheme = "cyber-neon";
+    static bool stripThemeResourcesValid = false;
+    static System.Drawing.Font stripFontLabel = null;
+    static System.Drawing.Font stripFontVal = null;
+    static System.Drawing.Font stripFontNet = null;
+    static System.Drawing.Font stripFontBadge = null;
+    static System.Drawing.StringFormat stripFmt = null;
+
+    static System.Drawing.SolidBrush stripClearBrush = null;
+    static System.Drawing.SolidBrush stripBrushLabel = null;
+    static System.Drawing.SolidBrush stripBrushVal = null;
+    static System.Drawing.SolidBrush stripBrushWarnOrange = null;
+    static System.Drawing.SolidBrush stripBrushCritRed = null;
+    static System.Drawing.SolidBrush stripBrushNetDownArrow = null;
+    static System.Drawing.SolidBrush stripBrushNetDownVal = null;
+    static System.Drawing.SolidBrush stripBrushNetUpArrow = null;
+    static System.Drawing.SolidBrush stripBrushNetUpVal = null;
+    static System.Drawing.SolidBrush stripBrushWeatherCond = null;
+    static System.Drawing.SolidBrush stripBrushWeatherTemp = null;
+    static System.Drawing.SolidBrush stripBrushNetGlow = null;
+    static System.Drawing.SolidBrush stripBrushNetCore = null;
+
+    static System.Drawing.Pen stripPenCpu = null;
+    static System.Drawing.Pen stripPenGpu = null;
+    static System.Drawing.Pen stripPenRam = null;
+    static System.Drawing.Bitmap stripTrackCpuBmp = null;
+    static System.Drawing.Bitmap stripTrackGpuBmp = null;
+    static System.Drawing.Bitmap stripTrackRamBmp = null;
+    static System.Drawing.Bitmap stripWeatherSunnyBmp = null;
+    static System.Drawing.Bitmap stripWeatherRainBmp = null;
+    static System.Drawing.Bitmap stripWeatherCloudyBmp = null;
+
+    static int stripRingBoxSize = 24;
+    static int stripNetDotSize = 10;
+    static int stripWeatherIconSize = 18;
+    static int stripInnerGap = 5;
+    static int stripOuterPad = 8;
+    static double stripCurrentScale = 1.0;
+
+    static List<StripSlotLayout> stripSlots = new List<StripSlotLayout>();
+    static string prevCpuSig = null;
+    static string prevGpuSig = null;
+    static string prevRamSig = null;
+    static string prevNetSig = null;
+    static string prevWeatherSig = null;
+    static bool stripForceFullRedraw = true;
+    static bool stripFirstDataLogged = false;
+    static int lastUlwErr = 0;
+    static volatile bool stripPendingNetActive = false;
+    static bool stripNetActiveTarget = false;
+    static float stripNetAnimT = 0f;
+    static float stripNetAnimStartT = 0f;
+    static DateTime stripNetAnimStartUtc = DateTime.MinValue;
+    static bool stripNetAnimRunning = false;
+    static System.Drawing.Color stripNetColor = System.Drawing.Color.FromArgb(16, 185, 129);
+
+    static WndProcDelegate stripHostWndProcDelegate;
+    static WndProcDelegate stripChildWndProcDelegate;
+
+    static void EnsureStripLogThreadStarted()
+    {
+        lock (stripLogStartLock)
+        {
+            if (stripLogThread == null)
+            {
+                stripLogStopping = false;
+                stripLogThread = new Thread(delegate()
+                {
+                    while (!stripLogStopping || !stripLogQueue.IsEmpty)
+                    {
+                        string msg;
+                        while (stripLogQueue.TryDequeue(out msg))
+                        {
+                            try
+                            {
+                                WriteStdoutLine(msg);
+                            }
+                            catch { }
+                        }
+                        if (stripLogStopping) break;
+                        stripLogEvent.WaitOne(1000);
+                    }
+                });
+                stripLogThread.IsBackground = true;
+                stripLogThread.Start();
+            }
+        }
+    }
+
+    static void StripLog(string line)
+    {
+        if (string.IsNullOrEmpty(line)) return;
+        EnsureStripLogThreadStarted();
+        while (stripLogQueue.Count >= 200)
+        {
+            string dropped;
+            if (!stripLogQueue.TryDequeue(out dropped)) break;
+        }
+        stripLogQueue.Enqueue(line);
+        stripLogEvent.Set();
+    }
+
+    static void LogStripError(string errLine)
+    {
+        DateTime now = DateTime.UtcNow;
+        if (!stripErrorActive || errLine != lastStripErrorMsg || (now - lastStripErrorTime).TotalSeconds >= 30.0)
+        {
+            stripErrorActive = true;
+            lastStripErrorMsg = errLine;
+            lastStripErrorTime = now;
+            StripLog(errLine);
+        }
+    }
+
+    static void ClearStripError()
+    {
+        if (stripErrorActive)
+        {
+            stripErrorActive = false;
+            lastStripErrorMsg = null;
+            StripLog("STRIP_RECOVERED");
+        }
+    }
+
+    static void DisposeStripDib()
+    {
+        if (stripDibGraphics != null) { try { stripDibGraphics.Dispose(); } catch { } stripDibGraphics = null; }
+        if (stripDibBitmap != null) { try { stripDibBitmap.Dispose(); } catch { } stripDibBitmap = null; }
+        if (stripDibMemDc != IntPtr.Zero && stripDibOldBitmap != IntPtr.Zero)
+        {
+            SelectObject(stripDibMemDc, stripDibOldBitmap);
+            stripDibOldBitmap = IntPtr.Zero;
+        }
+        if (stripDibHBitmap != IntPtr.Zero) { DeleteObject(stripDibHBitmap); stripDibHBitmap = IntPtr.Zero; }
+        if (stripDibMemDc != IntPtr.Zero) { DeleteDC(stripDibMemDc); stripDibMemDc = IntPtr.Zero; }
+        stripDibBits = IntPtr.Zero;
+        stripDibW = 0;
+        stripDibH = 0;
+    }
+
+    static void DisposeStripThemeResources()
+    {
+        if (stripFontLabel != null) { stripFontLabel.Dispose(); stripFontLabel = null; }
+        if (stripFontVal != null) { stripFontVal.Dispose(); stripFontVal = null; }
+        if (stripFontNet != null) { stripFontNet.Dispose(); stripFontNet = null; }
+        if (stripFontBadge != null) { stripFontBadge.Dispose(); stripFontBadge = null; }
+        if (stripFmt != null) { stripFmt.Dispose(); stripFmt = null; }
+        if (stripClearBrush != null) { stripClearBrush.Dispose(); stripClearBrush = null; }
+        if (stripBrushLabel != null) { stripBrushLabel.Dispose(); stripBrushLabel = null; }
+        if (stripBrushVal != null) { stripBrushVal.Dispose(); stripBrushVal = null; }
+        if (stripBrushWarnOrange != null) { stripBrushWarnOrange.Dispose(); stripBrushWarnOrange = null; }
+        if (stripBrushCritRed != null) { stripBrushCritRed.Dispose(); stripBrushCritRed = null; }
+        if (stripBrushNetDownArrow != null) { stripBrushNetDownArrow.Dispose(); stripBrushNetDownArrow = null; }
+        if (stripBrushNetDownVal != null) { stripBrushNetDownVal.Dispose(); stripBrushNetDownVal = null; }
+        if (stripBrushNetUpArrow != null) { stripBrushNetUpArrow.Dispose(); stripBrushNetUpArrow = null; }
+        if (stripBrushNetUpVal != null) { stripBrushNetUpVal.Dispose(); stripBrushNetUpVal = null; }
+        if (stripBrushWeatherCond != null) { stripBrushWeatherCond.Dispose(); stripBrushWeatherCond = null; }
+        if (stripBrushWeatherTemp != null) { stripBrushWeatherTemp.Dispose(); stripBrushWeatherTemp = null; }
+        if (stripBrushNetGlow != null) { stripBrushNetGlow.Dispose(); stripBrushNetGlow = null; }
+        if (stripBrushNetCore != null) { stripBrushNetCore.Dispose(); stripBrushNetCore = null; }
+        if (stripPenCpu != null) { stripPenCpu.Dispose(); stripPenCpu = null; }
+        if (stripPenGpu != null) { stripPenGpu.Dispose(); stripPenGpu = null; }
+        if (stripPenRam != null) { stripPenRam.Dispose(); stripPenRam = null; }
+        if (stripTrackCpuBmp != null) { stripTrackCpuBmp.Dispose(); stripTrackCpuBmp = null; }
+        if (stripTrackGpuBmp != null) { stripTrackGpuBmp.Dispose(); stripTrackGpuBmp = null; }
+        if (stripTrackRamBmp != null) { stripTrackRamBmp.Dispose(); stripTrackRamBmp = null; }
+        if (stripWeatherSunnyBmp != null) { stripWeatherSunnyBmp.Dispose(); stripWeatherSunnyBmp = null; }
+        if (stripWeatherRainBmp != null) { stripWeatherRainBmp.Dispose(); stripWeatherRainBmp = null; }
+        if (stripWeatherCloudyBmp != null) { stripWeatherCloudyBmp.Dispose(); stripWeatherCloudyBmp = null; }
+        stripThemeResourcesValid = false;
+    }
+
+    static void DisposeStripGdi()
+    {
+        DisposeStripThemeResources();
+        DisposeStripDib();
+    }
+
+    static bool ReadSystemUsesLightTheme()
+    {
+        try
+        {
+            object v = Registry.GetValue(
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "SystemUsesLightTheme", 0);
+            if (v != null)
+            {
+                return Convert.ToInt32(v) == 1;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    static void RefreshStripTheme(bool logChange)
+    {
+        bool newLight = ReadSystemUsesLightTheme();
+        if (newLight != stripLightTheme)
+        {
+            stripLightTheme = newLight;
+            stripThemeResourcesValid = false;
+            stripForceFullRedraw = true;
+            if (stripHwnd != IntPtr.Zero && IsWindow(stripHwnd) && !stripFullscreen)
+            {
+                RenderStripAndPresent(true, lastStripX, lastStripY, lastStripW, lastStripH);
+            }
+            if (logChange)
+            {
+                StripLog("STRIP_THEME:light=" + (newLight ? "1" : "0"));
+            }
+        }
+    }
+
+    static void ResolveStripGaugeColors(string theme, bool light,
+        out System.Drawing.Color cpuCol, out System.Drawing.Color gpuCol,
+        out System.Drawing.Color ramCol, out System.Drawing.Color netCol)
+    {
+        string t = (theme ?? "cyber-neon").ToLowerInvariant();
+        if (t == "sapphire")
+        {
+            cpuCol = light ? System.Drawing.Color.FromArgb(29, 78, 216) : System.Drawing.Color.FromArgb(59, 130, 246);
+            gpuCol = light ? System.Drawing.Color.FromArgb(2, 132, 199) : System.Drawing.Color.FromArgb(56, 189, 248);
+            ramCol = light ? System.Drawing.Color.FromArgb(37, 99, 235) : System.Drawing.Color.FromArgb(96, 165, 250);
+            netCol = light ? System.Drawing.Color.FromArgb(13, 148, 136) : System.Drawing.Color.FromArgb(6, 182, 212);
+        }
+        else if (t == "emerald")
+        {
+            cpuCol = light ? System.Drawing.Color.FromArgb(4, 120, 87) : System.Drawing.Color.FromArgb(16, 185, 129);
+            gpuCol = light ? System.Drawing.Color.FromArgb(15, 118, 110) : System.Drawing.Color.FromArgb(5, 150, 105);
+            ramCol = light ? System.Drawing.Color.FromArgb(5, 150, 105) : System.Drawing.Color.FromArgb(52, 211, 153);
+            netCol = light ? System.Drawing.Color.FromArgb(2, 132, 199) : System.Drawing.Color.FromArgb(45, 212, 191);
+        }
+        else if (t == "stealth-dark")
+        {
+            cpuCol = light ? System.Drawing.Color.FromArgb(180, 83, 9) : System.Drawing.Color.FromArgb(245, 158, 11);
+            gpuCol = light ? System.Drawing.Color.FromArgb(194, 65, 12) : System.Drawing.Color.FromArgb(217, 119, 6);
+            ramCol = light ? System.Drawing.Color.FromArgb(51, 65, 85) : System.Drawing.Color.FromArgb(229, 231, 235);
+            netCol = light ? System.Drawing.Color.FromArgb(4, 120, 87) : System.Drawing.Color.FromArgb(16, 185, 129);
+        }
+        else
+        {
+            cpuCol = light ? System.Drawing.Color.FromArgb(2, 132, 199) : System.Drawing.Color.FromArgb(0, 242, 254);
+            gpuCol = light ? System.Drawing.Color.FromArgb(124, 58, 237) : System.Drawing.Color.FromArgb(168, 85, 247);
+            ramCol = light ? System.Drawing.Color.FromArgb(219, 39, 119) : System.Drawing.Color.FromArgb(248, 87, 166);
+            netCol = light ? System.Drawing.Color.FromArgb(5, 150, 105) : System.Drawing.Color.FromArgb(16, 185, 129);
+        }
+    }
+
+    static System.Drawing.Bitmap CreateRingTrackBitmap(int boxSize, double scale, bool lightTheme, string badgeChar)
+    {
+        // Matches index.html ring-svg (22x22 inside 24x24 container, cx=11, cy=11, r=8) & style.css stroke-width: 2.8
+        System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(boxSize, boxSize, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.Clear(System.Drawing.Color.Transparent);
+
+            float cx = boxSize / 2.0f;
+            float cy = boxSize / 2.0f;
+            float r = (float)(8.0 * scale);
+            float d = r * 2.0f;
+            System.Drawing.Color trackCol = lightTheme
+                ? System.Drawing.Color.FromArgb(38, 15, 23, 42)
+                : System.Drawing.Color.FromArgb(28, 255, 255, 255);
+            using (System.Drawing.Pen trackPen = new System.Drawing.Pen(trackCol, (float)(2.8 * scale)))
+            {
+                g.DrawEllipse(trackPen, cx - r, cy - r, d, d);
+            }
+
+            System.Drawing.Color badgeCol = lightTheme
+                ? System.Drawing.Color.FromArgb(255, 15, 23, 42)
+                : System.Drawing.Color.FromArgb(255, 255, 255, 255);
+            using (System.Drawing.SolidBrush badgeBrush = new System.Drawing.SolidBrush(badgeCol))
+            using (System.Drawing.StringFormat sf = new System.Drawing.StringFormat())
+            {
+                sf.Alignment = System.Drawing.StringAlignment.Center;
+                sf.LineAlignment = System.Drawing.StringAlignment.Center;
+                g.DrawString(badgeChar, stripFontBadge, badgeBrush, new System.Drawing.RectangleF(0, 0.5f, boxSize, boxSize), sf);
+            }
+        }
+        return bmp;
+    }
+
+    static System.Drawing.Bitmap CreateWeatherSvgBitmap(string kind, int iconSize, bool lightTheme)
+    {
+        // Exact vector geometry from index.html & app.js weather-svg (viewBox="0 0 24 24", stroke-width="2")
+        System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(iconSize, iconSize, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            g.Clear(System.Drawing.Color.Transparent);
+
+            float s = iconSize / 24.0f;
+            g.ScaleTransform(s, s);
+
+            if (kind == "sunny")
+            {
+                System.Drawing.Color strokeCol = lightTheme ? System.Drawing.Color.FromArgb(217, 119, 6) : System.Drawing.Color.FromArgb(245, 158, 11);
+                using (System.Drawing.Pen p = new System.Drawing.Pen(strokeCol, 2.0f))
+                {
+                    p.StartCap = p.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    p.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                    g.DrawEllipse(p, 8.0f, 8.0f, 8.0f, 8.0f);
+                    g.DrawLine(p, 12.0f, 2.0f, 12.0f, 4.0f);
+                    g.DrawLine(p, 12.0f, 20.0f, 12.0f, 22.0f);
+                    g.DrawLine(p, 4.93f, 4.93f, 6.34f, 6.34f);
+                    g.DrawLine(p, 17.66f, 17.66f, 19.07f, 19.07f);
+                    g.DrawLine(p, 2.0f, 12.0f, 4.0f, 12.0f);
+                    g.DrawLine(p, 20.0f, 12.0f, 22.0f, 12.0f);
+                    g.DrawLine(p, 6.34f, 17.66f, 4.93f, 19.07f);
+                    g.DrawLine(p, 19.07f, 4.93f, 17.66f, 6.34f);
+                }
+            }
+            else if (kind == "rain")
+            {
+                System.Drawing.Color strokeCol = lightTheme ? System.Drawing.Color.FromArgb(2, 132, 199) : System.Drawing.Color.FromArgb(56, 189, 248);
+                using (System.Drawing.Pen p = new System.Drawing.Pen(strokeCol, 2.0f))
+                using (System.Drawing.Drawing2D.GraphicsPath path = new System.Drawing.Drawing2D.GraphicsPath())
+                {
+                    p.StartCap = p.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    p.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                    // M4 14.899 A7 7 0 1 1 15.71 8 H17.5 A4.5 4.5 0 0 1 20 16.242
+                    path.AddArc(2.0f, 3.0f, 14.0f, 14.0f, 135.58f, 207.82f);
+                    path.AddLine(15.71f, 8.0f, 17.5f, 8.0f);
+                    path.AddArc(13.0f, 8.0f, 9.0f, 9.0f, -90.0f, 146.25f);
+                    g.DrawPath(p, path);
+                    g.DrawLine(p, 8.0f, 19.0f, 8.0f, 21.0f);
+                    g.DrawLine(p, 12.0f, 17.0f, 12.0f, 19.0f);
+                    g.DrawLine(p, 16.0f, 19.0f, 16.0f, 21.0f);
+                }
+            }
+            else // cloudy (default weather-svg from index.html & app.js)
+            {
+                System.Drawing.Color strokeCol = lightTheme ? System.Drawing.Color.FromArgb(37, 99, 235) : System.Drawing.Color.FromArgb(147, 197, 253);
+                System.Drawing.Color fillCol = lightTheme ? System.Drawing.Color.FromArgb(52, 37, 99, 235) : System.Drawing.Color.FromArgb(58, 147, 197, 253);
+                using (System.Drawing.Pen p = new System.Drawing.Pen(strokeCol, 2.0f))
+                using (System.Drawing.SolidBrush fb = new System.Drawing.SolidBrush(fillCol))
+                using (System.Drawing.Drawing2D.GraphicsPath path = new System.Drawing.Drawing2D.GraphicsPath())
+                {
+                    p.StartCap = p.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    p.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                    // M17.5 19 H9 A7 7 0 1 1 15.71 10 H17.5 A4.5 4.5 0 1 1 17.5 19 Z
+                    path.AddLine(17.5f, 19.0f, 9.0f, 19.0f);
+                    path.AddArc(2.0f, 5.0f, 14.0f, 14.0f, 90.0f, 253.40f);
+                    path.AddLine(15.71f, 10.0f, 17.5f, 10.0f);
+                    path.AddArc(13.0f, 10.0f, 9.0f, 9.0f, -90.0f, 180.0f);
+                    path.CloseFigure();
+                    g.FillPath(fb, path);
+                    g.DrawPath(p, path);
+                }
+            }
+        }
+        return bmp;
+    }
+
+    static float stripNetArrowW = 10f;
+
+    static void EnsureStripThemeResources(double scale)
+    {
+        string themeNow = stripThemeName ?? "cyber-neon";
+        if (stripThemeResourcesValid && Math.Abs(stripCacheScale - scale) < 0.01 &&
+            stripCacheLight == stripLightTheme && string.Equals(stripCacheTheme, themeNow, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        DisposeStripThemeResources();
+        stripCacheScale = scale;
+        stripCacheLight = stripLightTheme;
+        stripCacheTheme = themeNow;
+        stripForceFullRedraw = true;
+
+        stripRingBoxSize = Math.Max(20, (int)Math.Round(24.0 * scale));
+        stripNetDotSize = Math.Max(14, (int)Math.Round(18.0 * scale));
+        stripWeatherIconSize = Math.Max(14, (int)Math.Round(18.0 * scale));
+        stripInnerGap = Math.Max(4, (int)Math.Round(5.0 * scale));
+        stripOuterPad = Math.Max(6, (int)Math.Round(8.0 * scale));
+
+        stripFontLabel = new System.Drawing.Font("Segoe UI", (float)(8.2 * scale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        stripFontVal = new System.Drawing.Font("Segoe UI", (float)(11.0 * scale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        stripFontNet = new System.Drawing.Font("Segoe UI", (float)(9.5 * scale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        stripFontBadge = new System.Drawing.Font("Segoe UI", (float)(8.0 * scale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        stripFmt = new System.Drawing.StringFormat(System.Drawing.StringFormat.GenericTypographic);
+        stripFmt.FormatFlags |= System.Drawing.StringFormatFlags.NoWrap | System.Drawing.StringFormatFlags.MeasureTrailingSpaces;
+        stripFmt.Trimming = System.Drawing.StringTrimming.None;
+
+        using (System.Drawing.Bitmap sb = new System.Drawing.Bitmap(4, 4, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+        using (System.Drawing.Graphics sg = System.Drawing.Graphics.FromImage(sb))
+        {
+            sg.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            stripNetArrowW = MeasureGdiPlusWidth(sg, stripFontNet, "\u2193 ");
+        }
+
+        bool lt = stripLightTheme;
+        System.Drawing.Color cCpu, cGpu, cRam, cNet;
+        ResolveStripGaugeColors(themeNow, lt, out cCpu, out cGpu, out cRam, out cNet);
+
+        stripClearBrush = new System.Drawing.SolidBrush(lt
+            ? System.Drawing.Color.FromArgb(1, 255, 255, 255)
+            : System.Drawing.Color.FromArgb(1, 0, 0, 0));
+
+        stripBrushLabel = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(71, 85, 105) : System.Drawing.Color.FromArgb(148, 163, 184));
+        stripBrushVal = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(15, 23, 42) : System.Drawing.Color.FromArgb(255, 255, 255));
+        stripBrushWarnOrange = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(217, 119, 6) : System.Drawing.Color.FromArgb(245, 158, 11));
+        stripBrushCritRed = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(220, 38, 38) : System.Drawing.Color.FromArgb(239, 68, 68));
+        stripBrushNetDownArrow = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(5, 150, 105) : System.Drawing.Color.FromArgb(52, 211, 153));
+        stripBrushNetDownVal = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(15, 23, 42) : System.Drawing.Color.FromArgb(229, 231, 235));
+        stripBrushNetUpArrow = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(37, 99, 235) : System.Drawing.Color.FromArgb(96, 165, 250));
+        stripBrushNetUpVal = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(71, 85, 105) : System.Drawing.Color.FromArgb(156, 163, 175));
+        stripBrushWeatherCond = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(51, 65, 85) : System.Drawing.Color.FromArgb(203, 213, 225));
+        stripBrushWeatherTemp = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(37, 99, 235) : System.Drawing.Color.FromArgb(147, 197, 253));
+        stripNetColor = cNet;
+        stripBrushNetGlow = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(80, cNet.R, cNet.G, cNet.B));
+        stripBrushNetCore = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(179, cNet.R, cNet.G, cNet.B));
+
+        float penW = (float)(2.8 * scale);
+        stripPenCpu = new System.Drawing.Pen(cCpu, penW);
+        stripPenGpu = new System.Drawing.Pen(cGpu, penW);
+        stripPenRam = new System.Drawing.Pen(cRam, penW);
+        stripPenCpu.StartCap = stripPenCpu.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+        stripPenGpu.StartCap = stripPenGpu.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+        stripPenRam.StartCap = stripPenRam.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+
+        stripTrackCpuBmp = CreateRingTrackBitmap(stripRingBoxSize, scale, lt, "C");
+        stripTrackGpuBmp = CreateRingTrackBitmap(stripRingBoxSize, scale, lt, "G");
+        stripTrackRamBmp = CreateRingTrackBitmap(stripRingBoxSize, scale, lt, "M");
+
+        stripWeatherSunnyBmp = CreateWeatherSvgBitmap("sunny", stripWeatherIconSize, lt);
+        stripWeatherRainBmp = CreateWeatherSvgBitmap("rain", stripWeatherIconSize, lt);
+        stripWeatherCloudyBmp = CreateWeatherSvgBitmap("cloudy", stripWeatherIconSize, lt);
+
+        stripThemeResourcesValid = true;
+    }
+
+    static bool EnsureStripDibSurface(int w, int h)
+    {
+        if (w <= 0 || h <= 0) return false;
+        if (stripDibBitmap != null && stripDibW == w && stripDibH == h) return true;
+        DisposeStripDib();
+
+        BITMAPINFOHEADER bmi = new BITMAPINFOHEADER();
+        bmi.biSize = (uint)Marshal.SizeOf(typeof(BITMAPINFOHEADER));
+        bmi.biWidth = w;
+        bmi.biHeight = -h;
+        bmi.biPlanes = 1;
+        bmi.biBitCount = 32;
+        bmi.biCompression = 0;
+
+        IntPtr bits;
+        IntPtr hBmp = CreateDIBSection(IntPtr.Zero, ref bmi, 0, out bits, IntPtr.Zero, 0);
+        if (hBmp == IntPtr.Zero || bits == IntPtr.Zero) return false;
+
+        IntPtr memDc = CreateCompatibleDC(IntPtr.Zero);
+        if (memDc == IntPtr.Zero)
+        {
+            DeleteObject(hBmp);
+            return false;
+        }
+        IntPtr oldBmp = SelectObject(memDc, hBmp);
+        System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(w, h, w * 4, System.Drawing.Imaging.PixelFormat.Format32bppPArgb, bits);
+        System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(bmp);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+
+        stripDibMemDc = memDc;
+        stripDibHBitmap = hBmp;
+        stripDibOldBitmap = oldBmp;
+        stripDibBits = bits;
+        stripDibBitmap = bmp;
+        stripDibGraphics = g;
+        stripDibW = w;
+        stripDibH = h;
+        stripForceFullRedraw = true;
+        return true;
+    }
+
+    static float MeasureGdiPlusWidth(System.Drawing.Graphics g, System.Drawing.Font font, string text)
+    {
+        if (g == null || font == null || string.IsNullOrEmpty(text)) return 0f;
+        return g.MeasureString(text, font, 1000, stripFmt).Width;
+    }
+
+    static int BuildWorstCaseTemplate(int tier, double scale, out List<StripSlotLayout> slots)
+    {
+        slots = new List<StripSlotLayout>();
+        EnsureStripThemeResources(scale);
+
+        int gap = (tier >= 2) ? Math.Max(4, (int)Math.Round(6.0 * scale)) : Math.Max(6, (int)Math.Round(10.0 * scale));
+        int inner = (tier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+        bool shortLbl = (tier >= 3);
+        bool includeUpload = (tier < 4);
+        bool includeWeather = (tier == 0);
+        int textExtra = Math.Max(4, (int)Math.Round(4.0 * scale));
+
+        int curX = stripOuterPad;
+        using (System.Drawing.Bitmap scratch = new System.Drawing.Bitmap(4, 4, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+        using (System.Drawing.Graphics mg = System.Drawing.Graphics.FromImage(scratch))
+        {
+            mg.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+
+            // Exact Electron bar order: CPU -> GPU -> RAM -> NET -> Weather
+            if (stripModCpu)
+            {
+                string lbl = shortLbl ? "C" : "CPU";
+                int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
+                int sw = stripRingBoxSize + inner + txtW;
+                slots.Add(new StripSlotLayout { Kind = "cpu", X = curX, Width = sw });
+                curX += sw + gap;
+            }
+            if (stripModGpu)
+            {
+                string lbl = shortLbl ? "G" : "GPU";
+                int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
+                int sw = stripRingBoxSize + inner + txtW;
+                slots.Add(new StripSlotLayout { Kind = "gpu", X = curX, Width = sw });
+                curX += sw + gap;
+            }
+            if (stripModRam)
+            {
+                string lbl = shortLbl ? "R" : "RAM";
+                int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
+                int sw = stripRingBoxSize + inner + txtW;
+                slots.Add(new StripSlotLayout { Kind = "ram", X = curX, Width = sw });
+                curX += sw + gap;
+            }
+            if (stripModNet)
+            {
+                int txtW = (int)Math.Ceiling(MeasureGdiPlusWidth(mg, stripFontNet, "\u2193 999.9 MB/s")) + textExtra;
+                int sw = stripNetDotSize + inner + txtW;
+                slots.Add(new StripSlotLayout { Kind = "net", X = curX, Width = sw });
+                curX += sw + gap;
+            }
+            if (stripModWeather && includeWeather)
+            {
+                float condW = Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, "Cloudy"), MeasureGdiPlusWidth(mg, stripFontLabel, "\uAD6C\uB984\uB9CE\uC74C"));
+                int txtW = (int)Math.Ceiling(Math.Max(condW, MeasureGdiPlusWidth(mg, stripFontVal, "-99\u00B0C"))) + textExtra;
+                int sw = stripWeatherIconSize + inner + txtW;
+                slots.Add(new StripSlotLayout { Kind = "weather", X = curX, Width = sw });
+                curX += sw + gap;
+            }
+        }
+
+        if (slots.Count == 0)
+        {
+            return (int)Math.Round(180.0 * scale);
+        }
+        return (curX - gap) + stripOuterPad;
+    }
+
+    static bool ComputeStripRect(IntPtr hTray, out int x, out int y, out int w, out int h)
+    {
+        x = 0; y = 2; w = 260; h = 40;
+        RECT rcTray;
+        if (!GetClientRect(hTray, out rcTray)) return false;
+        int trayW = rcTray.Right - rcTray.Left;
+        int trayH = rcTray.Bottom - rcTray.Top;
+        if (trayW <= 100 || trayH <= 16) return false;
+
+        double scale = Math.Max(1.0, trayH / 48.0);
+        stripCurrentScale = scale;
+        h = Math.Max(20, trayH - 4);
+        y = 2;
+
+        EnsureStripThemeResources(scale);
+
+        int minW = Math.Max(140, (int)Math.Round(180.0 * scale));
+        int anchorX = Math.Max(minW + 16, trayW - (int)Math.Round(180.0 * scale));
+        IntPtr hNotify = FindWindowEx(hTray, IntPtr.Zero, "TrayNotifyWnd", null);
+        if (hNotify != IntPtr.Zero)
+        {
+            RECT rNotify;
+            if (GetWindowRect(hNotify, out rNotify))
+            {
+                POINT pt = new POINT { X = rNotify.Left, Y = rNotify.Top };
+                MapWindowPoints(IntPtr.Zero, hTray, ref pt, 1);
+                if (pt.X > 60 && pt.X <= trayW)
+                {
+                    anchorX = pt.X;
+                }
+            }
+        }
+
+        int maxW = Math.Max(minW, (int)Math.Floor(trayW * 0.35));
+        int rebarGuardX = 4;
+        IntPtr hRebar = FindWindowEx(hTray, IntPtr.Zero, "ReBarWindow32", null);
+        if (hRebar != IntPtr.Zero && IsWindowVisible(hRebar))
+        {
+            RECT rRebar;
+            if (GetWindowRect(hRebar, out rRebar))
+            {
+                POINT ptRebar = new POINT { X = rRebar.Right, Y = rRebar.Top };
+                MapWindowPoints(IntPtr.Zero, hTray, ref ptRebar, 1);
+                if (ptRebar.X > 0 && ptRebar.X < anchorX - 60)
+                {
+                    rebarGuardX = ptRebar.X + 8;
+                    int availGap = anchorX - rebarGuardX - 8;
+                    if (availGap >= 120)
+                    {
+                        maxW = Math.Min(maxW, availGap);
+                        if (maxW < minW) minW = Math.Max(120, maxW);
+                    }
+                }
+            }
+        }
+
+        string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}",
+            trayW, h, maxW, stripLightTheme ? 1 : 0,
+            stripModCpu ? 1 : 0, stripModRam ? 1 : 0, stripModGpu ? 1 : 0, stripModNet ? 1 : 0, stripModWeather ? 1 : 0);
+
+        if (layoutKey != stripLayoutKey || stripLayoutDirty)
+        {
+            stripLayoutDirty = false;
+            stripLayoutKey = layoutKey;
+            int chosenTier = 4;
+            int chosenW = maxW;
+            int chosenMeasuredW = maxW;
+            List<StripSlotLayout> chosenSlots = new List<StripSlotLayout>();
+            for (int t = 0; t <= 4; t++)
+            {
+                List<StripSlotLayout> candSlots;
+                int measuredW = BuildWorstCaseTemplate(t, scale, out candSlots);
+                if (measuredW <= maxW || t == 4)
+                {
+                    chosenTier = t;
+                    chosenSlots = candSlots;
+                    chosenMeasuredW = measuredW;
+                    chosenW = Math.Max(minW, Math.Min(maxW, measuredW));
+                    break;
+                }
+            }
+            stripCompactTier = chosenTier;
+            stripFixedW = chosenW;
+            stripLastMeasuredW = chosenMeasuredW;
+            stripLastMaxW = maxW;
+            stripSlots = chosenSlots;
+            stripForceFullRedraw = true;
+        }
+
+        w = stripFixedW;
+        x = Math.Max(rebarGuardX, anchorX - w - 8);
+        return true;
+    }
+
+    static void EmitStripScreenBounds()
+    {
+        if (stripHwnd != IntPtr.Zero && IsWindow(stripHwnd))
+        {
+            RECT sr;
+            if (GetWindowRect(stripHwnd, out sr))
+            {
+                StripLog(string.Format("STRIP_BOUNDS:{0},{1},{2},{3}", sr.Left, sr.Top, sr.Right, sr.Bottom));
+            }
+        }
+    }
+
+    static void DestroyStripWindowOnly()
+    {
+        if (stripHwnd != IntPtr.Zero)
+        {
+            try { DestroyWindow(stripHwnd); } catch { }
+            stripHwnd = IntPtr.Zero;
+        }
+        stripTrayHwnd = IntPtr.Zero;
+        stripLayoutKey = "";
+        lastStripX = lastStripY = lastStripW = lastStripH = -1;
+        stripForceFullRedraw = true;
+    }
+
+    static void DrawGaugeChip(System.Drawing.Graphics g, StripSlotLayout slot, int h, double scale,
+        System.Drawing.Bitmap trackBmp, System.Drawing.Pen ringPen, string label, int valPct, bool useWarnColor)
+    {
+        int bmpY = (h - stripRingBoxSize) / 2;
+        if (trackBmp != null)
+        {
+            g.DrawImageUnscaled(trackBmp, slot.X, bmpY);
+        }
+
+        if (valPct > 0)
+        {
+            int clamped = Math.Min(100, valPct);
+            // Exact match to index.html (r=8) & app.js setRingProgress (RING_CIRCUMFERENCE = 56.55)
+            double arcLen = (clamped / 100.0) * 56.55;
+            float sweepDeg = (float)Math.Min(360.0, (arcLen / (2.0 * Math.PI * 8.0)) * 360.0);
+            float cx = slot.X + stripRingBoxSize / 2.0f;
+            float cy = bmpY + stripRingBoxSize / 2.0f;
+            float r = (float)(8.0 * scale);
+            float d = r * 2.0f;
+            g.DrawArc(ringPen, cx - r, cy - r, d, d, -90.0f, sweepDeg);
+        }
+
+        int inner = (stripCompactTier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+        float textX = slot.X + stripRingBoxSize + inner;
+        float line1H = stripFontLabel.Height;
+        float line2H = stripFontVal.Height;
+        float gapY = (float)Math.Max(0.0, 1.0 * scale);
+        float topY = (h - (line1H + gapY + line2H)) / 2.0f;
+
+        g.DrawString(label, stripFontLabel, stripBrushLabel, textX, topY, stripFmt);
+
+        string valStr = valPct >= 0 ? (valPct.ToString() + "%") : "--%";
+        System.Drawing.SolidBrush valBrush = stripBrushVal;
+        if (useWarnColor)
+        {
+            if (valPct >= 95) valBrush = stripBrushCritRed;
+            else if (valPct >= 85) valBrush = stripBrushWarnOrange;
+        }
+        g.DrawString(valStr, stripFontVal, valBrush, textX, topY + line1H + gapY, stripFmt);
+    }
+
+    static void DrawNetChip(System.Drawing.Graphics g, StripSlotLayout slot, int h, double scale)
+    {
+        float t = Math.Max(0f, Math.Min(1f, stripNetAnimT));
+        float dotCx = slot.X + stripNetDotSize / 2.0f;
+        float dotCy = h / 2.0f;
+        float coreR = (3.0f + 0.9f * t) * (float)scale; // 3px -> 3.9px (scale 1 -> 1.3)
+        float maxGlowR = (5.5f + 3.5f * t) * (float)scale; // 5.5px -> 9px (box-shadow 6px -> 10px)
+        float peakAlphaF = 0.70f + 0.30f * t; // opacity 0.7 -> 1.0
+        int glowPeak = (int)Math.Round(100.0f * (0.45f + 0.55f * t));
+
+        // Soft radial falloff (5 layered translucent halos mimicking CSS box-shadow)
+        const int layers = 5;
+        for (int i = layers; i >= 1; i--)
+        {
+            float frac = i / (float)layers;
+            float r = coreR + (maxGlowR - coreR) * frac;
+            float falloff = (1.0f - frac * 0.85f);
+            int a = Math.Max(4, (int)Math.Round(glowPeak * falloff / layers * 1.45f));
+            stripBrushNetGlow.Color = System.Drawing.Color.FromArgb(a, stripNetColor.R, stripNetColor.G, stripNetColor.B);
+            g.FillEllipse(stripBrushNetGlow, dotCx - r, dotCy - r, r * 2.0f, r * 2.0f);
+        }
+
+        int coreAlpha = Math.Max(0, Math.Min(255, (int)Math.Round(255.0f * peakAlphaF)));
+        stripBrushNetCore.Color = System.Drawing.Color.FromArgb(coreAlpha, stripNetColor.R, stripNetColor.G, stripNetColor.B);
+        g.FillEllipse(stripBrushNetCore, dotCx - coreR, dotCy - coreR, coreR * 2.0f, coreR * 2.0f);
+
+        int inner = (stripCompactTier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+        float textX = slot.X + stripNetDotSize + inner;
+        float rowH = stripFontNet.Height;
+        float arrowW = stripNetArrowW;
+        bool includeUpload = (stripCompactTier < 4);
+        string rx = stripRxStr ?? "0 B/s";
+        string tx = stripTxStr ?? "0 B/s";
+
+        if (includeUpload)
+        {
+            float gapY = (float)Math.Max(1.0, 1.5 * scale);
+            float topY = (h - (rowH * 2.0f + gapY)) / 2.0f;
+            g.DrawString("\u2193", stripFontNet, stripBrushNetDownArrow, textX, topY, stripFmt);
+            g.DrawString(rx, stripFontNet, stripBrushNetDownVal, textX + arrowW, topY, stripFmt);
+            g.DrawString("\u2191", stripFontNet, stripBrushNetUpArrow, textX, topY + rowH + gapY, stripFmt);
+            g.DrawString(tx, stripFontNet, stripBrushNetUpVal, textX + arrowW, topY + rowH + gapY, stripFmt);
+        }
+        else
+        {
+            float topY = (h - rowH) / 2.0f;
+            g.DrawString("\u2193", stripFontNet, stripBrushNetDownArrow, textX, topY, stripFmt);
+            g.DrawString(rx, stripFontNet, stripBrushNetDownVal, textX + arrowW, topY, stripFmt);
+        }
+    }
+
+    static void DrawWeatherChip(System.Drawing.Graphics g, StripSlotLayout slot, int h, double scale)
+    {
+        string kind = stripWeatherIconKind ?? "cloudy";
+        System.Drawing.Bitmap wBmp = (kind == "sunny") ? stripWeatherSunnyBmp : (kind == "rain") ? stripWeatherRainBmp : stripWeatherCloudyBmp;
+        if (wBmp != null)
+        {
+            int icoY = (h - stripWeatherIconSize) / 2;
+            g.DrawImageUnscaled(wBmp, slot.X, icoY);
+        }
+
+        int inner = (stripCompactTier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+        float textX = slot.X + stripWeatherIconSize + inner;
+        float line1H = stripFontLabel.Height;
+        float line2H = stripFontVal.Height;
+        float gapY = (float)Math.Max(0.0, 1.0 * scale);
+        float topY = (h - (line1H + gapY + line2H)) / 2.0f;
+
+        string cond = stripWeatherCondStr ?? "\uD750\uB9BC";
+        string temp = string.IsNullOrEmpty(stripTempStr) ? "--\u00B0C" : stripTempStr;
+        g.DrawString(cond, stripFontLabel, stripBrushWeatherCond, textX, topY, stripFmt);
+        g.DrawString(temp, stripFontVal, stripBrushWeatherTemp, textX, topY + line1H + gapY, stripFmt);
+    }
+
+    static void RenderStripAndPresent(bool forceAll, int x, int y, int w, int h)
+    {
+        if (!stripEnabled || stripFullscreen || stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd)) return;
+        if (w <= 0 || h <= 0) return;
+
+        double scale = stripCurrentScale > 0 ? stripCurrentScale : Math.Max(1.0, (h + 4) / 48.0);
+        EnsureStripThemeResources(scale);
+        if (!EnsureStripDibSurface(w, h)) return;
+
+        bool doFull = forceAll || stripForceFullRedraw;
+        stripForceFullRedraw = false;
+        System.Drawing.Graphics g = stripDibGraphics;
+
+        bool shortLbl = (stripCompactTier >= 3);
+        string curCpuSig = stripCpuVal.ToString() + "|" + (shortLbl ? 1 : 0);
+        string curGpuSig = stripGpuVal.ToString() + "|" + (shortLbl ? 1 : 0);
+        string curRamSig = stripRamVal.ToString() + "|" + (shortLbl ? 1 : 0);
+        string curNetSig = (stripRxStr ?? "") + "|" + (stripTxStr ?? "") + "|" + stripCompactTier + "|" + ((int)Math.Round(stripNetAnimT * 100.0f)).ToString();
+        string curWthSig = (stripWeatherIconKind ?? "") + "|" + (stripWeatherCondStr ?? "") + "|" + (stripTempStr ?? "");
+
+        bool anyDrawn = false;
+        if (doFull)
+        {
+            g.ResetClip();
+            g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+            g.FillRectangle(stripClearBrush, 0, 0, w, h);
+            g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
+        }
+
+        foreach (StripSlotLayout slot in stripSlots)
+        {
+            bool dirty = doFull;
+            if (!dirty)
+            {
+                if (slot.Kind == "cpu") dirty = (curCpuSig != prevCpuSig);
+                else if (slot.Kind == "gpu") dirty = (curGpuSig != prevGpuSig);
+                else if (slot.Kind == "ram") dirty = (curRamSig != prevRamSig);
+                else if (slot.Kind == "net") dirty = (curNetSig != prevNetSig);
+                else if (slot.Kind == "weather") dirty = (curWthSig != prevWeatherSig);
+            }
+            if (!dirty) continue;
+
+            if (!doFull)
+            {
+                System.Drawing.Rectangle clipRect = new System.Drawing.Rectangle(slot.X, 0, slot.Width + 2, h);
+                g.SetClip(clipRect);
+                g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+                g.FillRectangle(stripClearBrush, clipRect);
+                g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
+            }
+
+            if (slot.Kind == "cpu")
+            {
+                DrawGaugeChip(g, slot, h, scale, stripTrackCpuBmp, stripPenCpu, shortLbl ? "C" : "CPU", stripCpuVal, true);
+                prevCpuSig = curCpuSig;
+            }
+            else if (slot.Kind == "gpu")
+            {
+                DrawGaugeChip(g, slot, h, scale, stripTrackGpuBmp, stripPenGpu, shortLbl ? "G" : "GPU", stripGpuVal, false);
+                prevGpuSig = curGpuSig;
+            }
+            else if (slot.Kind == "ram")
+            {
+                DrawGaugeChip(g, slot, h, scale, stripTrackRamBmp, stripPenRam, shortLbl ? "R" : "RAM", stripRamVal, true);
+                prevRamSig = curRamSig;
+            }
+            else if (slot.Kind == "net")
+            {
+                DrawNetChip(g, slot, h, scale);
+                prevNetSig = curNetSig;
+            }
+            else if (slot.Kind == "weather")
+            {
+                DrawWeatherChip(g, slot, h, scale);
+                prevWeatherSig = curWthSig;
+            }
+            anyDrawn = true;
+        }
+        g.ResetClip();
+
+        if (anyDrawn || doFull)
+        {
+            POINT ptDst = new POINT { X = x, Y = y };
+            SIZE sz = new SIZE { cx = w, cy = h };
+            POINT ptSrc = new POINT { X = 0, Y = 0 };
+            BLENDFUNCTION bf = new BLENDFUNCTION
+            {
+                BlendOp = 0,
+                BlendFlags = 0,
+                SourceConstantAlpha = 255,
+                AlphaFormat = 1
+            };
+            bool ok = UpdateLayeredWindow(stripHwnd, IntPtr.Zero, ref ptDst, ref sz, stripDibMemDc, ref ptSrc, 0, ref bf, ULW_ALPHA);
+            if (!ok)
+            {
+                int err = Marshal.GetLastWin32Error();
+                if (err != lastUlwErr)
+                {
+                    lastUlwErr = err;
+                    StripLog("STRIP_ERROR:UpdateLayeredWindow err=" + err);
+                }
+            }
+        }
+    }
+
+    static void CreateOrSyncStrip(string reason)
+    {
+        if (!stripEnabled) return;
+        IntPtr hTray = FindWindow("Shell_TrayWnd", null);
+        if (hTray == IntPtr.Zero || !IsWindow(hTray))
+        {
+            LogStripError("STRIP_ERROR:no_Shell_TrayWnd");
+            return;
+        }
+
+        int x, y, w, h;
+        if (!ComputeStripRect(hTray, out x, out y, out w, out h))
+        {
+            LogStripError("STRIP_ERROR:ComputeStripRect_false");
+            return;
+        }
+
+        ClearStripError();
+
+        if (stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd) || stripTrayHwnd != hTray)
+        {
+            DestroyStripWindowOnly();
+            IntPtr hInst = GetModuleHandleW(null);
+            uint style = WS_CHILD | WS_CLIPSIBLINGS | (stripFullscreen ? 0u : WS_VISIBLE);
+            stripHwnd = CreateWindowExW(WS_EX_LAYERED, "PulseDockStrip", "", style, x, y, w, h, hTray, IntPtr.Zero, hInst, IntPtr.Zero);
+            if (stripHwnd != IntPtr.Zero)
+            {
+                stripTrayHwnd = hTray;
+                lastStripX = x; lastStripY = y; lastStripW = w; lastStripH = h;
+                if (!stripFullscreen)
+                {
+                    SetWindowPos(stripHwnd, IntPtr.Zero, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    RenderStripAndPresent(true, x, y, w, h);
+                }
+                int twoLineH = stripFontLabel.Height + Math.Max(0, (int)Math.Round(1.0 * stripCurrentScale)) + stripFontVal.Height;
+                StripLog(string.Format("STRIP_{0}:{1}|hwnd=0x{2:X}|tray=0x{3:X}|rect={4},{5},{6},{7}|vis={8}|layered=ulw|tier={9}|light={10}|theme={11}|twoLineH={12}/{7}|slots={13}|mW={14}|maxW={15}",
+                    reason == "create" ? "READY" : "RECREATED",
+                    reason,
+                    stripHwnd.ToInt64(),
+                    hTray.ToInt64(),
+                    x, y, w, h,
+                    IsWindowVisible(stripHwnd) ? 1 : 0,
+                    stripCompactTier,
+                    stripLightTheme ? 1 : 0,
+                    stripThemeName,
+                    twoLineH,
+                    stripSlots.Count,
+                    stripLastMeasuredW,
+                    stripLastMaxW));
+                EmitStripScreenBounds();
+
+                // Log top direct children of Shell_TrayWnd to diagnose sibling z-order / XAML bridges
+                StringBuilder sibSb = new StringBuilder();
+                IntPtr ch = GetTopWindow(hTray);
+                int idx = 0;
+                while (ch != IntPtr.Zero && idx < 8)
+                {
+                    StringBuilder cs = new StringBuilder(128);
+                    GetClassName(ch, cs, 128);
+                    RECT cr;
+                    GetWindowRect(ch, out cr);
+                    if (idx > 0) sibSb.Append(";");
+                    sibSb.Append(cs).Append("@").Append(cr.Left).Append(",").Append(cr.Top).Append(",").Append(cr.Right - cr.Left).Append("x").Append(cr.Bottom - cr.Top)
+                         .Append(IsWindowVisible(ch) ? "[V]" : "[H]");
+                    ch = GetWindow(ch, GW_HWNDNEXT);
+                    idx++;
+                }
+                StripLog("STRIP_SIBLINGS:" + sibSb.ToString());
+            }
+            else
+            {
+                LogStripError("STRIP_ERROR:CreateWindowExW failed err=" + Marshal.GetLastWin32Error());
+            }
+            return;
+        }
+
+        bool moved = Math.Abs(x - lastStripX) > 2 || Math.Abs(y - lastStripY) > 2 ||
+                     Math.Abs(w - lastStripW) > 2 || Math.Abs(h - lastStripH) > 2;
+        IntPtr topChild = GetTopWindow(hTray);
+        bool occludedChild = !stripFullscreen && topChild != stripHwnd;
+        if (moved || occludedChild)
+        {
+            uint flags = SWP_NOACTIVATE | (moved ? 0u : (SWP_NOMOVE | SWP_NOSIZE));
+            SetWindowPos(stripHwnd, IntPtr.Zero, x, y, w, h, flags);
+            if (occludedChild && topChild != IntPtr.Zero)
+            {
+                StringBuilder topCls = new StringBuilder(128);
+                GetClassName(topChild, topCls, 128);
+                string tc = topCls.ToString();
+                if (tc != lastRaisedTopClass)
+                {
+                    lastRaisedTopClass = tc;
+                    StripLog("STRIP_RAISED_CHILD:top=" + tc);
+                }
+            }
+            if (moved)
+            {
+                lastStripX = x; lastStripY = y; lastStripW = w; lastStripH = h;
+                RenderStripAndPresent(true, x, y, w, h);
+                EmitStripScreenBounds();
+            }
+            else if (!stripFullscreen)
+            {
+                RenderStripAndPresent(true, lastStripX, lastStripY, lastStripW, lastStripH);
+            }
+        }
+    }
+
+    static IntPtr StripChildWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        switch (msg)
+        {
+            case WM_ERASEBKGND:
+                return new IntPtr(1);
+            case WM_MOUSEACTIVATE:
+                return new IntPtr(MA_NOACTIVATE);
+            case WM_LBUTTONUP:
+                if (parentPid > 0)
+                {
+                    try { AllowSetForegroundWindow(parentPid); } catch { }
+                }
+                StripLog("STRIP_CLICK");
+                return IntPtr.Zero;
+        }
+        return DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    static IntPtr StripHostWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (wmTaskbarCreated != 0 && msg == wmTaskbarCreated)
+        {
+            if (stripEnabled) CreateOrSyncStrip("TaskbarCreated");
+            return IntPtr.Zero;
+        }
+
+        switch (msg)
+        {
+            case WM_SETTINGCHANGE:
+            {
+                string area = lParam != IntPtr.Zero ? Marshal.PtrToStringUni(lParam) : null;
+                if (area == null || string.Equals(area, "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase))
+                {
+                    RefreshStripTheme(true);
+                }
+                return IntPtr.Zero;
+            }
+            case WM_APP_STRIP_ON:
+                stripTimerTick = 0;
+                RefreshStripTheme(false);
+                SetTimer(hWnd, TIMER_TRAY_CHECK, 200, IntPtr.Zero);
+                CreateOrSyncStrip("create");
+                return IntPtr.Zero;
+            case WM_APP_STRIP_OFF:
+                KillTimer(hWnd, TIMER_TRAY_CHECK);
+                if (stripNetAnimRunning)
+                {
+                    KillTimer(hWnd, TIMER_NET_ANIM);
+                    stripNetAnimRunning = false;
+                }
+                DestroyStripWindowOnly();
+                return IntPtr.Zero;
+            case WM_APP_STRIP_TEXT:
+                if (stripLayoutDirty && stripEnabled)
+                {
+                    CreateOrSyncStrip("modules");
+                }
+                if (stripPendingNetActive != stripNetActiveTarget)
+                {
+                    stripNetActiveTarget = stripPendingNetActive;
+                    stripNetAnimStartT = stripNetAnimT;
+                    stripNetAnimStartUtc = DateTime.UtcNow;
+                    stripNetAnimRunning = true;
+                    SetTimer(hWnd, TIMER_NET_ANIM, 30, IntPtr.Zero);
+                }
+                if (stripHwnd != IntPtr.Zero && IsWindow(stripHwnd) && !stripFullscreen)
+                {
+                    RenderStripAndPresent(false, lastStripX, lastStripY, lastStripW, lastStripH);
+                }
+                return IntPtr.Zero;
+            case WM_APP_STRIP_FS:
+                if (stripHwnd != IntPtr.Zero && IsWindow(stripHwnd))
+                {
+                    if (wParam != IntPtr.Zero)
+                    {
+                        ShowWindow(stripHwnd, SW_HIDE);
+                    }
+                    else if (stripEnabled)
+                    {
+                        ShowWindow(stripHwnd, SW_SHOWNOACTIVATE);
+                        SetWindowPos(stripHwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                        RenderStripAndPresent(true, lastStripX, lastStripY, lastStripW, lastStripH);
+                    }
+                }
+                return IntPtr.Zero;
+            case WM_TIMER:
+                if (wParam == TIMER_NET_ANIM)
+                {
+                    if (!stripEnabled || stripFullscreen || stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd))
+                    {
+                        KillTimer(hWnd, TIMER_NET_ANIM);
+                        stripNetAnimRunning = false;
+                        return IntPtr.Zero;
+                    }
+                    double elapsedMs = (DateTime.UtcNow - stripNetAnimStartUtc).TotalMilliseconds;
+                    float u = (elapsedMs >= 200.0) ? 1.0f : (float)Math.Max(0.0, elapsedMs / 200.0);
+                    float eased = 1.0f - (1.0f - u) * (1.0f - u);
+                    float targetT = stripNetActiveTarget ? 1.0f : 0.0f;
+                    stripNetAnimT = stripNetAnimStartT + (targetT - stripNetAnimStartT) * eased;
+                    RenderStripAndPresent(false, lastStripX, lastStripY, lastStripW, lastStripH);
+                    if (u >= 1.0f)
+                    {
+                        stripNetAnimT = targetT;
+                        KillTimer(hWnd, TIMER_NET_ANIM);
+                        stripNetAnimRunning = false;
+                    }
+                    return IntPtr.Zero;
+                }
+                if (wParam == TIMER_TRAY_CHECK && stripEnabled)
+                {
+                    stripTimerTick++;
+                    if (stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd) || stripTrayHwnd == IntPtr.Zero || !IsWindow(stripTrayHwnd) || stripTimerTick % 10 == 0)
+                    {
+                        CreateOrSyncStrip("timer");
+                    }
+                    else if (!stripFullscreen)
+                    {
+                        IntPtr topChild = GetTopWindow(stripTrayHwnd);
+                        if (topChild != stripHwnd)
+                        {
+                            SetWindowPos(stripHwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                            RenderStripAndPresent(true, lastStripX, lastStripY, lastStripW, lastStripH);
+                            if (topChild != IntPtr.Zero)
+                            {
+                                StringBuilder topCls = new StringBuilder(128);
+                                GetClassName(topChild, topCls, 128);
+                                string tc = topCls.ToString();
+                                if (tc != lastRaisedTopClass)
+                                {
+                                    lastRaisedTopClass = tc;
+                                    StripLog("STRIP_RAISED_CHILD:top=" + tc);
+                                }
+                            }
+                        }
+                    }
+                }
+                return IntPtr.Zero;
+            case WM_APP_STRIP_FREEZE:
+            {
+                if (stripTestEnabled)
+                {
+                    int freezeMs = wParam.ToInt32();
+                    if (freezeMs > 0 && freezeMs <= 10000)
+                    {
+                        Thread.Sleep(freezeMs);
+                    }
+                }
+                return IntPtr.Zero;
+            }
+            case WM_CLOSE:
+                KillTimer(hWnd, TIMER_TRAY_CHECK);
+                if (stripNetAnimRunning)
+                {
+                    KillTimer(hWnd, TIMER_NET_ANIM);
+                    stripNetAnimRunning = false;
+                }
+                DestroyStripWindowOnly();
+                DestroyWindow(hWnd);
+                return IntPtr.Zero;
+            case WM_DESTROY:
+                DisposeStripGdi();
+                PostQuitMessage(0);
+                return IntPtr.Zero;
+        }
+        return DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    static void EnsureStripThreadStarted()
+    {
+        lock (stripLock)
+        {
+            if (stripThread == null)
+            {
+                stripHostReady.Reset();
+                stripThread = new Thread(delegate()
+                {
+                    try
+                    {
+                        IntPtr hDesk = stripDesktop != IntPtr.Zero ? stripDesktop : OpenInputDesktop(0, false, 0x1FF);
+                        if (hDesk != IntPtr.Zero)
+                        {
+                            if (!SetThreadDesktop(hDesk))
+                            {
+                                StripLog("STRIP_ERROR:SetThreadDesktop err=" + Marshal.GetLastWin32Error());
+                            }
+                        }
+
+                        IntPtr hInst = GetModuleHandleW(null);
+                        stripHostWndProcDelegate = new WndProcDelegate(StripHostWndProc);
+                        stripChildWndProcDelegate = new WndProcDelegate(StripChildWndProc);
+
+                        WNDCLASSEXW hostCls = new WNDCLASSEXW();
+                        hostCls.cbSize = (uint)Marshal.SizeOf(typeof(WNDCLASSEXW));
+                        hostCls.lpfnWndProc = stripHostWndProcDelegate;
+                        hostCls.hInstance = hInst;
+                        hostCls.lpszClassName = "PulseDockStripHost";
+                        ushort atom1 = RegisterClassExW(ref hostCls);
+                        if (atom1 == 0 && Marshal.GetLastWin32Error() != ERROR_CLASS_ALREADY_EXISTS)
+                        {
+                            StripLog("STRIP_ERROR:RegisterHost err=" + Marshal.GetLastWin32Error());
+                            stripHostReady.Set();
+                            return;
+                        }
+
+                        WNDCLASSEXW childCls = new WNDCLASSEXW();
+                        childCls.cbSize = (uint)Marshal.SizeOf(typeof(WNDCLASSEXW));
+                        childCls.style = CS_HREDRAW | CS_VREDRAW;
+                        childCls.lpfnWndProc = stripChildWndProcDelegate;
+                        childCls.hInstance = hInst;
+                        childCls.hCursor = LoadCursorW(IntPtr.Zero, IDC_HAND);
+                        childCls.lpszClassName = "PulseDockStrip";
+                        ushort atom2 = RegisterClassExW(ref childCls);
+                        if (atom2 == 0 && Marshal.GetLastWin32Error() != ERROR_CLASS_ALREADY_EXISTS)
+                        {
+                            StripLog("STRIP_ERROR:RegisterChild err=" + Marshal.GetLastWin32Error());
+                            stripHostReady.Set();
+                            return;
+                        }
+
+                        wmTaskbarCreated = RegisterWindowMessageW("TaskbarCreated");
+                        stripHostHwnd = CreateWindowExW(0, "PulseDockStripHost", "", WS_POPUP, -32000, -32000, 1, 1,
+                            IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
+                        stripHostReady.Set();
+
+                        if (stripHostHwnd == IntPtr.Zero)
+                        {
+                            StripLog("STRIP_ERROR:CreateHost err=" + Marshal.GetLastWin32Error());
+                            return;
+                        }
+
+                        MSG msg;
+                        while (GetMessageW(out msg, IntPtr.Zero, 0, 0) > 0)
+                        {
+                            TranslateMessage(ref msg);
+                            DispatchMessageW(ref msg);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        StripLog("STRIP_ERROR:ThreadEx " + ex.GetType().Name + ": " + ex.Message);
+                    }
+                    finally
+                    {
+                        stripHostHwnd = IntPtr.Zero;
+                        stripHostReady.Set();
+                    }
+                });
+                stripThread.IsBackground = true;
+                stripThread.Start();
+            }
+        }
+        stripHostReady.WaitOne(2000);
+    }
+
+    static void ShutdownStrip()
+    {
+        stripEnabled = false;
+        IntPtr hHost = stripHostHwnd;
+        if (hHost != IntPtr.Zero)
+        {
+            PostMessageW(hHost, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            Thread t = stripThread;
+            if (t != null && t.IsAlive)
+            {
+                t.Join(400);
+            }
+        }
+        stripLogStopping = true;
+        stripLogEvent.Set();
+        Thread lt = stripLogThread;
+        if (lt != null && lt.IsAlive)
+        {
+            lt.Join(200);
+        }
+    }
+
     static void Main(string[] args)
     {
         try
         {
-            Console.OutputEncoding = new System.Text.UTF8Encoding(false);
-            Console.InputEncoding = new System.Text.UTF8Encoding(false);
+            utf8Stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
         }
         catch { }
 
@@ -712,83 +2583,221 @@ class FullscreenWatcher
         {
             uint.TryParse(args[0], out ownPid);
         }
+        parentPid = ownPid;
+
+        IntPtr hParent = ownPid > 0 ? OpenProcess(SYNCHRONIZE, false, ownPid) : IntPtr.Zero;
 
         IntPtr hDesk = OpenInputDesktop(0, false, 0x1FF);
         if (hDesk != IntPtr.Zero)
         {
             SetThreadDesktop(hDesk);
+            stripDesktop = hDesk;
         }
 
-        SetupDiskCounters("C:");
+        EmitDrivesIfChanged(true);
         InitNVML();
 
         bool lastFullscreen = false;
         bool isFirst = true;
         int falseStreak = 0;
         int tickCounter = 0;
+        DateTime lastStripWatchdogTime = DateTime.UtcNow;
 
-        // Monitor stdin for commands: "SET_DISK:<drive>", "TABS_ON", "TABS_OFF", "PROCS_ON", "PROCS_OFF"
+        // Monitor stdin for commands: "SET_DISK:<drive>", "DISK_ON", "DISK_OFF", "TABS_SCAN", "PROCS_ON", "PROCS_OFF", "STRIP_ON", "STRIP_OFF", "STRIP_TEXT:<text>", "QUIT"
         new Thread(delegate()
         {
             try
             {
-                string line;
-                while ((line = Console.ReadLine()) != null)
+                using (StreamReader stdinReader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)))
                 {
-                    line = line.Trim();
+                    string line;
+                    while ((line = stdinReader.ReadLine()) != null)
+                    {
+                        line = line.Trim();
                     if (line.StartsWith("SET_DISK:"))
                     {
                         string d = line.Substring("SET_DISK:".Length).Trim();
-                        SetupDiskCounters(d);
+                        if (string.Equals(d, "OFF", StringComparison.OrdinalIgnoreCase))
+                        {
+                            diskEnabled = false;
+                        }
+                        else
+                        {
+                            pendingDisk = d;
+                        }
                     }
-                    else if (line == "TABS_ON")
+                    else if (line == "DISK_ON")
                     {
-                        tabsEnabled = true;
+                        diskEnabled = true;
                     }
-                    else if (line == "TABS_OFF")
+                    else if (line == "DISK_OFF")
                     {
-                        tabsEnabled = false;
+                        diskEnabled = false;
+                    }
+                    else if (line == "TABS_SCAN")
+                    {
+                        tabsScanRequested = true;
                     }
                     else if (line == "PROCS_ON")
                     {
+                        procsResetRequested = true;
                         procsEnabled = true;
-                        ReadTopProcesses();
+                        procsKick = true;
                     }
                     else if (line == "PROCS_OFF")
                     {
                         procsEnabled = false;
-                        prevProcTimes.Clear();
+                        procsResetRequested = true;
+                    }
+                    else if (line.StartsWith("DOCK_HWND:"))
+                    {
+                        long v;
+                        if (long.TryParse(line.Substring(10).Trim(), out v))
+                        {
+                            Interlocked.Exchange(ref dockHwndValue, v);
+                        }
+                    }
+                    else if (line == "STRIP_ON")
+                    {
+                        stripEnabled = true;
+                        EnsureStripThreadStarted();
+                        if (stripHostHwnd != IntPtr.Zero)
+                        {
+                            PostMessageW(stripHostHwnd, WM_APP_STRIP_ON, IntPtr.Zero, IntPtr.Zero);
+                        }
+                    }
+                    else if (line == "STRIP_OFF")
+                    {
+                        stripEnabled = false;
+                        if (stripHostHwnd != IntPtr.Zero)
+                        {
+                            PostMessageW(stripHostHwnd, WM_APP_STRIP_OFF, IntPtr.Zero, IntPtr.Zero);
+                        }
+                    }
+                    else if (line.StartsWith("STRIP_TEXT:"))
+                    {
+                        stripHasStructuredData = false;
+                        stripText = line.Substring("STRIP_TEXT:".Length);
+                        if (stripEnabled && stripHostHwnd != IntPtr.Zero)
+                        {
+                            PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
+                        }
+                    }
+                    else if (line.StartsWith("STRIP_DATA:"))
+                    {
+                        string payloadStr = line.Substring("STRIP_DATA:".Length);
+                        string[] kvPairs = payloadStr.Split('|');
+                        bool nCpu = stripModCpu, nGpu = stripModGpu, nRam = stripModRam, nNet = stripModNet, nWeather = stripModWeather;
+                        foreach (string kv in kvPairs)
+                        {
+                            int eq = kv.IndexOf('=');
+                            if (eq <= 0) continue;
+                            string k = kv.Substring(0, eq);
+                            string v = kv.Substring(eq + 1);
+                            int iv;
+                            if (k == "cpu") { stripCpuVal = int.TryParse(v, out iv) ? iv : -1; }
+                            else if (k == "gpu") { stripGpuVal = int.TryParse(v, out iv) ? iv : -1; }
+                            else if (k == "ram") { stripRamVal = int.TryParse(v, out iv) ? iv : -1; }
+                            else if (k == "rx") { stripRxStr = v; }
+                            else if (k == "tx") { stripTxStr = v; }
+                            else if (k == "temp") { stripTempStr = v; }
+                            else if (k == "wico") { stripWeatherIconKind = string.IsNullOrEmpty(v) ? "cloudy" : v; }
+                            else if (k == "wcond") { stripWeatherCondStr = string.IsNullOrEmpty(v) ? "\uD750\uB9BC" : v; }
+                            else if (k == "theme") { stripThemeName = string.IsNullOrEmpty(v) ? "cyber-neon" : v; }
+                            else if (k == "na") { stripPendingNetActive = (v == "1"); }
+                            else if (k == "m")
+                            {
+                                string padded = "," + v + ",";
+                                nCpu = padded.IndexOf(",cpu,", StringComparison.OrdinalIgnoreCase) >= 0;
+                                nGpu = padded.IndexOf(",gpu,", StringComparison.OrdinalIgnoreCase) >= 0;
+                                nRam = padded.IndexOf(",ram,", StringComparison.OrdinalIgnoreCase) >= 0;
+                                nNet = padded.IndexOf(",net,", StringComparison.OrdinalIgnoreCase) >= 0;
+                                nWeather = padded.IndexOf(",weather,", StringComparison.OrdinalIgnoreCase) >= 0;
+                            }
+                        }
+                        if (!stripHasStructuredData || nCpu != stripModCpu || nGpu != stripModGpu || nRam != stripModRam || nNet != stripModNet || nWeather != stripModWeather)
+                        {
+                            stripModCpu = nCpu;
+                            stripModGpu = nGpu;
+                            stripModRam = nRam;
+                            stripModNet = nNet;
+                            stripModWeather = nWeather;
+                            stripLayoutDirty = true;
+                        }
+                        stripHasStructuredData = true;
+                        if (!stripFirstDataLogged)
+                        {
+                            stripFirstDataLogged = true;
+                            StripLog("STRIP_INFO:utf8|wcond=" + stripWeatherCondStr + "|temp=" + stripTempStr);
+                        }
+                        if (stripEnabled && stripHostHwnd != IntPtr.Zero)
+                        {
+                            PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
+                        }
+                    }
+                    else if (stripTestEnabled && line.StartsWith("STRIP_TEST_FREEZE:"))
+                    {
+                        int ms;
+                        if (int.TryParse(line.Substring("STRIP_TEST_FREEZE:".Length).Trim(), out ms) && stripHostHwnd != IntPtr.Zero)
+                        {
+                            PostMessageW(stripHostHwnd, WM_APP_STRIP_FREEZE, new IntPtr(ms), IntPtr.Zero);
+                        }
+                    }
+                    else if (line == "QUIT")
+                    {
+                        break;
+                    }
                     }
                 }
             }
             catch { }
+            ShutdownStrip();
+            if (nvmlLoaded) { try { nvmlShutdown(); } catch { } }
+            Environment.Exit(0);
         })
         { IsBackground = true }.Start();
 
         while (true)
         {
-            if (ownPid > 0 && tickCounter % 8 == 0)
+            if (hParent != IntPtr.Zero && tickCounter % 8 == 0 && WaitForSingleObject(hParent, 0) == 0)
             {
-                try
+                ShutdownStrip();
+                if (nvmlLoaded) { try { nvmlShutdown(); } catch { } }
+                Environment.Exit(0);
+            }
+
+            // A-3: Strip responsiveness watchdog (every 5s)
+            DateTime nowWatch = DateTime.UtcNow;
+            if (stripEnabled && (nowWatch - lastStripWatchdogTime).TotalSeconds >= 5.0)
+            {
+                lastStripWatchdogTime = nowWatch;
+                IntPtr watchTarget = (stripHwnd != IntPtr.Zero && IsWindow(stripHwnd)) ? stripHwnd : stripHostHwnd;
+                if (watchTarget != IntPtr.Zero && IsWindow(watchTarget))
                 {
-                    Process parent = Process.GetProcessById((int)ownPid);
-                    if (parent == null || parent.HasExited)
+                    IntPtr msgRes;
+                    IntPtr ok = SendMessageTimeoutW(watchTarget, WM_NULL, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 500, out msgRes);
+                    if (ok == IntPtr.Zero && IsWindow(watchTarget))
                     {
-                        if (nvmlLoaded) { try { nvmlShutdown(); } catch { } }
-                        Environment.Exit(0);
+                        stripEnabled = false;
+                        IntPtr hChild = stripHwnd;
+                        IntPtr hHost = stripHostHwnd;
+                        if (hChild != IntPtr.Zero)
+                        {
+                            try { ShowWindowAsync(hChild, SW_HIDE); } catch { }
+                        }
+                        if (hHost != IntPtr.Zero)
+                        {
+                            PostMessageW(hHost, WM_APP_STRIP_OFF, IntPtr.Zero, IntPtr.Zero);
+                        }
+                        StripLog("STRIP_ERROR:hung");
                     }
-                }
-                catch
-                {
-                    if (nvmlLoaded) { try { nvmlShutdown(); } catch { } }
-                    Environment.Exit(0);
                 }
             }
 
             int primaryW = GetSystemMetrics(SM_CXSCREEN);
             int primaryH = GetSystemMetrics(SM_CYSCREEN);
 
-            // 1. Fullscreen check
+            // 1. Fullscreen check (always runs every 250ms)
             bool rawState = CheckFullscreen(hDesk, primaryW, primaryH, ownPid);
             bool current = lastFullscreen;
 
@@ -809,40 +2818,95 @@ class FullscreenWatcher
             if (isFirst || current != lastFullscreen)
             {
                 lastFullscreen = current;
+                stripFullscreen = current;
+                if (stripEnabled && stripHostHwnd != IntPtr.Zero)
+                {
+                    PostMessageW(stripHostHwnd, WM_APP_STRIP_FS, current ? new IntPtr(1) : IntPtr.Zero, IntPtr.Zero);
+                }
                 isFirst = false;
-                Console.WriteLine(current ? "FULLSCREEN:1" : "FULLSCREEN:0");
-                Console.Out.Flush();
+                if (current)
+                {
+                    IntPtr fgw = GetForegroundWindow();
+                    uint wpid = 0;
+                    if (fgw != IntPtr.Zero) GetWindowThreadProcessId(fgw, out wpid);
+                    StringBuilder wc = new StringBuilder(256);
+                    if (fgw != IntPtr.Zero) GetClassName(fgw, wc, 256);
+                    RECT wr = new RECT();
+                    if (fgw != IntPtr.Zero) GetWindowRect(fgw, out wr);
+                    int ns = 0;
+                    SHQueryUserNotificationState(out ns);
+                    WriteStdoutLine(string.Format("FULLSCREEN_WHY:{0}|{1}|{2},{3},{4},{5}|quns={6}",
+                        wc, GetExeNameByPid(wpid), wr.Left, wr.Top, wr.Right, wr.Bottom, ns));
+                }
+                WriteStdoutLine(current ? "FULLSCREEN:1" : "FULLSCREEN:0");
             }
 
-            // 2. Dynamic Tray Position check (every 500ms)
-            if (tickCounter % 2 == 0)
+            if (!lastFullscreen)
             {
-                CheckTrayPosition();
-            }
+                // Verify every 500ms whether PulseDock is actually occluded by taskbar/tray surfaces,
+                // and raise directly via SetWindowPos(HWND_TOPMOST) only when occluded.
+                if (tickCounter % 2 == 0)
+                {
+                    EnsureDockOnTop();
+                }
 
-            // 3. Disk speed & Network bytes check (every 1 second)
-            if (tickCounter % 4 == 0)
-            {
-                ReadDiskSpeed();
-                ReadNetworkBytes();
-            }
+                // Apply pending disk target setup cleanly on main loop thread
+                string d = pendingDisk;
+                if (d != null)
+                {
+                    pendingDisk = null;
+                    SetupDiskCounters(d);
+                }
 
-            // 4. NVML GPU check (every 2 seconds)
-            if (tickCounter % 8 == 0)
-            {
-                ReadGpuStats();
-            }
+                // Reset process timing cache cleanly on main loop thread
+                if (procsResetRequested)
+                {
+                    procsResetRequested = false;
+                    prevProcTimes = new Dictionary<int, ProcTime>();
+                    prevProcSnapshotTime = DateTime.MinValue;
+                }
 
-            // 5. Native Process List snapshot (every 2 seconds, only when flyout is open)
-            if (procsEnabled && tickCounter % 8 == 0)
-            {
-                ReadTopProcesses();
-            }
+                // 2. Drive bitmask change check (every 10 seconds, zero disk I/O)
+                if (tickCounter % 40 == 0)
+                {
+                    EmitDrivesIfChanged(false);
+                }
 
-            // 6. Browser tabs check (every 4 seconds in background STA thread, only if flyout open)
-            if (tabsEnabled && tickCounter % 16 == 0)
-            {
-                TriggerBrowserTabsCheck(hDesk);
+                // 3. Dynamic Tray Position check (every 500ms)
+                if (tickCounter % 2 == 0)
+                {
+                    CheckTrayPosition();
+                }
+
+                // 4. Network bytes (every 1s) & Disk speed (only when flyout/disk active, every 1s)
+                if (tickCounter % 4 == 0)
+                {
+                    if (diskEnabled)
+                    {
+                        ReadDiskSpeed();
+                    }
+                    ReadNetworkBytes();
+                }
+
+                // 5. NVML GPU check (every 2 seconds)
+                if (tickCounter % 8 == 0)
+                {
+                    ReadGpuStats();
+                }
+
+                // 6. Native Process List snapshot (immediate on PROCS_ON, or every 2s while flyout open)
+                if (procsEnabled && (procsKick || tickCounter % 8 == 0))
+                {
+                    procsKick = false;
+                    ReadTopProcesses();
+                }
+
+                // 7. On-demand browser tabs check (only when requested via TABS_SCAN)
+                if (tabsScanRequested)
+                {
+                    tabsScanRequested = false;
+                    TriggerBrowserTabsCheck(hDesk);
+                }
             }
 
             tickCounter++;
