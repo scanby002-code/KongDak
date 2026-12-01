@@ -193,6 +193,10 @@ function setFlyoutState(open) {
       collectMetrics();
     } else if (config.taskbarStrip) {
       mainWindow.hide();
+      if (pendingClassicBarHideAfterFallback) {
+        pendingClassicBarHideAfterFallback = false;
+        logDebug('strip recovered after fallback: classic bar hidden');
+      }
     } else {
       mainWindow.setAlwaysOnTop(true, 'screen-saver');
     }
@@ -602,6 +606,7 @@ let dynamicFlyoutHeight = DEFAULT_FLYOUT_HEIGHT;
 let dynamicTrayLeft = 0;
 let stripScreenBounds = null;
 let stripFallbackReason = null;
+let pendingClassicBarHideAfterFallback = false;
 let stripNoTraySince = 0;
 let stripTestFreezeScheduled = false;
 let lastStripMetrics = { cpu: 0, gpu: -1, ram: 0, rx: 0, tx: 0 };
@@ -847,6 +852,9 @@ function startFullscreenWatcher() {
         } else if (line.startsWith('STRIP_READY:')) {
           logDebug(line.trim());
           stripNoTraySince = 0;
+          if (stripFallbackReason === 'hung' && !config.taskbarStrip) {
+            recoverStripFromFallback();
+          }
           if (!stripTestFreezeScheduled && process.env.PULSEDOCK_STRIP_TEST === '1' && process.env.PULSEDOCK_STRIP_TEST_FREEZE_MS) {
             const freezeMs = parseInt(process.env.PULSEDOCK_STRIP_TEST_FREEZE_MS, 10);
             if (freezeMs > 0 && freezeMs <= 10000) {
@@ -1431,6 +1439,26 @@ function sendStripMetrics() {
     cmd += `|dk=${selMount}|dtot=${dtot}|dused=${dused}|dr=${dr}|dw=${dw}|dok=${dok}`;
   }
   sendWatcherCommand(cmd);
+}
+
+function recoverStripFromFallback() {
+  stripFallbackReason = null;
+  stripNoTraySince = 0;
+  config.taskbarStrip = true; // In-memory restore only; do not saveConfig()
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('strip-mode-changed', true);
+    if (isFlyoutOpen) {
+      pendingClassicBarHideAfterFallback = true;
+    } else {
+      pendingClassicBarHideAfterFallback = false;
+      mainWindow.hide();
+      logDebug('strip recovered after fallback: classic bar hidden');
+    }
+  }
+  if (updateTrayContextMenu) {
+    try { updateTrayContextMenu(); } catch (_) {}
+  }
+  updateMetricsSchedule();
 }
 
 function fallbackStripToClassicBar(reason) {
