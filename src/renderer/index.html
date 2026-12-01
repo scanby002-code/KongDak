@@ -135,6 +135,13 @@
             <button class="lang-btn" data-lang="en" title="English">EN</button>
           </div>
 
+          <!-- Font Size Selector (Normal / Large / Extra Large) -->
+          <div class="bg-mode-segmented font-size-segmented" id="font-size-switcher" data-i18n-title="fontSizeGroupTitle" title="글자 크기 선택">
+            <button type="button" class="bg-mode-btn font-size-btn active" data-size="normal" data-i18n-title="fontSizeNormal" title="보통"><span class="fs-choice-glyph fs-choice-normal">가</span></button>
+            <button type="button" class="bg-mode-btn font-size-btn" data-size="large" data-i18n-title="fontSizeLarge" title="크게"><span class="fs-choice-glyph fs-choice-large">가</span></button>
+            <button type="button" class="bg-mode-btn font-size-btn" data-size="xlarge" data-i18n-title="fontSizeXLarge" title="아주 크게"><span class="fs-choice-glyph fs-choice-xlarge">가</span></button>
+          </div>
+
           <!-- Background Mode Selector (Dark / Light / System) -->
           <div class="bg-mode-segmented" id="bg-mode-switcher" title="배경 테마 선택 (다크 / 라이트 / 시스템)">
             <button class="bg-mode-btn active" data-bg="dark" title="다크 모드">
@@ -207,6 +214,8 @@
             <div class="mod-item" data-mod="disk"><button type="button" class="mod-move-btn" data-dir="-1" title="이전으로 이동">‹</button><button type="button" class="mod-pill" data-mod="disk" title="디스크 칩 표시 토글 (끌어서 순서 변경)">DISK</button><button type="button" class="mod-move-btn" data-dir="1" title="다음으로 이동">›</button></div>
           </div>
         </div>
+
+        <span class="strip-divider" aria-hidden="true">|</span>
 
         <div class="refresh-rate-bar">
           <span class="section-label" data-i18n="refreshLabel" data-i18n-title="refreshLabelTitle" title="데이터를 새로 읽는 간격">갱신 주기:</span>
@@ -321,7 +330,7 @@
             </div>
             <div style="margin-left: auto; display: flex; align-items: center; gap: 8px;">
               <span class="net-ip-badge" id="card-net-ip" title="클릭 시 IP 주소가 클립보드에 복사됩니다">IP: 192.168.0.210 📋</span>
-              <span class="card-main-val ping-val" id="card-ping-val" style="font-size:13px;">24 ms</span>
+              <span class="card-main-val ping-val" id="card-ping-val">24 ms</span>
             </div>
           </div>
           <div class="latency-status">
@@ -341,11 +350,11 @@
         <div class="process-table-container">
           <table class="proc-table">
             <colgroup>
-              <col style="width: 38%;">
-              <col style="width: 15%;">
-              <col style="width: 18%;">
+              <col style="width: 35%;">
+              <col style="width: 14%;">
               <col style="width: 17%;">
-              <col style="width: 12%;">
+              <col style="width: 19%;">
+              <col style="width: 15%;">
             </colgroup>
             <thead>
               <tr>

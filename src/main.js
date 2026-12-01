@@ -171,6 +171,7 @@ function setFlyoutState(open) {
       isOpen: isFlyoutOpen,
       stripMode: !!config.taskbarStrip,
       workAreaHeight: curDisplay.workArea.height,
+      workAreaWidth: curDisplay.workArea.width,
       scaleFactor: curDisplay.scaleFactor || 1
     });
     if (flyoutFocusRetryTimer) {
@@ -590,9 +591,12 @@ function calculateCpuLoad() {
   return { current: overall, coresLoad };
 }
 
-const PILL_WIDTH = 480;
+const PILL_WIDTH = 480; // Emergency classic-bar width (unchanged)
 const PILL_HEIGHT = 40;
+const DEFAULT_FLYOUT_WIDTH = 540;
+const MAX_FLYOUT_WIDTH = 600;
 const DEFAULT_FLYOUT_HEIGHT = 560; // Compact natural height: fits Top 10 + footer without clipping
+let dynamicFlyoutWidth = DEFAULT_FLYOUT_WIDTH;
 let dynamicFlyoutHeight = DEFAULT_FLYOUT_HEIGHT;
 
 let dynamicTrayLeft = 0;
@@ -662,19 +666,21 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
   }
 
   if (forFlyout) {
-    // Target height cannot exceed workArea.height - 16
+    // Target size cannot exceed workArea - 16
+    const maxAllowedWidth = Math.max(360, workArea.width - 16);
+    const flyoutWidth = Math.min(Math.max(PILL_WIDTH, Math.min(MAX_FLYOUT_WIDTH, dynamicFlyoutWidth)), maxAllowedWidth);
     const maxAllowedHeight = Math.max(300, workArea.height - 16);
     const defaultH = config.taskbarStrip ? (DEFAULT_FLYOUT_HEIGHT - PILL_HEIGHT) : dynamicFlyoutHeight;
     const effectiveH = (dynamicFlyoutHeight === DEFAULT_FLYOUT_HEIGHT && config.taskbarStrip) ? defaultH : dynamicFlyoutHeight;
     const flyoutHeight = Math.min(effectiveH, maxAllowedHeight);
 
     if (config.taskbarStrip) {
-      let flyX = x;
+      let flyX = Math.max(workArea.x + 8, Math.min(x, workArea.x + workArea.width - flyoutWidth - 8));
       if (stripScreenBounds && stripScreenBounds.right > 0) {
         const rightDip = Math.round(stripScreenBounds.right / scale);
-        flyX = Math.max(workArea.x + 8, Math.min(rightDip - pillWidth, workArea.x + workArea.width - pillWidth - 8));
+        flyX = Math.max(workArea.x + 8, Math.min(rightDip - flyoutWidth, workArea.x + workArea.width - flyoutWidth - 8));
       } else if (logicalTrayLeft > 500) {
-        flyX = Math.max(workArea.x + 8, Math.min(logicalTrayLeft - 8 - pillWidth, workArea.x + workArea.width - pillWidth - 8));
+        flyX = Math.max(workArea.x + 8, Math.min(logicalTrayLeft - 8 - flyoutWidth, workArea.x + workArea.width - flyoutWidth - 8));
       }
       let flyY;
       if (isTopTaskbar) {
@@ -682,9 +688,10 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
       } else {
         flyY = Math.max(workArea.y + 8, (workArea.y + workArea.height - 8) - flyoutHeight);
       }
-      return { x: flyX, y: flyY, width: pillWidth, height: flyoutHeight };
+      return { x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight };
     }
 
+    const classicFlyX = Math.max(workArea.x + 8, Math.min(x + pillWidth - flyoutWidth, workArea.x + workArea.width - flyoutWidth - 8));
     let y;
     if (isTopTaskbar) {
       y = pillY;
@@ -694,7 +701,7 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
         y = workArea.y + 8;
       }
     }
-    return { x, y, width: pillWidth, height: flyoutHeight };
+    return { x: classicFlyX, y, width: flyoutWidth, height: flyoutHeight };
   } else {
     return { x, y: pillY, width: pillWidth, height: pillHeight };
   }
@@ -1481,8 +1488,20 @@ ipcMain.on('set-modal-open', (event, isOpen) => {
 
 ipcMain.on('update-flyout-height', (event, newHeight) => {
   if (typeof newHeight === 'number' && newHeight >= 350 && newHeight <= 1300) {
-    if (Math.abs(dynamicFlyoutHeight - newHeight) >= 2) {
-      dynamicFlyoutHeight = newHeight;
+    if (Math.abs(dynamicFlyoutHeight - newHeight) >= 1) {
+      dynamicFlyoutHeight = Math.round(newHeight);
+      if (isFlyoutOpen && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setBounds(getTargetBounds(true));
+      }
+    }
+  }
+});
+
+ipcMain.on('update-flyout-width', (event, newWidth) => {
+  if (typeof newWidth === 'number' && newWidth >= PILL_WIDTH && newWidth <= MAX_FLYOUT_WIDTH) {
+    const rounded = Math.round(newWidth);
+    if (Math.abs(dynamicFlyoutWidth - rounded) >= 2) {
+      dynamicFlyoutWidth = rounded;
       if (isFlyoutOpen && mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.setBounds(getTargetBounds(true));
       }

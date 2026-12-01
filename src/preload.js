@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('api', {
   nudgeTaskbarX: (deltaX) => ipcRenderer.send('nudge-taskbar-x', deltaX),
   updateTaskbarX: (newX) => ipcRenderer.send('update-taskbar-x', newX),
   updateFlyoutHeight: (height) => ipcRenderer.send('update-flyout-height', height),
+  updateFlyoutWidth: (width) => ipcRenderer.send('update-flyout-width', width),
   setBgMode: (mode) => ipcRenderer.send('set-bg-mode', mode),
   setTheme: (theme) => ipcRenderer.send('set-theme', theme),
   setSelectedDrive: (drive) => ipcRenderer.send('set-selected-drive', drive),
