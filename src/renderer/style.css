@@ -1253,18 +1253,21 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 }
 
 .fs-choice-glyph {
-  display: inline-block;
-  font-size: var(--fs-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
   font-weight: 630;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
 }
 
 .fs-choice-normal {
-  transform: scale(0.84);
+  font-size: 11px;
 }
 
 .fs-choice-large {
-  transform: scale(1.02);
+  font-size: 17.5px;
 }
 
 /* Control Strip (Theme + Time Range) */

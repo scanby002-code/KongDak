@@ -104,7 +104,9 @@ function renderDrivePicker() {
     item.className = `drive-item ${isAct ? 'active' : ''}`;
     let detailHtml;
     if (d.ok === false) {
-      const hint = d.isNetwork ? '네트워크 (선택 시 조회)' : '연결 안 됨 (-- GB)';
+      const hint = d.isNetwork
+        ? (typeof window.t === 'function' ? window.t('diskNetworkHint') : '네트워크 (선택 시 조회)')
+        : (typeof window.t === 'function' ? window.t('diskDisconnectedHint') : '연결 안 됨 (-- GB)');
       detailHtml = `<span style="opacity:0.7;">${hint}</span>`;
     } else {
       const freePct = Math.max(0, 100 - d.usePercent);
@@ -542,6 +544,61 @@ function hideProcTooltip() {
   }, 120);
 }
 
+const ROLE_SHORT_EN = {
+  '확장': 'Ext',
+  '내부UI': 'UI',
+  '탭': 'Tab',
+  'GPU': 'GPU',
+  '네트워크': 'Network',
+  '스토리지': 'Storage',
+  '오디오': 'Audio',
+  '보조': 'Helper',
+  '오류': 'Crash',
+  '메인': 'Main',
+  '화면': 'UI',
+  '플러그인': 'Plugin',
+  '감시': 'Watch',
+  '터미널': 'Term',
+  '대화창': 'Chat',
+  '탐색기': 'Explorer',
+  '보안': 'Security',
+  '검색': 'Search',
+  '시작': 'Start',
+  '관리': 'TaskMgr'
+};
+
+function translateRoleShort(roleShort) {
+  if (!roleShort) return '';
+  const lang = typeof window.getCurrentLang === 'function' ? window.getCurrentLang() : 'ko';
+  if (lang !== 'en') return roleShort;
+  return ROLE_SHORT_EN[roleShort] || roleShort;
+}
+
+const SERVICE_NAME_EN = {
+  '넷플릭스': 'Netflix',
+  '유튜브': 'YouTube',
+  '네이버': 'Naver',
+  '구글': 'Google',
+  '카카오톡': 'KakaoTalk',
+  '쿠팡': 'Coupang',
+  '티빙': 'TVING',
+  '웨이브': 'Wavve',
+  '디즈니+': 'Disney+'
+};
+
+function translateTabTitle(title) {
+  if (!title) return '';
+  const lang = typeof window.getCurrentLang === 'function' ? window.getCurrentLang() : 'ko';
+  if (lang !== 'en') return title;
+  for (const [koName, enName] of Object.entries(SERVICE_NAME_EN)) {
+    if (title === koName) return enName;
+    if (title.startsWith(koName + ' ') || title.startsWith(koName + ' -') || title.startsWith(koName + ':')) {
+      return enName + title.slice(koName.length);
+    }
+  }
+  return title;
+}
+
 // Render the 10 rows with in-place stability & protection badges
 function renderProcessListTable() {
   procListTbody.innerHTML = '';
@@ -555,12 +612,14 @@ function renderProcessListTable() {
     let badgeHtml = '';
     if (proc.roleShort) {
       const badgeClass = proc.roleShort === '탭' ? 'badge-tab' : (proc.roleShort === 'GPU' ? 'badge-gpu' : '');
-      badgeHtml = `<span class="proc-role-badge ${badgeClass}">${escapeHtml(proc.roleShort)}</span>`;
+      const roleDisplay = translateRoleShort(proc.roleShort);
+      badgeHtml = `<span class="proc-role-badge ${badgeClass}">${escapeHtml(roleDisplay)}</span>`;
     }
 
     let tabPreviewHtml = '';
     if (proc.tabTitle) {
-      tabPreviewHtml = `<span class="proc-tab-preview">${escapeHtml(proc.tabTitle)}</span>`;
+      const tabDisplay = translateTabTitle(proc.tabTitle);
+      tabPreviewHtml = `<span class="proc-tab-preview">${escapeHtml(tabDisplay)}</span>`;
     }
 
     const isProtected = !!proc.isProtected;
@@ -700,14 +759,19 @@ function handleIncomingProcesses(newList) {
 
         const nameCell = row.querySelector('.proc-name');
         if (nameCell) {
+          const roleBadge = nameCell.querySelector('.proc-role-badge');
+          if (roleBadge && p.roleShort) {
+            roleBadge.textContent = translateRoleShort(p.roleShort);
+          }
           let prev = nameCell.querySelector('.proc-tab-preview');
           if (p.tabTitle) {
+            const tabDisplay = translateTabTitle(p.tabTitle);
             if (prev) {
-              prev.textContent = p.tabTitle;
+              prev.textContent = tabDisplay;
             } else {
               const span = document.createElement('span');
               span.className = 'proc-tab-preview';
-              span.textContent = p.tabTitle;
+              span.textContent = tabDisplay;
               nameCell.appendChild(span);
             }
           } else if (prev) {
@@ -814,9 +878,9 @@ if (window.api) {
     barRam.style.width = `${ramPercent}%`;
     const freeRAM = data.mem.freeGB || (parseFloat(data.mem.totalGB) - parseFloat(data.mem.usedGB)).toFixed(1);
     if (typeof window.t === 'function') {
-      cardRamSub.textContent = window.t('ramSub', { pct: ramPercent, free: freeRAM, total: data.mem.totalGB });
       const cardRamNameEl = document.getElementById('card-ram-name');
       if (cardRamNameEl) cardRamNameEl.textContent = window.t('ramCardName', { total: data.mem.totalGB });
+      cardRamSub.textContent = window.t('ramSubFormat', { pct: ramPercent, free: freeRAM, total: data.mem.totalGB });
     } else {
       cardRamSub.textContent = `${ramPercent}% 점유 중 (${freeRAM} GB 여유 / ${data.mem.totalGB} GB 사용 가능)`;
     }
@@ -837,7 +901,10 @@ if (window.api) {
         cardNetIp.setAttribute('data-ip', data.netInfo.ip4 || '127.0.0.1');
       }
       if (cardNetIface) {
-        cardNetIface.textContent = `어댑터: ${data.netInfo.iface || '이더넷'} · DNS (1.1.1.1) 기준`;
+        const ifaceName = data.netInfo.iface || 'Ethernet';
+        cardNetIface.textContent = typeof window.t === 'function'
+          ? window.t('netIfaceFormat', { iface: ifaceName })
+          : `어댑터: ${data.netInfo.iface || '이더넷'} · DNS (1.1.1.1) 기준`;
       }
     }
 
@@ -918,7 +985,9 @@ if (window.api) {
       if (data.disk.ok === false) {
         cardDiskVal.textContent = '-- / -- GB';
         barDisk.style.width = '0%';
-        cardDiskSub.textContent = data.disk.isNetwork ? '네트워크 (선택 시 조회)' : '연결 상태: --';
+        cardDiskSub.textContent = data.disk.isNetwork
+          ? (typeof window.t === 'function' ? window.t('diskNetworkHint') : '네트워크 (선택 시 조회)')
+          : (typeof window.t === 'function' ? window.t('diskStatusDisconnected') : '연결 상태: --');
       } else {
         cardDiskVal.textContent = `${data.disk.usedGB} GB / ${data.disk.sizeGB} GB`;
         barDisk.style.width = `${data.disk.usePercent}%`;
@@ -964,7 +1033,9 @@ if (window.api) {
         cardDiskSpeed.innerHTML = `<span style="color:#34d399;">R</span> ${readFmt} · <span style="color:#60a5fa;">W</span> ${writeFmt}`;
       }
       if (cardDiskSpeedDetail) {
-        cardDiskSpeedDetail.innerHTML = `읽기 <span style="color:var(--text-main);font-weight:600;">${readFmt}</span> · 쓰기 <span style="color:var(--text-main);font-weight:600;">${writeFmt}</span>`;
+        cardDiskSpeedDetail.innerHTML = typeof window.t === 'function'
+          ? window.t('diskSpeedDetailFormat', { r: readFmt, w: writeFmt })
+          : `읽기 <span style="color:var(--text-main);font-weight:600;">${readFmt}</span> · 쓰기 <span style="color:var(--text-main);font-weight:600;">${writeFmt}</span>`;
       }
     }
 
@@ -1190,6 +1261,7 @@ langBtns.forEach((btn) => {
     const lang = btn.dataset.lang;
     if (typeof applyLanguage === 'function') {
       applyLanguage(lang);
+      if (typeof renderProcessListTable === 'function' && displayedProcesses.length > 0) renderProcessListTable();
       scheduleFitFlyoutHeight(true);
     }
   });
@@ -1199,6 +1271,7 @@ if (window.api && window.api.onSetLangFromMain) {
   window.api.onSetLangFromMain((lang) => {
     if (typeof applyLanguage === 'function') {
       applyLanguage(lang);
+      if (typeof renderProcessListTable === 'function' && displayedProcesses.length > 0) renderProcessListTable();
       scheduleFitFlyoutHeight(true);
     }
   });
@@ -1534,7 +1607,7 @@ if (cardNetIp) {
       window.api.copyToClipboard(ip);
     }
     cardNetIp.setAttribute('data-copied', 'true');
-    cardNetIp.textContent = '✓ 복사 완료!';
+    cardNetIp.textContent = typeof window.t === 'function' ? window.t('netIpCopied') : '✓ 복사 완료!';
     cardNetIp.style.borderColor = '#10b981';
     cardNetIp.style.color = '#10b981';
     setTimeout(() => {
