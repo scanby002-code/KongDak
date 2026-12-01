@@ -1943,7 +1943,7 @@ class FullscreenWatcher
         stripRingBoxSize = Math.Max(20, (int)Math.Round(24.0 * scale));
         stripNetDotSize = Math.Max(14, (int)Math.Round(18.0 * scale));
         stripWeatherIconSize = Math.Max(14, (int)Math.Round(18.0 * scale));
-        stripInnerGap = Math.Max(4, (int)Math.Round(5.0 * scale));
+        stripInnerGap = Math.Max(3, (int)Math.Round(4.0 * scale));
         stripOuterPad = Math.Max(4, (int)Math.Round(4.0 * scale));
 
         stripFontLabel = new System.Drawing.Font("Segoe UI", (float)(8.2 * scale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
@@ -2075,13 +2075,13 @@ class FullscreenWatcher
     static bool TryMeasureSlotRawWidth(System.Drawing.Graphics mg, string kind, int tier, double scale, bool dynamic, out int rawWidth)
     {
         rawWidth = 0;
-        int inner = (tier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+        int inner = (tier >= 2) ? Math.Max(2, (int)Math.Round(3.0 * scale)) : stripInnerGap;
         bool shortLbl = (tier >= 3);
         bool includeUpload = (tier < 4);
         bool includeWeather = (tier < 2);
         int textExtra = dynamic
-            ? Math.Max(2, (int)Math.Round(2.0 * scale))
-            : Math.Max(4, (int)Math.Round(4.0 * scale));
+            ? Math.Max(1, (int)Math.Round(1.5 * scale))
+            : Math.Max(3, (int)Math.Round(3.0 * scale));
         int quant = Math.Max(4, (int)Math.Round(4.0 * scale));
 
         if (kind == "cpu" && stripModCpu)
@@ -2249,7 +2249,7 @@ class FullscreenWatcher
     static int BuildTemplateFromOrder(int tier, double scale, List<string> order, bool worstCase, bool commitSlotState, out List<StripSlotLayout> slots)
     {
         EnsureStripThemeResources(scale);
-        int gap = (tier >= 2) ? Math.Max(4, (int)Math.Round(6.0 * scale)) : Math.Max(6, (int)Math.Round(10.0 * scale));
+        int gap = (tier >= 2) ? Math.Max(3, (int)Math.Round(5.0 * scale)) : Math.Max(5, (int)Math.Round(8.0 * scale));
         DateTime nowUtc = DateTime.UtcNow;
 
         List<string> activeKinds = new List<string>();
@@ -2473,7 +2473,7 @@ class FullscreenWatcher
             g.DrawArc(ringPen, cx - r, cy - r, d, d, -90.0f, sweepDeg);
         }
 
-        int inner = (stripCompactTier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+        int inner = (stripCompactTier >= 2) ? Math.Max(2, (int)Math.Round(3.0 * scale)) : stripInnerGap;
         float textX = slot.X + stripRingBoxSize + inner;
         float line1H = stripFontLabel.Height;
         float line2H = stripFontVal.Height;
@@ -2518,7 +2518,7 @@ class FullscreenWatcher
         stripBrushNetCore.Color = System.Drawing.Color.FromArgb(coreAlpha, stripNetColor.R, stripNetColor.G, stripNetColor.B);
         g.FillEllipse(stripBrushNetCore, dotCx - coreR, dotCy - coreR, coreR * 2.0f, coreR * 2.0f);
 
-        int inner = (stripCompactTier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+        int inner = (stripCompactTier >= 2) ? Math.Max(2, (int)Math.Round(3.0 * scale)) : stripInnerGap;
         float textX = slot.X + stripNetDotSize + inner;
         float rowH = stripFontNet.Height;
         float arrowW = stripNetArrowW;
@@ -2553,7 +2553,7 @@ class FullscreenWatcher
             g.DrawImageUnscaled(wBmp, slot.X, icoY);
         }
 
-        int inner = (stripCompactTier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+        int inner = (stripCompactTier >= 2) ? Math.Max(2, (int)Math.Round(3.0 * scale)) : stripInnerGap;
         float textX = slot.X + stripWeatherIconSize + inner;
         float line1H = stripFontLabel.Height;
         float line2H = stripFontVal.Height;
@@ -2611,7 +2611,7 @@ class FullscreenWatcher
             g.DrawArc(stripPenDisk, cx - r, cy - r, d, d, -90.0f, sweepDeg);
         }
 
-        int inner = (stripCompactTier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+        int inner = (stripCompactTier >= 2) ? Math.Max(2, (int)Math.Round(3.0 * scale)) : stripInnerGap;
         float textX = slot.X + stripRingBoxSize + inner;
         float line1H = stripFontLabel.Height;
         float line2H = stripFontVal.Height;
