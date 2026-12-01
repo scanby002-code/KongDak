@@ -1941,7 +1941,7 @@ class FullscreenWatcher
         stripForceFullRedraw = true;
 
         stripRingBoxSize = Math.Max(20, (int)Math.Round(24.0 * scale));
-        stripNetDotSize = Math.Max(10, (int)Math.Round(12.0 * scale));
+        stripNetDotSize = Math.Max(14, (int)Math.Round(18.0 * scale));
         stripWeatherIconSize = Math.Max(14, (int)Math.Round(18.0 * scale));
         stripInnerGap = Math.Max(4, (int)Math.Round(5.0 * scale));
         stripOuterPad = Math.Max(4, (int)Math.Round(4.0 * scale));
@@ -2168,12 +2168,6 @@ class FullscreenWatcher
             }
             else
             {
-                float baseLine1 = (tier == 0)
-                    ? MeasureGdiPlusWidth(mg, stripFontLabel, "R 999.9M \u00B7 W 999.9M")
-                    : MeasureGdiPlusWidth(mg, stripFontLabel, "DISK");
-                float baseLine2 = MeasureGdiPlusWidth(mg, stripFontVal, "9999/9999G");
-                line1W = baseLine1;
-                line2W = baseLine2;
                 if (dynamic)
                 {
                     long drBps = Interlocked.Read(ref stripDiskReadBps);
@@ -2184,11 +2178,18 @@ class FullscreenWatcher
                     string capLine = (stripDiskOk && stripDiskTotGB > 0)
                         ? (stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G")
                         : (driveChar + ": --");
-                    line1W = Math.Max(baseLine1, MeasureGdiPlusWidth(mg, stripFontLabel, speedLine));
-                    line2W = Math.Max(baseLine2, MeasureGdiPlusWidth(mg, stripFontVal, capLine));
+                    line1W = MeasureGdiPlusWidth(mg, stripFontLabel, speedLine);
+                    line2W = MeasureGdiPlusWidth(mg, stripFontVal, capLine);
+                }
+                else
+                {
+                    line1W = (tier == 0)
+                        ? MeasureGdiPlusWidth(mg, stripFontLabel, "R 999.9M \u00B7 W 999.9M")
+                        : MeasureGdiPlusWidth(mg, stripFontLabel, "DISK");
+                    line2W = MeasureGdiPlusWidth(mg, stripFontVal, "9999/9999G");
                 }
             }
-            int txtW = (int)Math.Round(Math.Max(line1W, line2W));
+            int txtW = (int)Math.Ceiling(Math.Max(line1W, line2W)) + Math.Max(1, (int)Math.Round(1.0 * scale));
             rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
             return true;
         }
