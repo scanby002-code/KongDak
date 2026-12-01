@@ -1145,6 +1145,31 @@ function createWindow() {
 
     // Immediately show inactive on launch so it renders above taskbar without stealing focus
     mainWindow.once('ready-to-show', () => {
+      // [TEST-ONLY HOOK] PULSEDOCK_POPUP_DUMP=<dir>: 시험용 팝업 캡처(환경변수 없으면 동작 없음)
+      const popupDumpDir = process.env.PULSEDOCK_POPUP_DUMP;
+      if (popupDumpDir) {
+        isFlyoutOpen = true;
+        mainWindow.setBounds(getTargetBounds(true));
+        mainWindow.showInactive();
+        mainWindow.setAlwaysOnTop(true, 'screen-saver');
+        mainWindow.webContents.send('toggle-flyout-state', true);
+        const testFs = process.env.PULSEDOCK_POPUP_FONTSIZE;
+        setTimeout(async () => {
+          try {
+            if (!mainWindow || mainWindow.isDestroyed()) return;
+            if (testFs === 'normal' || testFs === 'large') {
+              await mainWindow.webContents.executeJavaScript(`document.querySelector('.font-size-btn[data-size="${testFs}"]')?.click();`);
+              await new Promise(r => setTimeout(r, 500));
+            }
+            const img = await mainWindow.webContents.capturePage();
+            fs.mkdirSync(popupDumpDir, { recursive: true });
+            const tag = `${config.lang || 'ko'}_${testFs || 'normal'}`;
+            fs.writeFileSync(path.join(popupDumpDir, `popup_${tag}.png`), img.toPNG());
+            logDebug(`POPUP_DUMP_SAVED:${tag}`);
+          } catch (e) {}
+        }, 1200);
+        return;
+      }
       if (isFullscreenActive) return;
       if (config.taskbarStrip && !isFlyoutOpen) {
         mainWindow.hide();
