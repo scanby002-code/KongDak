@@ -1998,7 +1998,12 @@ app.whenReady().then(() => {
   createWindow();
 
   // [TEST-ONLY HOOK] PULSEDOCK_STRIP_TEST=1: 시뮬레이션 전용(평소 동작 무영향)
-  if (process.env.PULSEDOCK_STRIP_TEST === '1' && !process.env.PULSEDOCK_STRIP_TEST_FREEZE_MS && process.env.PULSEDOCK_STRIP_TEST_MODE !== 'disk_only') {
+  if (process.env.PULSEDOCK_STRIP_TEST === '1' && process.env.PULSEDOCK_STRIP_TEST_MODE === 'click3') {
+    [3000, 7000, 11000].forEach((ms) => {
+      setTimeout(() => { logDebug('STRIP_CLICK simulated (open)'); setFlyoutState(true); }, ms);
+      setTimeout(() => { logDebug('STRIP_CLICK simulated (close)'); setFlyoutState(false); }, ms + 1500);
+    });
+  } else if (process.env.PULSEDOCK_STRIP_TEST === '1' && !process.env.PULSEDOCK_STRIP_TEST_FREEZE_MS && process.env.PULSEDOCK_STRIP_TEST_MODE !== 'disk_only') {
     const testMode = process.env.PULSEDOCK_STRIP_TEST_MODE || 'recover';
     if (testMode === 'flyout') {
       setTimeout(() => {
