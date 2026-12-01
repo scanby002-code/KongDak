@@ -1608,6 +1608,22 @@ class FullscreenWatcher
     static readonly bool stripTraceEnabled = (Environment.GetEnvironmentVariable("PULSEDOCK_STRIP_TRACE") == "1");
     static Dictionary<string, int> prevTraceReservedW = new Dictionary<string, int>(StringComparer.Ordinal);
     static string lastTraceSnapshot = "";
+    // [TEST-ONLY HOOK] PULSEDOCK_STRIP_DUMP=<dir>: 시험용 비트맵 덤프(평소 동작 무영향)
+    static readonly string stripDumpDir = Environment.GetEnvironmentVariable("PULSEDOCK_STRIP_DUMP");
+    static int stripDumpCount = 0;
+
+    static void DumpStripBmpIfEnabled(int w, string tag)
+    {
+        if (string.IsNullOrEmpty(stripDumpDir) || stripDumpCount >= 20 || stripDibBitmap == null) return;
+        try
+        {
+            Directory.CreateDirectory(stripDumpDir);
+            string fname = string.Format(CultureInfo.InvariantCulture, "strip_{0:HHmmss_fff}_mW{1}_{2}.bmp", DateTime.Now, w, tag);
+            stripDibBitmap.Save(Path.Combine(stripDumpDir, fname), System.Drawing.Imaging.ImageFormat.Bmp);
+            stripDumpCount++;
+        }
+        catch { }
+    }
     static bool stripFirstDataLogged = false;
     static int lastUlwErr = 0;
     static volatile bool stripPendingNetActive = false;
@@ -2851,6 +2867,7 @@ class FullscreenWatcher
                     idx++;
                 }
                 StripLog("STRIP_SIBLINGS:" + sibSb.ToString());
+                if (reason == "create") DumpStripBmpIfEnabled(w, "ready");
             }
             else
             {
@@ -2893,6 +2910,7 @@ class FullscreenWatcher
                     {
                         StripLog("STRIP_TRACE:" + reason + "|" + lastTraceSnapshot);
                     }
+                    DumpStripBmpIfEnabled(w, reason);
                 }
             }
             else if (!stripFullscreen)
