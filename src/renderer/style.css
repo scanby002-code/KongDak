@@ -15,7 +15,7 @@
   --fs-md: 10px;
   --fs-lg: 14px;
   --fs-pill: var(--fs-md);
-  --pill-optical-bias: 0.33px;
+  --pill-optical-bias: 0.17px;
   --pill-text-offset: 0px;
   --range-text-offset: 0px;
   
