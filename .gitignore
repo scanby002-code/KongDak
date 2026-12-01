@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist2/
+dist3/
 *.log
 debug.log
 launcher_debug.log

@@ -43,7 +43,7 @@ contextBridge.exposeInMainWorld('api', {
   copyToClipboard: (text) => ipcRenderer.send('copy-to-clipboard', text),
   setRefreshRate: (rate) => ipcRenderer.send('set-refresh-rate', rate),
   setModules: (modules) => ipcRenderer.send('set-modules', modules),
-  setTaskbarStrip: (enabled) => ipcRenderer.send('set-taskbar-strip', !!enabled),
+  setModuleOrder: (order) => ipcRenderer.send('set-module-order', order),
   onStripModeChanged: (callback) => {
     ipcRenderer.on('strip-mode-changed', (event, enabled) => callback(!!enabled));
   },

@@ -1275,40 +1275,24 @@ if (window.api) {
           }
         });
       }
+      applyModuleOrder(cfg.moduleOrder, false);
       if (cfg.refreshRate) {
         const refreshPills = document.querySelectorAll('#refresh-rate-toggles .range-pill');
         refreshPills.forEach(p => {
           p.classList.toggle('active', parseInt(p.getAttribute('data-rate'), 10) === cfg.refreshRate);
         });
       }
-      applyStripModeUI(!!cfg.taskbarStrip);
+      applyStripModeUI(cfg.taskbarStrip !== false);
     }
   });
 }
 
 function applyStripModeUI(enabled) {
   document.body.classList.toggle('strip-mode', !!enabled);
-  const stripPills = document.querySelectorAll('#taskbar-strip-toggles .range-pill');
-  stripPills.forEach(p => {
-    const val = p.getAttribute('data-strip') === 'true';
-    p.classList.toggle('active', val === !!enabled);
-  });
   if (typeof fitFlyoutHeight === 'function') {
     setTimeout(fitFlyoutHeight, 30);
   }
 }
-
-const stripModePills = document.querySelectorAll('#taskbar-strip-toggles .range-pill');
-stripModePills.forEach(pill => {
-  pill.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const enabled = pill.getAttribute('data-strip') === 'true';
-    applyStripModeUI(enabled);
-    if (window.api && window.api.setTaskbarStrip) {
-      window.api.setTaskbarStrip(enabled);
-    }
-  });
-});
 
 if (window.api && window.api.onStripModeChanged) {
   window.api.onStripModeChanged((enabled) => {
@@ -1340,6 +1324,8 @@ if (cardNetIp) {
   });
 }
 
+const DEFAULT_MODULE_ORDER = ['cpu', 'gpu', 'ram', 'net', 'weather', 'disk'];
+const moduleTogglesEl = document.getElementById('module-toggles');
 const modulePills = document.querySelectorAll('#module-toggles .mod-pill');
 const chipMap = {
   cpu: document.getElementById('chip-cpu'),
@@ -1350,6 +1336,60 @@ const chipMap = {
   disk: document.getElementById('chip-disk')
 };
 
+function normalizeModuleOrderList(order) {
+  const valid = new Set(DEFAULT_MODULE_ORDER);
+  const out = [];
+  if (Array.isArray(order)) {
+    for (const raw of order) {
+      const k = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+      if (valid.has(k) && !out.includes(k)) out.push(k);
+    }
+  }
+  for (const k of DEFAULT_MODULE_ORDER) {
+    if (!out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
+function getCurrentModuleOrder() {
+  if (!moduleTogglesEl) return [...DEFAULT_MODULE_ORDER];
+  return Array.from(moduleTogglesEl.querySelectorAll('.mod-item'))
+    .map(el => el.getAttribute('data-mod'))
+    .filter(Boolean);
+}
+
+function updateModuleMoveButtons() {
+  if (!moduleTogglesEl) return;
+  const items = Array.from(moduleTogglesEl.querySelectorAll('.mod-item'));
+  items.forEach((item, idx) => {
+    const prevBtn = item.querySelector('.mod-move-btn[data-dir="-1"]');
+    const nextBtn = item.querySelector('.mod-move-btn[data-dir="1"]');
+    if (prevBtn) prevBtn.disabled = (idx === 0);
+    if (nextBtn) nextBtn.disabled = (idx === items.length - 1);
+  });
+}
+
+function applyModuleOrder(order, notifyMain = false) {
+  const norm = normalizeModuleOrderList(order);
+  if (moduleTogglesEl) {
+    norm.forEach(mod => {
+      const item = moduleTogglesEl.querySelector(`.mod-item[data-mod="${mod}"]`);
+      if (item) moduleTogglesEl.appendChild(item);
+    });
+    updateModuleMoveButtons();
+  }
+  const barChipsEl = document.getElementById('chips-container');
+  if (barChipsEl) {
+    norm.forEach(mod => {
+      const chip = chipMap[mod];
+      if (chip) barChipsEl.appendChild(chip);
+    });
+  }
+  if (notifyMain && window.api && window.api.setModuleOrder) {
+    window.api.setModuleOrder(norm);
+  }
+}
+
 function applyModuleVisibility(mod, isVisible) {
   const chip = chipMap[mod];
   if (chip) {
@@ -1357,23 +1397,95 @@ function applyModuleVisibility(mod, isVisible) {
   }
 }
 
-modulePills.forEach(pill => {
-  pill.addEventListener('click', (e) => {
-    e.stopPropagation();
-    pill.classList.toggle('active');
-    const mod = pill.getAttribute('data-mod');
-    const isVisible = pill.classList.contains('active');
-    applyModuleVisibility(mod, isVisible);
+let suppressModulePillClickUntil = 0;
 
-    const currentModules = {};
-    modulePills.forEach(p => {
-      currentModules[p.getAttribute('data-mod')] = p.classList.contains('active');
+if (moduleTogglesEl) {
+  moduleTogglesEl.querySelectorAll('.mod-move-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const item = btn.closest('.mod-item');
+      if (!item) return;
+      const dir = parseInt(btn.getAttribute('data-dir'), 10);
+      if (dir === -1 && item.previousElementSibling) {
+        moduleTogglesEl.insertBefore(item, item.previousElementSibling);
+        applyModuleOrder(getCurrentModuleOrder(), true);
+      } else if (dir === 1 && item.nextElementSibling) {
+        moduleTogglesEl.insertBefore(item.nextElementSibling, item);
+        applyModuleOrder(getCurrentModuleOrder(), true);
+      }
     });
-    if (window.api && window.api.setModules) {
-      window.api.setModules(currentModules);
-    }
   });
-});
+
+  modulePills.forEach(pill => {
+    pill.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const item = pill.closest('.mod-item');
+      if (!item) return;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let dragging = false;
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!dragging && Math.hypot(dx, dy) >= 4) {
+          dragging = true;
+          item.classList.add('mod-dragging');
+        }
+        if (!dragging) return;
+        const siblings = Array.from(moduleTogglesEl.querySelectorAll('.mod-item'));
+        for (const sib of siblings) {
+          if (sib === item) continue;
+          const r = sib.getBoundingClientRect();
+          const midX = r.left + r.width / 2;
+          const itemIdx = siblings.indexOf(item);
+          const sibIdx = siblings.indexOf(sib);
+          if (itemIdx < sibIdx && ev.clientX > midX) {
+            moduleTogglesEl.insertBefore(sib, item);
+            break;
+          } else if (itemIdx > sibIdx && ev.clientX < midX) {
+            moduleTogglesEl.insertBefore(item, sib);
+            break;
+          }
+        }
+      };
+
+      const onEnd = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
+        if (dragging) {
+          item.classList.remove('mod-dragging');
+          suppressModulePillClickUntil = Date.now() + 120;
+          applyModuleOrder(getCurrentModuleOrder(), true);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+    });
+
+    pill.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (Date.now() < suppressModulePillClickUntil) return;
+      pill.classList.toggle('active');
+      const mod = pill.getAttribute('data-mod');
+      const isVisible = pill.classList.contains('active');
+      applyModuleVisibility(mod, isVisible);
+
+      const currentModules = {};
+      modulePills.forEach(p => {
+        currentModules[p.getAttribute('data-mod')] = p.classList.contains('active');
+      });
+      if (window.api && window.api.setModules) {
+        window.api.setModules(currentModules);
+      }
+    });
+  });
+
+  updateModuleMoveButtons();
+}
 
 const refreshPills = document.querySelectorAll('#refresh-rate-toggles .range-pill');
 refreshPills.forEach(pill => {

@@ -205,6 +205,25 @@ function closeFlyout() {
 }
 
 // Default configuration
+const DEFAULT_MODULE_ORDER = ['cpu', 'gpu', 'ram', 'net', 'weather', 'disk'];
+
+function normalizeModuleOrder(order) {
+  const valid = new Set(DEFAULT_MODULE_ORDER);
+  const out = [];
+  if (Array.isArray(order)) {
+    for (const item of order) {
+      const k = typeof item === 'string' ? item.trim().toLowerCase() : '';
+      if (valid.has(k) && !out.includes(k)) {
+        out.push(k);
+      }
+    }
+  }
+  for (const k of DEFAULT_MODULE_ORDER) {
+    if (!out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
 const configPath = path.join(app.getPath('userData'), 'pulsedock-config.json');
 let config = {
   mode: 'taskbar', // default to taskbar docking
@@ -213,13 +232,14 @@ let config = {
   lang: 'auto', // 'auto' | 'ko' | 'en'
   alwaysOnTop: true,
   autoStart: false, // Windows startup auto-run
-  taskbarStrip: true, // Native child taskbar strip enabled by default for new installs
+  taskbarStrip: true, // Runtime-only state (always starts true; never persisted; false only on emergency fallback)
   selectedDrive: 'C:',
   floatingPos: null,
   taskbarX: null,
   trayOffset: 263, // Calibrated: perfectly flush next to Windows 11 tray chevron (~12px margin)
   refreshRate: 1000,
-  modules: { cpu: true, gpu: true, ram: true, net: true, weather: true, disk: false }
+  modules: { cpu: true, gpu: true, ram: true, net: true, weather: true, disk: false },
+  moduleOrder: [...DEFAULT_MODULE_ORDER]
 };
 
 // Load config
@@ -232,9 +252,9 @@ try {
     if (!data.modules || typeof data.modules.disk !== 'boolean') {
       config.modules.disk = false;
     }
-    if (!Object.prototype.hasOwnProperty.call(data, 'taskbarStrip')) {
-      config.taskbarStrip = false;
-    }
+    config.moduleOrder = normalizeModuleOrder(data.moduleOrder);
+    // M4 Section 2: Always start in native taskbar strip mode regardless of any legacy saved value
+    config.taskbarStrip = true;
     // Migrate legacy or oversized test offset (365px created 102px blank space)
     if (config.trayOffset === 365 || !config.trayOffset) {
       config.trayOffset = 263;
@@ -260,7 +280,8 @@ function formatStripRate(bytesPerSec) {
 
 function saveConfig() {
   try {
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
+    const { taskbarStrip, ...persisted } = config;
+    fs.writeFileSync(configPath, JSON.stringify(persisted, null, 2), 'utf8');
   } catch (e) {
     console.error('Failed to save config:', e);
   }
@@ -832,7 +853,7 @@ function startFullscreenWatcher() {
         } else if (line.startsWith('STRIP_RECREATED:') || line.startsWith('STRIP_RECOVERED')) {
           logDebug(line.trim());
           stripNoTraySince = 0;
-        } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_THEME:')) {
+        } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_THEME:') || line.startsWith('STRIP_ORDER:') || line.startsWith('STRIP_GAP:')) {
           logDebug(line.trim());
         } else if (line.startsWith('FULLSCREEN_WHY:')) {
           logDebug(line.trim());
@@ -842,24 +863,41 @@ function startFullscreenWatcher() {
           logDebug(line.trim());
         } else if (line.startsWith('DRIVES:')) {
           const raw = line.substring(7).trim();
+          logDebug(`DRIVES:${raw}`);
           const mounts = [];
+          const nextDriveTypes = new Map();
           if (raw) {
             for (const token of raw.split('|')) {
               const colonIdx = token.indexOf(':');
               if (colonIdx > 0) {
                 const mount = `${token.slice(0, colonIdx).toUpperCase()}:`;
                 const dtype = parseInt(token.slice(colonIdx + 1), 10) || 3;
-                driveTypes.set(mount, dtype);
+                nextDriveTypes.set(mount, dtype);
                 mounts.push(mount);
               }
             }
           }
+          driveTypes.clear();
+          for (const [k, v] of nextDriveTypes.entries()) {
+            driveTypes.set(k, v);
+          }
           if (mounts.length > 0) {
             detectedDrives = mounts;
-            const selMount = (config.selectedDrive || mounts[0]).replace(/\\+$/, '').toUpperCase();
-            if (!startupDiskDone && mounts.includes(selMount) && isDiskTrackingActive()) {
+            const prevMount = (config.selectedDrive || mounts[0]).replace(/\\+$/, '').toUpperCase();
+            if (!mounts.includes(prevMount)) {
+              const fallbackMount = mounts.includes('C:') ? 'C:' : mounts[0];
+              logDebug(`selectedDrive corrected: ${prevMount} -> ${fallbackMount}`);
+              config.selectedDrive = fallbackMount;
+              hadDiskWriteSinceRefresh = false;
+              saveConfig();
+              sendWatcherCommand(`SET_DISK:${fallbackMount}`);
               startupDiskDone = true;
-              refreshDiskAsync(selMount, { reason: 'startup', allowNetwork: false });
+              if (isDiskTrackingActive()) {
+                refreshDiskAsync(fallbackMount, { reason: 'select', allowNetwork: false });
+              }
+            } else if (!startupDiskDone && isDiskTrackingActive()) {
+              startupDiskDone = true;
+              refreshDiskAsync(prevMount, { reason: 'startup', allowNetwork: false });
             }
           }
         } else if (line.startsWith('TRAY_LEFT:')) {
@@ -1269,12 +1307,6 @@ function createTray() {
           checked: !!config.autoStart,
           click: (menuItem) => setAutoStart(menuItem.checked)
         },
-        {
-          label: isEn ? 'Native Taskbar Strip (Exp)' : '작업표시줄 네이티브 스트립 (실험)',
-          type: 'checkbox',
-          checked: !!config.taskbarStrip,
-          click: (menuItem) => setTaskbarStrip(menuItem.checked)
-        },
         ...(stripFallbackReason ? [{
           label: isEn ? 'Reverted to classic bar (strip error)' : '표시창 오류로 기존 바로 전환됨',
           enabled: false
@@ -1358,11 +1390,9 @@ let updateTrayContextMenu = null;
 function sendStripMetrics() {
   if (!config.taskbarStrip) return;
   const mods = config.modules || {};
-  const enabledList = ['cpu', 'gpu', 'ram', 'net', 'weather'].filter(k => mods[k] !== false);
   const diskModOn = (mods.disk === true);
-  if (diskModOn) {
-    enabledList.push('disk');
-  }
+  const order = normalizeModuleOrder(config.moduleOrder);
+  const enabledList = order.filter(k => (k === 'disk' ? diskModOn : mods[k] !== false));
   const cpuVal = Math.round(Number(lastStripMetrics.cpu) || 0);
   const ramVal = Math.round(Number(lastStripMetrics.ram) || 0);
   const gpuVal = (typeof lastStripMetrics.gpu === 'number' && lastStripMetrics.gpu >= 0) ? Math.round(lastStripMetrics.gpu) : -1;
@@ -1420,41 +1450,6 @@ function fallbackStripToClassicBar(reason) {
     try { updateTrayContextMenu(); } catch (_) {}
   }
   updateMetricsSchedule();
-}
-
-function setTaskbarStrip(enabled) {
-  stripFallbackReason = null;
-  stripNoTraySince = 0;
-  config.taskbarStrip = !!enabled;
-  if (!config.taskbarStrip) {
-    stripScreenBounds = null;
-  }
-  saveConfig();
-  sendWatcherCommand(config.taskbarStrip ? 'STRIP_ON' : 'STRIP_OFF');
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('strip-mode-changed', config.taskbarStrip);
-    if (isFlyoutOpen) {
-      mainWindow.setBounds(getTargetBounds(true));
-      if (!mainWindow.isVisible()) mainWindow.show();
-      mainWindow.focus();
-      mainWindow.setAlwaysOnTop(true, 'screen-saver');
-    } else if (config.taskbarStrip) {
-      mainWindow.hide();
-    } else if (!isFullscreenActive) {
-      mainWindow.setBounds(getTargetBounds(false));
-      mainWindow.showInactive();
-      mainWindow.setAlwaysOnTop(true, 'screen-saver');
-    }
-  }
-  if (updateTrayContextMenu) {
-    try { updateTrayContextMenu(); } catch (_) {}
-  }
-  updateMetricsSchedule();
-  syncWatcherDiskState();
-  if (config.taskbarStrip) {
-    sendStripMetrics();
-    collectMetrics();
-  }
 }
 
 function setMode(newMode) {
@@ -1544,8 +1539,12 @@ ipcMain.on('set-modules', (event, modules) => {
   }
 });
 
-ipcMain.on('set-taskbar-strip', (event, enabled) => {
-  setTaskbarStrip(!!enabled);
+ipcMain.on('set-module-order', (event, order) => {
+  config.moduleOrder = normalizeModuleOrder(order);
+  saveConfig();
+  if (config.taskbarStrip) {
+    sendStripMetrics();
+  }
 });
 
 ipcMain.on('set-lang', (event, lang) => {

@@ -183,7 +183,7 @@
         </div>
 
         <div class="time-range-bar">
-          <span class="section-label" data-i18n="rangeLabel">구간:</span>
+          <span class="section-label" data-i18n="rangeLabel" data-i18n-title="rangeLabelTitle" title="아래 그래프가 보여주는 시간 범위">그래프 구간:</span>
           <div class="range-pills">
             <button class="range-pill active" data-range="realtime" data-i18n="rangeRealtime">실시간</button>
             <button class="range-pill" data-range="1m" data-i18n="range1m">1분</button>
@@ -199,31 +199,21 @@
         <div class="module-bar">
           <span class="section-label" data-i18n="moduleLabel">모듈:</span>
           <div class="module-pills" id="module-toggles">
-            <button class="mod-pill active" data-mod="cpu" title="CPU 칩 표시 토글">CPU</button>
-            <button class="mod-pill active" data-mod="gpu" title="GPU 칩 표시 토글">GPU</button>
-            <button class="mod-pill active" data-mod="ram" title="RAM 칩 표시 토글">RAM</button>
-            <button class="mod-pill active" data-mod="net" title="네트워크 칩 표시 토글">NET</button>
-            <button class="mod-pill active" data-mod="weather" title="날씨 칩 표시 토글">날씨</button>
-            <button class="mod-pill" data-mod="disk" title="디스크 칩 표시 토글">DISK</button>
+            <div class="mod-item" data-mod="cpu"><button type="button" class="mod-move-btn" data-dir="-1" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="cpu" title="CPU 칩 표시 토글 (끌어서 순서 변경)">CPU</button><button type="button" class="mod-move-btn" data-dir="1" title="다음으로 이동">›</button></div>
+            <div class="mod-item" data-mod="gpu"><button type="button" class="mod-move-btn" data-dir="-1" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="gpu" title="GPU 칩 표시 토글 (끌어서 순서 변경)">GPU</button><button type="button" class="mod-move-btn" data-dir="1" title="다음으로 이동">›</button></div>
+            <div class="mod-item" data-mod="ram"><button type="button" class="mod-move-btn" data-dir="-1" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="ram" title="RAM 칩 표시 토글 (끌어서 순서 변경)">RAM</button><button type="button" class="mod-move-btn" data-dir="1" title="다음으로 이동">›</button></div>
+            <div class="mod-item" data-mod="net"><button type="button" class="mod-move-btn" data-dir="-1" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="net" title="네트워크 칩 표시 토글 (끌어서 순서 변경)">NET</button><button type="button" class="mod-move-btn" data-dir="1" title="다음으로 이동">›</button></div>
+            <div class="mod-item" data-mod="weather"><button type="button" class="mod-move-btn" data-dir="-1" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="weather" title="날씨 칩 표시 토글 (끌어서 순서 변경)">날씨</button><button type="button" class="mod-move-btn" data-dir="1" title="다음으로 이동">›</button></div>
+            <div class="mod-item" data-mod="disk"><button type="button" class="mod-move-btn" data-dir="-1" title="이전으로 이동">‹</button><button type="button" class="mod-pill" data-mod="disk" title="디스크 칩 표시 토글 (끌어서 순서 변경)">DISK</button><button type="button" class="mod-move-btn" data-dir="1" title="다음으로 이동">›</button></div>
           </div>
         </div>
 
         <div class="refresh-rate-bar">
-          <span class="section-label" data-i18n="refreshLabel">주기:</span>
+          <span class="section-label" data-i18n="refreshLabel" data-i18n-title="refreshLabelTitle" title="데이터를 새로 읽는 간격">갱신 주기:</span>
           <div class="range-pills" id="refresh-rate-toggles">
             <button class="range-pill active" data-rate="1000" title="1초 (실시간 모니터링)">1초</button>
             <button class="range-pill" data-rate="2000" title="2초 (균형 모드)">2초</button>
             <button class="range-pill" data-rate="3000" title="3초 (초절전 모드)">3초</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="control-strip strip-mode-control-strip">
-        <div class="strip-mode-bar">
-          <span class="section-label" data-i18n="taskbarDisplayLabel">작업표시줄 표시 방식:</span>
-          <div class="range-pills" id="taskbar-strip-toggles">
-            <button class="range-pill active" data-strip="false" data-i18n="stripModeClassic">기존 바</button>
-            <button class="range-pill" data-strip="true" data-i18n="stripModeNative">네이티브 표시창(권장)</button>
           </div>
         </div>
       </div>
