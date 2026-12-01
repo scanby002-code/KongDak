@@ -2221,7 +2221,8 @@ class FullscreenWatcher
         }
         else if (neededW < st.ReservedW)
         {
-            // Hold smaller target width for >= 60s before shrinking once
+            // Hold smaller target width before shrinking once (10s for disk to clear write-burst gap, 60s for others)
+            double holdSec = string.Equals(kind, "disk", StringComparison.Ordinal) ? 10.0 : 60.0;
             if (st.UnderSinceUtc == DateTime.MinValue)
             {
                 st.UnderSinceUtc = nowUtc;
@@ -2230,7 +2231,7 @@ class FullscreenWatcher
             else
             {
                 if (neededW > st.UnderPeakW) st.UnderPeakW = neededW;
-                if ((nowUtc - st.UnderSinceUtc).TotalSeconds >= 60.0)
+                if ((nowUtc - st.UnderSinceUtc).TotalSeconds >= holdSec)
                 {
                     st.ReservedW = st.UnderPeakW;
                     st.UnderSinceUtc = DateTime.MinValue;
