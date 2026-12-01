@@ -749,8 +749,8 @@ body.mode-taskbar .metric-chip:active {
   fill: none;
   stroke-width: 2.8;
   stroke-linecap: round;
-  stroke-dasharray: 56.55;
-  stroke-dashoffset: 56.55;
+  stroke-dasharray: 50.2655;
+  stroke-dashoffset: 50.2655;
   transition: stroke-dashoffset 0.4s ease, stroke 0.3s ease;
 }
 

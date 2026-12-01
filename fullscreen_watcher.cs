@@ -2464,10 +2464,8 @@ class FullscreenWatcher
 
         if (valPct > 0)
         {
-            int clamped = Math.Min(100, valPct);
-            // Exact match to index.html (r=8) & app.js setRingProgress (RING_CIRCUMFERENCE = 56.55)
-            double arcLen = (clamped / 100.0) * 56.55;
-            float sweepDeg = (float)Math.Min(360.0, (arcLen / (2.0 * Math.PI * 8.0)) * 360.0);
+            double clamped = Math.Min(100.0, Math.Max(0.0, valPct));
+            float sweepDeg = (clamped >= 100.0) ? 360.0f : Math.Max(1.8f, (float)(clamped * 3.6));
             float cx = slot.X + stripRingBoxSize / 2.0f;
             float cy = bmpY + stripRingBoxSize / 2.0f;
             float r = (float)(8.0 * scale);
@@ -2599,13 +2597,13 @@ class FullscreenWatcher
             g.DrawImageUnscaled(stripTrackDiskBmp, slot.X, bmpY);
         }
 
-        int pct = (stripDiskOk && stripDiskTotGB > 0)
-            ? Math.Min(100, Math.Max(0, (int)Math.Round(stripDiskUsedGB * 100.0 / stripDiskTotGB)))
-            : -1;
-        if (pct > 0 && stripPenDisk != null)
+        double exactPct = (stripDiskOk && stripDiskTotGB > 0)
+            ? Math.Min(100.0, Math.Max(0.0, stripDiskUsedGB * 100.0 / stripDiskTotGB))
+            : -1.0;
+        int pct = (exactPct >= 0.0) ? (int)Math.Round(exactPct) : -1;
+        if (exactPct > 0.0 && stripPenDisk != null)
         {
-            double arcLen = (pct / 100.0) * 56.55;
-            float sweepDeg = (float)Math.Min(360.0, (arcLen / (2.0 * Math.PI * 8.0)) * 360.0);
+            float sweepDeg = (exactPct >= 100.0) ? 360.0f : Math.Max(1.8f, (float)(exactPct * 3.6));
             float cx = slot.X + stripRingBoxSize / 2.0f;
             float cy = bmpY + stripRingBoxSize / 2.0f;
             float r = (float)(8.0 * scale);

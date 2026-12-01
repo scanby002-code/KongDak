@@ -179,13 +179,22 @@ function formatBytes(bytes) {
   return `${val} ${units[i] || 'B/s'}`;
 }
 
-// Helper: Set SVG ring progress (0 to 100)
-const RING_CIRCUMFERENCE = 56.55; // 2 * PI * 9
+// Helper: Set SVG ring progress (0 to 100) for r=8 circle
+const RING_CIRCUMFERENCE = 2 * Math.PI * 8; // 50.2655
 function setRingProgress(element, percent) {
   if (!element) return;
-  const clamped = Math.max(0, Math.min(100, percent));
-  const offset = RING_CIRCUMFERENCE - (clamped / 100) * RING_CIRCUMFERENCE;
-  element.style.strokeDashoffset = offset;
+  const num = Number(percent);
+  const clamped = Number.isFinite(num) ? Math.max(0, Math.min(100, num)) : 0;
+  let offset;
+  if (clamped <= 0) {
+    offset = RING_CIRCUMFERENCE;
+  } else if (clamped >= 100) {
+    offset = 0;
+  } else {
+    const arcLen = Math.max((clamped / 100) * RING_CIRCUMFERENCE, 0.25);
+    offset = Math.max(0, RING_CIRCUMFERENCE - arcLen);
+  }
+  element.style.strokeDashoffset = offset.toFixed(4);
 }
 
 // ==========================================================================
@@ -1059,8 +1068,11 @@ if (window.api) {
           ? (typeof window.t === 'function' ? window.t('diskNetworkHint') : '네트워크 (선택 시 조회)')
           : (typeof window.t === 'function' ? window.t('diskStatusDisconnected') : '연결 상태: --');
       } else {
+        const diskExactPct = (Number(data.disk.sizeGB) > 0 && Number.isFinite(Number(data.disk.usedGB)))
+          ? Math.max(0, Math.min(100, (Number(data.disk.usedGB) / Number(data.disk.sizeGB)) * 100))
+          : (Number.isFinite(Number(data.disk.usePercent)) ? Math.max(0, Math.min(100, Number(data.disk.usePercent))) : 0);
         cardDiskVal.textContent = `${data.disk.usedGB} GB / ${data.disk.sizeGB} GB`;
-        barDisk.style.width = `${data.disk.usePercent}%`;
+        barDisk.style.width = `${diskExactPct}%`;
         cardDiskSub.textContent = typeof window.t === 'function'
           ? window.t('storageSub', { pct: Math.max(0, 100 - data.disk.usePercent) })
           : `${Math.max(0, 100 - data.disk.usePercent)}% 여유 공간`;
@@ -1071,7 +1083,12 @@ if (window.api) {
       const pillDiskVal = document.getElementById('pill-disk-val');
       const drvLetter = (data.disk.mount || 'C:').charAt(0).toUpperCase();
       if (pillDiskBadge) pillDiskBadge.textContent = drvLetter;
-      if (pillDiskRing) setRingProgress(pillDiskRing, data.disk.ok === false ? 0 : (data.disk.usePercent || 0));
+      const pillDiskPct = data.disk.ok === false ? 0 : (
+        (Number(data.disk.sizeGB) > 0 && Number.isFinite(Number(data.disk.usedGB)))
+          ? Math.max(0, Math.min(100, (Number(data.disk.usedGB) / Number(data.disk.sizeGB)) * 100))
+          : (data.disk.usePercent || 0)
+      );
+      if (pillDiskRing) setRingProgress(pillDiskRing, pillDiskPct);
       if (pillDiskVal) pillDiskVal.textContent = data.disk.ok === false ? `${drvLetter}: --` : `${data.disk.usedGB}/${data.disk.sizeGB}G`;
     }
 
