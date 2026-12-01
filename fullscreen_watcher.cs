@@ -1524,6 +1524,7 @@ class FullscreenWatcher
         public DateTime UnderSinceUtc;
         public int UnderPeakW;
         public string ContextKey;
+        public DateTime LastIncreaseUtc;
     }
     static readonly Dictionary<string, SlotWidthState> slotWidthStates = new Dictionary<string, SlotWidthState>(StringComparer.Ordinal);
     static int lastStripX = -1, lastStripY = -1, lastStripW = -1, lastStripH = -1;
@@ -2230,6 +2231,7 @@ class FullscreenWatcher
             st.ContextKey = ctxKey;
             st.UnderSinceUtc = DateTime.MinValue;
             st.UnderPeakW = 0;
+            st.LastIncreaseUtc = DateTime.MinValue;
         }
         else if (neededW > st.ReservedW)
         {
@@ -2237,11 +2239,14 @@ class FullscreenWatcher
             st.ReservedW = neededW;
             st.UnderSinceUtc = DateTime.MinValue;
             st.UnderPeakW = 0;
+            st.LastIncreaseUtc = nowUtc;
         }
         else if (neededW < st.ReservedW)
         {
-            // Hold smaller target width before shrinking once (10s for disk to clear write-burst gap, 60s for others)
-            double holdSec = string.Equals(kind, "disk", StringComparison.Ordinal) ? 10.0 : 60.0;
+            // Hold smaller target width before shrinking once (25s hold + 25s post-increase hysteresis for disk, 60s for others)
+            bool isDisk = string.Equals(kind, "disk", StringComparison.Ordinal);
+            double holdSec = isDisk ? 25.0 : 60.0;
+            double hystSec = isDisk ? 25.0 : 0.0;
             if (st.UnderSinceUtc == DateTime.MinValue)
             {
                 st.UnderSinceUtc = nowUtc;
@@ -2250,7 +2255,8 @@ class FullscreenWatcher
             else
             {
                 if (neededW > st.UnderPeakW) st.UnderPeakW = neededW;
-                if ((nowUtc - st.UnderSinceUtc).TotalSeconds >= holdSec)
+                bool hystOk = (hystSec <= 0.0) || (st.LastIncreaseUtc == DateTime.MinValue) || ((nowUtc - st.LastIncreaseUtc).TotalSeconds >= hystSec);
+                if ((nowUtc - st.UnderSinceUtc).TotalSeconds >= holdSec && hystOk)
                 {
                     st.ReservedW = st.UnderPeakW;
                     st.UnderSinceUtc = DateTime.MinValue;
