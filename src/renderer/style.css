@@ -2,8 +2,15 @@
    wStatus - Next-Gen Luxury Glassmorphism Status Toolbar
    ========================================================================== */
 
+@font-face {
+  font-family: "Pretendard Variable";
+  src: url("fonts/PretendardVariable.woff2") format("woff2-variations");
+  font-weight: 45 920;
+  font-display: swap;
+}
+
 :root {
-  --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Pretendard", Roboto, "Helvetica Neue", sans-serif;
+  --font-family: "Pretendard Variable", "Segoe UI", "Malgun Gothic", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif;
   --fs-sm: 9px;
   --fs-md: 10px;
   --fs-lg: 14px;
@@ -170,13 +177,13 @@ body.bg-light .drawer-header {
 
 body.bg-light .brand-name {
   color: #0f172a;
-  font-weight: 800;
+  font-weight: 630;
 }
 
 body.bg-light .brand-tag {
   background: #0284c7;
   color: #ffffff;
-  font-weight: 800;
+  font-weight: 630;
   box-shadow: 0 1px 3px rgba(2, 132, 199, 0.3);
 }
 
@@ -186,7 +193,7 @@ body.bg-light .control-strip {
 
 body.bg-light .section-label {
   color: #1e293b;
-  font-weight: 700;
+  font-weight: 630;
 }
 
 body.bg-light .bg-mode-segmented,
@@ -198,7 +205,7 @@ body.bg-light .lang-mode-segmented {
 body.bg-light .bg-mode-btn,
 body.bg-light .lang-btn {
   color: #475569;
-  font-weight: 700;
+  font-weight: 630;
 }
 
 body.bg-light .bg-mode-btn:hover,
@@ -256,7 +263,7 @@ body.bg-light .range-pills {
 
 body.bg-light .range-pill {
   color: #475569;
-  font-weight: 600;
+  font-weight: 540;
 }
 
 body.bg-light .range-pill:hover {
@@ -267,7 +274,7 @@ body.bg-light .range-pill.active {
   background: var(--accent-primary);
   border-color: var(--accent-primary);
   color: #ffffff;
-  font-weight: 700;
+  font-weight: 630;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
@@ -297,29 +304,29 @@ body.bg-light .info-card:hover {
 body.bg-light .chart-title,
 body.bg-light .card-name {
   color: #1e293b;
-  font-weight: 700;
+  font-weight: 630;
 }
 
 body.bg-light .chart-spec-badge {
   background: #e0f2fe;
   color: #0369a1;
   border-color: #bae6fd;
-  font-weight: 600;
+  font-weight: 540;
 }
 
 body.bg-light #chart-cpu-val {
   color: var(--gauge-cpu);
-  font-weight: 800;
+  font-weight: 630;
 }
 
 body.bg-light #chart-ram-val {
   color: var(--gauge-ram);
-  font-weight: 800;
+  font-weight: 630;
 }
 
 body.bg-light #chart-net-val {
   color: var(--gauge-net);
-  font-weight: 700;
+  font-weight: 630;
 }
 
 body.bg-light .fill-disk {
@@ -329,18 +336,18 @@ body.bg-light .fill-disk {
 body.bg-light .brand-tag {
   background: var(--accent-primary);
   color: #ffffff;
-  font-weight: 800;
+  font-weight: 630;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
 body.bg-light .card-main-val {
   color: #0f172a;
-  font-weight: 800;
+  font-weight: 630;
 }
 
 body.bg-light .card-sub {
   color: #475569;
-  font-weight: 500;
+  font-weight: 450;
 }
 
 body.bg-light .progress-bar-bg {
@@ -349,12 +356,12 @@ body.bg-light .progress-bar-bg {
 
 body.bg-light .ping-val {
   color: #047857;
-  font-weight: 800;
+  font-weight: 630;
 }
 
 body.bg-light .latency-desc {
   color: #047857;
-  font-weight: 700;
+  font-weight: 630;
 }
 
 body.bg-light .ping-dot {
@@ -365,7 +372,7 @@ body.bg-light .ping-dot {
 /* Light Mode Process Table */
 body.bg-light .section-title {
   color: #0f172a;
-  font-weight: 800;
+  font-weight: 630;
 }
 
 body.bg-light .section-sub {
@@ -374,7 +381,7 @@ body.bg-light .section-sub {
 
 body.bg-light .proc-table th {
   color: #475569;
-  font-weight: 700;
+  font-weight: 630;
   border-bottom: 1px solid #e2e8f0;
 }
 
@@ -398,7 +405,7 @@ body.bg-light .proc-table td {
 
 body.bg-light .proc-table .proc-name {
   color: #0f172a !important;
-  font-weight: 700;
+  font-weight: 630;
 }
 
 body.bg-light .proc-table .proc-pid-cell {
@@ -407,19 +414,19 @@ body.bg-light .proc-table .proc-pid-cell {
 
 body.bg-light .proc-table .proc-cpu {
   color: var(--gauge-cpu) !important;
-  font-weight: 800;
+  font-weight: 630;
 }
 
 body.bg-light .proc-table .proc-mem {
   color: var(--gauge-ram) !important;
-  font-weight: 700;
+  font-weight: 630;
 }
 
 body.bg-light .kill-btn {
   background: #fee2e2;
   border: 1px solid #fca5a5;
   color: #dc2626;
-  font-weight: 700;
+  font-weight: 630;
 }
 
 body.bg-light .kill-btn:hover {
@@ -437,12 +444,12 @@ body.bg-light .system-summary-footer {
 
 body.bg-light .sum-label {
   color: #475569;
-  font-weight: 600;
+  font-weight: 540;
 }
 
 body.bg-light .sum-val {
   color: #0f172a;
-  font-weight: 700;
+  font-weight: 630;
 }
 
 * {
@@ -543,7 +550,7 @@ body.mode-taskbar .app-container.flyout-open .pill-bar {
 }
 .weather-temp {
   color: #93c5fd;
-  font-weight: 700;
+  font-weight: 630;
   display: inline-block;
   min-width: 28px;
   text-align: right;
@@ -738,7 +745,7 @@ body.mode-taskbar .metric-chip:active {
 .chip-badge {
   position: absolute;
   font-size: var(--fs-sm);
-  font-weight: 800;
+  font-weight: 630;
   color: var(--text-dim);
   pointer-events: none;
 }
@@ -752,7 +759,7 @@ body.mode-taskbar .metric-chip:active {
 
 .chip-label {
   font-size: var(--fs-sm);
-  font-weight: 700;
+  font-weight: 630;
   letter-spacing: 0.5px;
   color: var(--text-sub);
   text-transform: uppercase;
@@ -760,7 +767,7 @@ body.mode-taskbar .metric-chip:active {
 
 .chip-val {
   font-size: var(--fs-md);
-  font-weight: 700;
+  font-weight: 630;
   color: var(--text-main);
   letter-spacing: -0.2px;
   display: inline-block;
@@ -814,7 +821,7 @@ body.mode-taskbar .metric-chip:active {
   gap: 3px;
   width: 100%;
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: 540;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
@@ -822,7 +829,7 @@ body.mode-taskbar .metric-chip:active {
 
 .speed-row .arrow {
   font-size: var(--fs-sm);
-  font-weight: 800;
+  font-weight: 630;
   width: 7px;
   text-align: center;
   flex-shrink: 0;
@@ -991,14 +998,14 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 
 .brand-name {
   font-size: var(--fs-lg);
-  font-weight: 800;
+  font-weight: 630;
   letter-spacing: -0.3px;
   color: var(--text-main);
 }
 
 .brand-tag {
   font-size: var(--fs-sm);
-  font-weight: 800;
+  font-weight: 630;
   padding: 1px 4px;
   border-radius: 4px;
   background: var(--accent-primary);
@@ -1011,7 +1018,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   border: 1px solid rgba(0, 242, 254, 0.35);
   color: #38bdf8;
   font-size: var(--fs-sm);
-  font-weight: 700;
+  font-weight: 630;
   letter-spacing: 0.4px;
   padding: 2px 7px;
   border-radius: 6px;
@@ -1032,7 +1039,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 .mode-pill {
   padding: 3px 10px;
   font-size: var(--fs-md);
-  font-weight: 600;
+  font-weight: 540;
   border: none;
   background: transparent;
   color: var(--text-dim);
@@ -1062,7 +1069,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 .action-pill-btn {
   padding: 3px 8px;
   font-size: var(--fs-md);
-  font-weight: 700;
+  font-weight: 630;
   border-radius: 12px;
   border: 1px solid rgba(0, 242, 254, 0.4);
   background: rgba(0, 242, 254, 0.15);
@@ -1120,7 +1127,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   background: rgba(0, 0, 0, 0.4);
   color: var(--text-dim, #94a3b8);
   font-size: var(--fs-md);
-  font-weight: 700;
+  font-weight: 630;
   cursor: pointer;
   transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   user-select: none;
@@ -1164,7 +1171,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   background: transparent;
   color: var(--text-sub);
   font-size: var(--fs-md);
-  font-weight: 700;
+  font-weight: 630;
   letter-spacing: 0.5px;
   border-radius: 10px;
   cursor: pointer;
@@ -1232,7 +1239,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   display: inline-block;
   font-size: var(--fs-md);
   line-height: 1;
-  font-weight: 700;
+  font-weight: 630;
 }
 
 .fs-choice-normal {
@@ -1282,7 +1289,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 .range-pill {
   padding: 2px 5px;
   font-size: var(--fs-md);
-  font-weight: 600;
+  font-weight: 540;
   border: none;
   background: transparent;
   color: var(--text-dim);
@@ -1299,7 +1306,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 .range-pill.active {
   background: var(--accent-primary);
   color: #0b0f19;
-  font-weight: 700;
+  font-weight: 630;
   box-shadow: 0 0 8px rgba(0, 242, 254, 0.4);
 }
 
@@ -1396,7 +1403,7 @@ body.bg-light .strip-divider {
   padding: 0 2px;
   font-size: var(--fs-md);
   line-height: 1;
-  font-weight: 700;
+  font-weight: 630;
   border: none;
   background: transparent;
   color: var(--text-dim);
@@ -1418,7 +1425,7 @@ body.bg-light .strip-divider {
 .mod-pill {
   padding: 2px 4px;
   font-size: var(--fs-md);
-  font-weight: 600;
+  font-weight: 540;
   border: none;
   background: transparent;
   color: var(--text-dim);
@@ -1436,7 +1443,7 @@ body.bg-light .strip-divider {
 .mod-pill.active {
   background: var(--accent-primary);
   color: #0b0f19;
-  font-weight: 700;
+  font-weight: 630;
   box-shadow: 0 0 6px rgba(0, 242, 254, 0.3);
 }
 
@@ -1469,7 +1476,7 @@ body.bg-light .mod-pill:hover {
 body.bg-light .mod-pill.active {
   background: var(--accent-primary);
   color: #ffffff;
-  font-weight: 700;
+  font-weight: 630;
 }
 
 .net-ip-badge {
@@ -1480,7 +1487,7 @@ body.bg-light .mod-pill.active {
   border: 1px solid rgba(255, 255, 255, 0.12);
   color: var(--accent-primary);
   font-family: var(--font-family);
-  font-weight: 600;
+  font-weight: 540;
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -1502,7 +1509,7 @@ body.bg-light .net-ip-badge {
 }
 
 .section-label {
-  font-weight: 600;
+  font-weight: 540;
 }
 
 .theme-dots {
@@ -1566,7 +1573,7 @@ body.bg-light .net-ip-badge {
 
 .chart-spec-badge {
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: 540;
   color: #38bdf8;
   background: rgba(56, 189, 248, 0.15);
   padding: 1px 4px;
@@ -1576,13 +1583,13 @@ body.bg-light .net-ip-badge {
 
 .chart-title {
   font-size: var(--fs-md);
-  font-weight: 600;
+  font-weight: 540;
   color: var(--text-dim);
 }
 
 .chart-badge {
   font-size: var(--fs-md);
-  font-weight: 700;
+  font-weight: 630;
   color: var(--accent-primary);
 }
 
@@ -1629,7 +1636,7 @@ canvas {
 
 .card-name {
   font-size: var(--fs-md);
-  font-weight: 600;
+  font-weight: 540;
   color: var(--text-dim);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1638,7 +1645,7 @@ canvas {
 
 .card-main-val {
   font-size: var(--fs-lg);
-  font-weight: 800;
+  font-weight: 630;
   color: var(--text-main);
   letter-spacing: -0.3px;
 }
@@ -1728,7 +1735,7 @@ body.bg-light .drive-picker-popover {
 
 .drive-picker-header {
   font-size: var(--fs-sm);
-  font-weight: 700;
+  font-weight: 630;
   color: var(--text-sub);
   padding: 2px 4px 5px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
@@ -1771,12 +1778,12 @@ body.bg-light .drive-item:hover {
 .drive-item.active {
   background: var(--btn-active);
   color: var(--accent-primary);
-  font-weight: 700;
+  font-weight: 630;
 }
 
 .card-disk-speed {
   font-size: var(--fs-sm);
-  font-weight: 700;
+  font-weight: 630;
   color: var(--text-sub);
   letter-spacing: -0.2px;
   font-variant-numeric: tabular-nums;
@@ -1820,7 +1827,7 @@ body.bg-light .card-disk-speed {
 
 .latency-desc {
   font-size: var(--fs-md);
-  font-weight: 600;
+  font-weight: 540;
   color: #a7f3d0;
 }
 
@@ -1848,7 +1855,7 @@ body.bg-light .card-disk-speed {
 
 .section-title {
   font-size: var(--fs-md);
-  font-weight: 700;
+  font-weight: 630;
   color: var(--text-main);
 }
 
@@ -1876,7 +1883,7 @@ body.bg-light .card-disk-speed {
   text-align: left;
   padding: 2px 4px;
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: 540;
   color: var(--text-sub);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   white-space: nowrap;
@@ -1944,7 +1951,7 @@ body.bg-light .proc-table tbody tr.selected {
 }
 
 .proc-name {
-  font-weight: 700;
+  font-weight: 630;
   color: var(--text-main);
   max-width: 100%;
   overflow: hidden;
@@ -1961,7 +1968,7 @@ body.bg-light .proc-table tbody tr.selected {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: 540;
   color: var(--accent-primary);
   margin-left: 4px;
   padding: 0 4px;
@@ -1981,7 +1988,7 @@ body.bg-light .proc-tab-preview {
 .proc-role-badge {
   display: inline-block;
   font-size: var(--fs-sm);
-  font-weight: 700;
+  font-weight: 630;
   padding: 1px 4px;
   min-height: 15px;
   line-height: 1.2;
@@ -2026,12 +2033,12 @@ body.bg-light .proc-role-badge.badge-gpu {
 
 .proc-cpu {
   color: var(--accent-primary);
-  font-weight: 700;
+  font-weight: 630;
 }
 
 .proc-mem {
   color: var(--gauge-ram);
-  font-weight: 600;
+  font-weight: 540;
 }
 
 .kill-btn {
@@ -2039,7 +2046,7 @@ body.bg-light .proc-role-badge.badge-gpu {
   min-height: 18px;
   font-size: var(--fs-md);
   line-height: 1.2;
-  font-weight: 600;
+  font-weight: 540;
   border-radius: 3px;
   border: 1px solid rgba(239, 68, 68, 0.3);
   background: rgba(239, 68, 68, 0.15);
@@ -2132,7 +2139,7 @@ body.bg-light .ptip-header {
 }
 
 .ptip-name {
-  font-weight: 700;
+  font-weight: 630;
   font-size: var(--fs-md);
   color: #fff;
   letter-spacing: -0.2px;
@@ -2224,7 +2231,7 @@ body.bg-light .ptip-banner-main {
 
 .ptip-banner-text strong {
   font-size: var(--fs-md);
-  font-weight: 700;
+  font-weight: 630;
   display: block;
   margin-bottom: 2px;
 }
@@ -2245,7 +2252,7 @@ body.bg-light .ptip-tabs-section {
 
 .ptip-tabs-title {
   font-size: var(--fs-sm);
-  font-weight: 700;
+  font-weight: 630;
   color: #a5f3fc;
   margin-bottom: 5px;
 }
@@ -2353,13 +2360,13 @@ body.bg-light .ptip-path {
 
 .sum-val {
   color: var(--text-main);
-  font-weight: 700;
+  font-weight: 630;
   font-family: monospace;
 }
 
 .homage-badge {
   font-size: var(--fs-sm);
-  font-weight: 700;
+  font-weight: 630;
   color: #38bdf8;
   background: rgba(56, 189, 248, 0.1);
   padding: 2px 6px;
