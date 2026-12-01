@@ -1941,7 +1941,7 @@ class FullscreenWatcher
         stripForceFullRedraw = true;
 
         stripRingBoxSize = Math.Max(20, (int)Math.Round(24.0 * scale));
-        stripNetDotSize = Math.Max(14, (int)Math.Round(18.0 * scale));
+        stripNetDotSize = Math.Max(10, (int)Math.Round(12.0 * scale));
         stripWeatherIconSize = Math.Max(14, (int)Math.Round(18.0 * scale));
         stripInnerGap = Math.Max(4, (int)Math.Round(5.0 * scale));
         stripOuterPad = Math.Max(4, (int)Math.Round(4.0 * scale));
@@ -2188,7 +2188,7 @@ class FullscreenWatcher
                     line2W = Math.Max(baseLine2, MeasureGdiPlusWidth(mg, stripFontVal, capLine));
                 }
             }
-            int txtW = (int)Math.Ceiling(Math.Max(line1W, line2W)) + textExtra;
+            int txtW = (int)Math.Round(Math.Max(line1W, line2W));
             rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
             return true;
         }
