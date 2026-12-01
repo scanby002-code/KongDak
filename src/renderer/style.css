@@ -36,7 +36,7 @@
   --radius-card: 12px;
 }
 
-:root[data-fontsize="small"] {
+:root[data-fontsize="large"] {
   --fs-sm: 11px;
   --fs-md: 13px;
   --fs-lg: 16px;
@@ -1235,11 +1235,11 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   font-weight: 700;
 }
 
-.fs-choice-small {
+.fs-choice-normal {
   transform: scale(0.84);
 }
 
-.fs-choice-normal {
+.fs-choice-large {
   transform: scale(1.02);
 }
 

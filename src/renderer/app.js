@@ -1006,8 +1006,8 @@ const mqlSystemDark = window.matchMedia('(prefers-color-scheme: dark)');
 const bgModeBtns = document.querySelectorAll('#bg-mode-switcher .bg-mode-btn');
 
 const FONT_SIZE_WIDTHS = {
-  small: 540,
-  normal: 480
+  normal: 480,
+  large: 540
 };
 let currentFontSize = 'normal';
 let lastKnownWorkAreaWidth = window.screen.availWidth || 1920;
@@ -1061,7 +1061,9 @@ function updateModuleStripFit() {
 }
 
 function applyFontSizeUI(size, notifyMain = false) {
-  const validSize = Object.prototype.hasOwnProperty.call(FONT_SIZE_WIDTHS, size) ? size : 'normal';
+  let normalized = size;
+  if (normalized === 'small') normalized = 'large';
+  const validSize = Object.prototype.hasOwnProperty.call(FONT_SIZE_WIDTHS, normalized) ? normalized : 'normal';
   currentFontSize = validSize;
   localStorage.setItem('wstat_font_size', validSize);
 
