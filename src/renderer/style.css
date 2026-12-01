@@ -18,6 +18,7 @@
   --pill-optical-bias: 0.17px;
   --pill-text-offset: 0px;
   --range-text-offset: 0px;
+  --autostart-optical-bias: -0.33px;
   
   /* Cyber Neon Theme (Default) */
   --bg-glass: rgba(15, 18, 30, 0.75);
@@ -54,6 +55,7 @@
   --fs-pill: 11.5px;
   --pill-text-offset: 0.33px;
   --range-text-offset: 0.33px;
+  --autostart-optical-bias: 0.67px;
 }
 
 :root[data-lang="en"] {
@@ -64,6 +66,7 @@
 :root[data-fontsize="large"][data-lang="en"] {
   --pill-text-offset: 0.33px;
   --range-text-offset: 0.67px;
+  --autostart-optical-bias: 1px;
 }
 
 small {
@@ -1179,6 +1182,15 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 
 .autostart-toggle-btn.active .autostart-icon {
   filter: drop-shadow(0 0 3px currentColor);
+}
+
+.autostart-label {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
+  transform: translateY(var(--autostart-optical-bias));
 }
 
 /* Language Switcher (KO / EN) */
