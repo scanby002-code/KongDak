@@ -2205,21 +2205,18 @@ class FullscreenWatcher
             {
                 if (dynamic)
                 {
-                    long drBps = Interlocked.Read(ref stripDiskReadBps);
-                    long dwBps = Interlocked.Read(ref stripDiskWriteBps);
-                    string speedLine = (tier == 0)
-                        ? ("R " + FormatDiskCompactRate(drBps) + " \u00B7 W " + FormatDiskCompactRate(dwBps))
-                        : "DISK";
                     string capLine = (stripDiskOk && stripDiskTotGB > 0)
                         ? (stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G")
                         : (driveChar + ": --");
-                    line1W = MeasureGdiPlusWidth(mg, stripFontLabel, speedLine);
+                    line1W = (tier == 0)
+                        ? stripDiskSpeedFixedW
+                        : MeasureGdiPlusWidth(mg, stripFontLabel, "DISK");
                     line2W = MeasureGdiPlusWidth(mg, stripFontVal, capLine);
                 }
                 else
                 {
                     line1W = (tier == 0)
-                        ? MeasureGdiPlusWidth(mg, stripFontLabel, "R 999.9M \u00B7 W 999.9M")
+                        ? stripDiskSpeedFixedW
                         : MeasureGdiPlusWidth(mg, stripFontLabel, "DISK");
                     line2W = MeasureGdiPlusWidth(mg, stripFontVal, "9999/9999G");
                 }
