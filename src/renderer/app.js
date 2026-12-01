@@ -885,6 +885,28 @@ function handleIncomingProcesses(newList) {
   }
 }
 
+function getDiskUsageColor(pct) {
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  let r, g, b;
+  if (p <= 60) {
+    r = 139; g = 212; b = 80; // #8BD450
+  } else if (p <= 80) {
+    const t = (p - 60) / 20.0;
+    r = Math.round(139 + (255 - 139) * t);
+    g = Math.round(212 + (159 - 212) * t);
+    b = Math.round(80 + (26 - 80) * t);
+  } else if (p <= 95) {
+    const t = (p - 80) / 15.0;
+    r = 255;
+    g = Math.round(159 + (59 - 159) * t);
+    b = Math.round(26 + (48 - 26) * t);
+  } else {
+    r = 255; g = 59; b = 48; // #FF3B30
+  }
+  const toHex = (n) => n.toString(16).padStart(2, '0').toUpperCase();
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
 // ==========================================================================
 // Metrics Update Handler (Real Hardware Data from Electron Core)
 // ==========================================================================
@@ -1071,6 +1093,7 @@ if (window.api) {
       if (data.disk.ok === false) {
         cardDiskVal.textContent = '-- / -- GB';
         barDisk.style.width = '0%';
+        barDisk.style.removeProperty('background');
         cardDiskSub.textContent = data.disk.isNetwork
           ? (typeof window.t === 'function' ? window.t('diskNetworkHint') : '네트워크 (선택 시 조회)')
           : (typeof window.t === 'function' ? window.t('diskStatusDisconnected') : '연결 상태: --');
@@ -1078,8 +1101,10 @@ if (window.api) {
         const diskExactPct = (Number(data.disk.sizeGB) > 0 && Number.isFinite(Number(data.disk.usedGB)))
           ? Math.max(0, Math.min(100, (Number(data.disk.usedGB) / Number(data.disk.sizeGB)) * 100))
           : (Number.isFinite(Number(data.disk.usePercent)) ? Math.max(0, Math.min(100, Number(data.disk.usePercent))) : 0);
+        const diskColor = getDiskUsageColor(diskExactPct);
         cardDiskVal.textContent = `${data.disk.usedGB} GB / ${data.disk.sizeGB} GB`;
         barDisk.style.width = `${diskExactPct}%`;
+        barDisk.style.background = diskColor;
         cardDiskSub.textContent = typeof window.t === 'function'
           ? window.t('storageSub', { pct: Math.max(0, 100 - data.disk.usePercent) })
           : `${Math.max(0, 100 - data.disk.usePercent)}% 여유 공간`;
@@ -1095,7 +1120,14 @@ if (window.api) {
           ? Math.max(0, Math.min(100, (Number(data.disk.usedGB) / Number(data.disk.sizeGB)) * 100))
           : (data.disk.usePercent || 0)
       );
-      if (pillDiskRing) setRingProgress(pillDiskRing, pillDiskPct);
+      if (pillDiskRing) {
+        setRingProgress(pillDiskRing, pillDiskPct);
+        if (data.disk.ok === false) {
+          pillDiskRing.style.removeProperty('stroke');
+        } else {
+          pillDiskRing.style.setProperty('stroke', getDiskUsageColor(pillDiskPct), 'important');
+        }
+      }
       if (pillDiskVal) pillDiskVal.textContent = data.disk.ok === false ? `${drvLetter}: --` : `${data.disk.usedGB}/${data.disk.sizeGB}G`;
     }
 

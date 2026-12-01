@@ -2656,6 +2656,35 @@ class FullscreenWatcher
         return roundedInt.ToString(CultureInfo.InvariantCulture) + units[i];
     }
 
+    static System.Drawing.Color GetDiskUsageColor(double pct)
+    {
+        double p = Math.Max(0.0, Math.Min(100.0, pct));
+        int r, g, b;
+        if (p <= 60.0)
+        {
+            r = 139; g = 212; b = 80; // #8BD450
+        }
+        else if (p <= 80.0)
+        {
+            double t = (p - 60.0) / 20.0;
+            r = (int)Math.Round(139.0 + (255.0 - 139.0) * t, MidpointRounding.AwayFromZero);
+            g = (int)Math.Round(212.0 + (159.0 - 212.0) * t, MidpointRounding.AwayFromZero);
+            b = (int)Math.Round(80.0 + (26.0 - 80.0) * t, MidpointRounding.AwayFromZero);
+        }
+        else if (p <= 95.0)
+        {
+            double t = (p - 80.0) / 15.0;
+            r = 255;
+            g = (int)Math.Round(159.0 + (59.0 - 159.0) * t, MidpointRounding.AwayFromZero);
+            b = (int)Math.Round(26.0 + (48.0 - 26.0) * t, MidpointRounding.AwayFromZero);
+        }
+        else
+        {
+            r = 255; g = 59; b = 48; // #FF3B30
+        }
+        return System.Drawing.Color.FromArgb(255, r, g, b);
+    }
+
     static void DrawDiskChip(System.Drawing.Graphics g, StripSlotLayout slot, int h, double scale)
     {
         string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
@@ -2678,6 +2707,8 @@ class FullscreenWatcher
         int pct = (exactPct >= 0.0) ? (int)Math.Round(exactPct) : -1;
         if (exactPct > 0.0 && stripPenDisk != null)
         {
+            System.Drawing.Color usageCol = GetDiskUsageColor(exactPct);
+            if (stripPenDisk.Color != usageCol) stripPenDisk.Color = usageCol;
             float sweepDeg = (exactPct >= 100.0) ? 360.0f : Math.Max(1.8f, (float)(exactPct * 3.6));
             float cx = slot.X + stripRingBoxSize / 2.0f;
             float cy = bmpY + stripRingBoxSize / 2.0f;
