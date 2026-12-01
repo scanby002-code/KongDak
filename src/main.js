@@ -607,6 +607,8 @@ let dynamicTrayLeft = 0;
 let stripScreenBounds = null;
 let stripFallbackReason = null;
 let pendingClassicBarHideAfterFallback = false;
+let lastStripReadyLine = '';
+let lastStripReadyVis = 0;
 let stripNoTraySince = 0;
 let stripTestFreezeScheduled = false;
 let lastStripMetrics = { cpu: 0, gpu: -1, ram: 0, rx: 0, tx: 0 };
@@ -850,9 +852,13 @@ function startFullscreenWatcher() {
             }
           }
         } else if (line.startsWith('STRIP_READY:')) {
-          logDebug(line.trim());
+          const trimmedReady = line.trim();
+          logDebug(trimmedReady);
+          lastStripReadyLine = trimmedReady;
+          const visMatch = trimmedReady.match(/\|vis=(\d+)/);
+          if (visMatch) lastStripReadyVis = parseInt(visMatch[1], 10);
           stripNoTraySince = 0;
-          if (stripFallbackReason === 'hung' && !config.taskbarStrip) {
+          if (stripFallbackReason === 'hung' && !config.taskbarStrip && process.env.PULSEDOCK_STRIP_TEST_NO_RECOVER !== '1') {
             recoverStripFromFallback();
           }
           if (!stripTestFreezeScheduled && process.env.PULSEDOCK_STRIP_TEST === '1' && process.env.PULSEDOCK_STRIP_TEST_FREEZE_MS) {
@@ -1985,6 +1991,45 @@ async function collectMetrics() {
 
 app.whenReady().then(() => {
   createWindow();
+
+  // [TEST-ONLY HOOK] PULSEDOCK_STRIP_TEST=1: 시뮬레이션 전용(평소 동작 무영향)
+  if (process.env.PULSEDOCK_STRIP_TEST === '1' && !process.env.PULSEDOCK_STRIP_TEST_FREEZE_MS) {
+    const testMode = process.env.PULSEDOCK_STRIP_TEST_MODE || 'recover';
+    if (testMode === 'flyout') {
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          setFlyoutState(true);
+          logDebug(`STRIP_TEST_STATE:flyout_opened|classicVis=${mainWindow.isVisible()}|stripVis=${lastStripReadyVis}|flyout=${isFlyoutOpen}`);
+        }
+      }, 2500);
+    }
+    setTimeout(() => {
+      if (config.taskbarStrip) {
+        logDebug('STRIP_ERROR:hung');
+        fallbackStripToClassicBar('hung');
+      }
+      const cVis = mainWindow && !mainWindow.isDestroyed() ? mainWindow.isVisible() : false;
+      logDebug(`STRIP_TEST_STATE:after_hung|classicVis=${cVis}|stripVis=${lastStripReadyVis}|flyout=${isFlyoutOpen}|taskbarStrip=${config.taskbarStrip}`);
+    }, 4000);
+    setTimeout(() => {
+      if (testMode !== 'no_ready') {
+        const readyLine = lastStripReadyLine || 'STRIP_READY:create|vis=1';
+        logDebug(readyLine);
+        if (stripFallbackReason === 'hung' && !config.taskbarStrip && process.env.PULSEDOCK_STRIP_TEST_NO_RECOVER !== '1') {
+          recoverStripFromFallback();
+        }
+      }
+      const cVis = mainWindow && !mainWindow.isDestroyed() ? mainWindow.isVisible() : false;
+      logDebug(`STRIP_TEST_STATE:after_ready|classicVis=${cVis}|stripVis=${lastStripReadyVis}|flyout=${isFlyoutOpen}|taskbarStrip=${config.taskbarStrip}`);
+    }, 6000);
+    if (testMode === 'flyout') {
+      setTimeout(() => {
+        setFlyoutState(false);
+        const cVis = mainWindow && !mainWindow.isDestroyed() ? mainWindow.isVisible() : false;
+        logDebug(`STRIP_TEST_STATE:after_flyout_close|classicVis=${cVis}|stripVis=${lastStripReadyVis}|flyout=${isFlyoutOpen}|taskbarStrip=${config.taskbarStrip}`);
+      }, 8000);
+    }
+  }
 
   powerMonitor.on('lock-screen', () => {
     isScreenLocked = true;
