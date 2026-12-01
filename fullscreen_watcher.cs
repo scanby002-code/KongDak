@@ -1596,6 +1596,10 @@ class FullscreenWatcher
     static int stripWeatherIconSize = 18;
     static int stripInnerGap = 5;
     static int stripOuterPad = 8;
+    static float stripDiskRLabelW = 0f;
+    static float stripDiskSepW = 0f;
+    static float stripDiskValBoxW = 0f;
+    static float stripDiskSpeedFixedW = 0f;
     static double stripCurrentScale = 1.0;
 
     static List<StripSlotLayout> stripSlots = new List<StripSlotLayout>();
@@ -1979,6 +1983,17 @@ class FullscreenWatcher
         {
             sg.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             stripNetArrowW = MeasureGdiPlusWidth(sg, stripFontNet, "\u2193 ");
+            stripDiskRLabelW = MeasureGdiPlusWidth(sg, stripFontLabel, "R ");
+            stripDiskSepW = MeasureGdiPlusWidth(sg, stripFontLabel, " \u00B7 W ");
+            string[] maxSamples = new string[] { "999M", "888M", "000M", "8.8M", "999K", "999G", "999B" };
+            float maxValW = 0f;
+            foreach (string ms in maxSamples)
+            {
+                float mw = MeasureGdiPlusWidth(sg, stripFontLabel, ms);
+                if (mw > maxValW) maxValW = mw;
+            }
+            stripDiskValBoxW = maxValW;
+            stripDiskSpeedFixedW = stripDiskRLabelW + stripDiskValBoxW + stripDiskSepW + stripDiskValBoxW;
         }
 
         bool lt = stripLightTheme;
@@ -2618,17 +2633,30 @@ class FullscreenWatcher
 
     static string FormatDiskCompactRate(double bytesPerSec)
     {
-        if (bytesPerSec < 0) return "--";
+        if (double.IsNaN(bytesPerSec) || double.IsInfinity(bytesPerSec) || bytesPerSec < 0) return "--";
         if (bytesPerSec < 50.0) return "0B";
+        if (bytesPerSec < 999.5) return ((int)Math.Round(bytesPerSec)).ToString(CultureInfo.InvariantCulture) + "B";
         string[] units = new string[] { "B", "K", "M", "G", "T" };
-        int i = 0;
-        double val = bytesPerSec;
-        while (val >= 1024.0 && i < units.Length - 1)
+        int i = 1;
+        double val = bytesPerSec / 1024.0;
+        while (val >= 999.5 && i < units.Length - 1)
         {
             val /= 1024.0;
             i++;
         }
-        return (i == 0 ? ((int)Math.Round(val)).ToString(CultureInfo.InvariantCulture) : val.ToString("F1", CultureInfo.InvariantCulture)) + units[i];
+        if (val < 9.95)
+        {
+            return val.ToString("F1", CultureInfo.InvariantCulture) + units[i];
+        }
+        int roundedInt = (int)Math.Round(val);
+        if (roundedInt >= 1000 && i < units.Length - 1)
+        {
+            val /= 1024.0;
+            i++;
+            return val.ToString("F1", CultureInfo.InvariantCulture) + units[i];
+        }
+        if (roundedInt > 999) roundedInt = 999;
+        return roundedInt.ToString(CultureInfo.InvariantCulture) + units[i];
     }
 
     static void DrawDiskChip(System.Drawing.Graphics g, StripSlotLayout slot, int h, double scale)
@@ -2678,14 +2706,28 @@ class FullscreenWatcher
         float topY = (h - (line1H + gapY + line2H)) / 2.0f;
         long drBps = Interlocked.Read(ref stripDiskReadBps);
         long dwBps = Interlocked.Read(ref stripDiskWriteBps);
-        string speedLine = (stripCompactTier == 0)
-            ? ("R " + FormatDiskCompactRate(drBps) + " \u00B7 W " + FormatDiskCompactRate(dwBps))
-            : "DISK";
         string capLine = (stripDiskOk && stripDiskTotGB > 0)
             ? (stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G")
             : (driveChar + ": --");
 
-        g.DrawString(speedLine, stripFontLabel, stripBrushLabel, textX, topY, stripFmt);
+        if (stripCompactTier == 0)
+        {
+            string rStr = FormatDiskCompactRate(drBps);
+            string wStr = FormatDiskCompactRate(dwBps);
+            float rValW = MeasureGdiPlusWidth(g, stripFontLabel, rStr);
+            float wValW = MeasureGdiPlusWidth(g, stripFontLabel, wStr);
+            float xRVal = textX + stripDiskRLabelW + Math.Max(0f, stripDiskValBoxW - rValW);
+            float xSep = textX + stripDiskRLabelW + stripDiskValBoxW;
+            float xWVal = xSep + stripDiskSepW + Math.Max(0f, stripDiskValBoxW - wValW);
+            g.DrawString("R ", stripFontLabel, stripBrushLabel, textX, topY, stripFmt);
+            g.DrawString(rStr, stripFontLabel, stripBrushLabel, xRVal, topY, stripFmt);
+            g.DrawString(" \u00B7 W ", stripFontLabel, stripBrushLabel, xSep, topY, stripFmt);
+            g.DrawString(wStr, stripFontLabel, stripBrushLabel, xWVal, topY, stripFmt);
+        }
+        else
+        {
+            g.DrawString("DISK", stripFontLabel, stripBrushLabel, textX, topY, stripFmt);
+        }
         g.DrawString(capLine, stripFontVal, stripBrushVal, textX, topY + line1H + gapY, stripFmt);
     }
 
