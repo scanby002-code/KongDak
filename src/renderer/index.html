@@ -87,6 +87,21 @@
           </div>
         </div>
 
+        <!-- 6. Disk Metric (default off via config.modules.disk = false) -->
+        <div class="metric-chip" id="chip-disk" data-chip="disk" draggable="true" title="디스크 용량 및 읽기/쓰기 속도" style="display: none;">
+          <div class="ring-container">
+            <svg class="ring-svg" width="22" height="22">
+              <circle class="ring-bg" cx="11" cy="11" r="8"/>
+              <circle class="ring-fill ring-disk" id="pill-disk-ring" cx="11" cy="11" r="8"/>
+            </svg>
+            <span class="chip-badge" id="pill-disk-badge">C</span>
+          </div>
+          <div class="chip-info">
+            <span class="chip-label" id="pill-disk-speed">R 0B · W 0B</span>
+            <span class="chip-val" id="pill-disk-val">0/0G</span>
+          </div>
+        </div>
+
       </div>
     </div>
 
@@ -189,6 +204,7 @@
             <button class="mod-pill active" data-mod="ram" title="RAM 칩 표시 토글">RAM</button>
             <button class="mod-pill active" data-mod="net" title="네트워크 칩 표시 토글">NET</button>
             <button class="mod-pill active" data-mod="weather" title="날씨 칩 표시 토글">날씨</button>
+            <button class="mod-pill" data-mod="disk" title="디스크 칩 표시 토글">DISK</button>
           </div>
         </div>
 

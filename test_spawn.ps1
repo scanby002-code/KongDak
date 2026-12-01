@@ -4,8 +4,40 @@
 param(
     [string]$TargetDir = "",
     [switch]$NoAutoStart,
-    [int]$Duration = 60
+    [int]$Duration = 60,
+    [switch]$RequireNoFullscreen
 )
+
+if ($RequireNoFullscreen) {
+    $fsExeCandidates = @(
+        (Join-Path $PSScriptRoot "dist2\win-unpacked\resources\fullscreen_watcher.exe"),
+        (Join-Path $PSScriptRoot "fullscreen_watcher.exe"),
+        (Join-Path $PSScriptRoot "src\fullscreen_watcher.exe")
+    )
+    $fsExe = $fsExeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($fsExe) {
+        $psiFs = New-Object System.Diagnostics.ProcessStartInfo
+        $psiFs.FileName = $fsExe
+        $psiFs.Arguments = "$PID"
+        $psiFs.UseShellExecute = $false
+        $psiFs.RedirectStandardInput = $true
+        $psiFs.RedirectStandardOutput = $true
+        $psiFs.RedirectStandardError = $true
+        $psiFs.CreateNoWindow = $true
+        $pFs = [System.Diagnostics.Process]::Start($psiFs)
+        Start-Sleep -Milliseconds 900
+        $pFs.StandardInput.WriteLine("QUIT")
+        $pFs.StandardInput.Flush()
+        $pFs.WaitForExit(2000) | Out-Null
+        if (-not $pFs.HasExited) { $pFs.Kill() }
+        $fsOut = $pFs.StandardOutput.ReadToEnd()
+        if ($fsOut -match 'FULLSCREEN:1') {
+            $whyLine = ($fsOut -split "`r?`n" | Where-Object { $_ -like 'FULLSCREEN_WHY:*' } | Select-Object -First 1)
+            Write-Host "ABORT: Fullscreen window active on desktop -> $whyLine" -ForegroundColor Red
+            exit 2
+        }
+    }
+}
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host " PulseDock Performance & Spawn Verification Test ($($Duration)s)" -ForegroundColor Cyan

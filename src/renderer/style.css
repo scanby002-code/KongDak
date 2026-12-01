@@ -23,6 +23,7 @@
   --gauge-ram: #f857a6;
   --gauge-gpu: #a855f7;
   --gauge-net: #10b981;
+  --gauge-disk: #6366f1;
 
   --btn-bg: rgba(255, 255, 255, 0.08);
   --btn-bg-hover: rgba(255, 255, 255, 0.16);
@@ -46,6 +47,7 @@ body.theme-sapphire {
   --gauge-ram: #60a5fa;
   --gauge-gpu: #38bdf8;
   --gauge-net: #06b6d4;
+  --gauge-disk: #818cf8;
   --btn-active: rgba(59, 130, 246, 0.3);
 }
 
@@ -63,6 +65,7 @@ body.theme-emerald {
   --gauge-ram: #34d399;
   --gauge-gpu: #059669;
   --gauge-net: #2dd4bf;
+  --gauge-disk: #8b5cf6;
   --btn-active: rgba(16, 185, 129, 0.3);
 }
 
@@ -80,6 +83,7 @@ body.theme-stealth-dark {
   --gauge-ram: #e5e7eb;
   --gauge-gpu: #d97706;
   --gauge-net: #10b981;
+  --gauge-disk: #a78bfa;
   --btn-active: rgba(245, 158, 11, 0.25);
 }
 
@@ -107,6 +111,7 @@ body.bg-light.theme-cyber-neon {
   --gauge-ram: #db2777;
   --gauge-gpu: #7c3aed;
   --gauge-net: #059669;
+  --gauge-disk: #4f46e5;
 }
 
 body.bg-light.theme-sapphire {
@@ -116,6 +121,7 @@ body.bg-light.theme-sapphire {
   --gauge-ram: #2563eb;
   --gauge-gpu: #0284c7;
   --gauge-net: #0d9488;
+  --gauge-disk: #4338ca;
 }
 
 body.bg-light.theme-emerald {
@@ -125,6 +131,7 @@ body.bg-light.theme-emerald {
   --gauge-ram: #059669;
   --gauge-gpu: #0f766e;
   --gauge-net: #0284c7;
+  --gauge-disk: #6d28d9;
 }
 
 body.bg-light.theme-stealth-dark {
@@ -134,6 +141,7 @@ body.bg-light.theme-stealth-dark {
   --gauge-ram: #334155;
   --gauge-gpu: #c2410c;
   --gauge-net: #047857;
+  --gauge-disk: #5b21b6;
 }
 
 /* Light Mode Drawer Background & Framing */
@@ -621,6 +629,11 @@ body.bg-light .pill-bar .ring-net {
   stroke: var(--gauge-net) !important;
 }
 
+body .pill-bar .ring-disk,
+body.bg-light .pill-bar .ring-disk {
+  stroke: var(--gauge-disk) !important;
+}
+
 body.mode-taskbar .drag-handle {
   display: none !important;
 }
@@ -707,6 +720,7 @@ body.mode-taskbar .metric-chip:active {
 .ring-cpu { stroke: var(--gauge-cpu); }
 .ring-ram { stroke: var(--gauge-ram); }
 .ring-gpu { stroke: var(--gauge-gpu); }
+.ring-disk { stroke: var(--gauge-disk); }
 
 .chip-badge {
   position: absolute;
