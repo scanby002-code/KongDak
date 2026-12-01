@@ -874,7 +874,7 @@ function startFullscreenWatcher() {
         } else if (line.startsWith('STRIP_RECREATED:') || line.startsWith('STRIP_RECOVERED')) {
           logDebug(line.trim());
           stripNoTraySince = 0;
-        } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_THEME:') || line.startsWith('STRIP_ORDER:') || line.startsWith('STRIP_GAP:')) {
+        } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_THEME:') || line.startsWith('STRIP_ORDER:') || line.startsWith('STRIP_GAP:') || line.startsWith('STRIP_TRACE:')) {
           logDebug(line.trim());
         } else if (line.startsWith('FULLSCREEN_WHY:')) {
           logDebug(line.trim());

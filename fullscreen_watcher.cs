@@ -1605,6 +1605,9 @@ class FullscreenWatcher
     static string prevWeatherSig = null;
     static string prevDiskSig = null;
     static bool stripForceFullRedraw = true;
+    static readonly bool stripTraceEnabled = (Environment.GetEnvironmentVariable("PULSEDOCK_STRIP_TRACE") == "1");
+    static Dictionary<string, int> prevTraceReservedW = new Dictionary<string, int>(StringComparer.Ordinal);
+    static string lastTraceSnapshot = "";
     static bool stripFirstDataLogged = false;
     static int lastUlwErr = 0;
     static volatile bool stripPendingNetActive = false;
@@ -2254,6 +2257,7 @@ class FullscreenWatcher
         DateTime nowUtc = DateTime.UtcNow;
 
         List<string> activeKinds = new List<string>();
+        List<int> rawWidths = new List<int>();
         List<int> widths = new List<int>();
         using (System.Drawing.Bitmap scratch = new System.Drawing.Bitmap(4, 4, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
         using (System.Drawing.Graphics mg = System.Drawing.Graphics.FromImage(scratch))
@@ -2265,14 +2269,37 @@ class FullscreenWatcher
                 int sw;
                 if (TryMeasureSlotRawWidth(mg, kind, tier, scale, !worstCase, out sw))
                 {
+                    int rawSw = sw;
                     if (commitSlotState)
                     {
                         sw = ResolveSlotReservedWidth(kind, sw, tier, scale, nowUtc);
                     }
                     activeKinds.Add(kind);
+                    rawWidths.Add(rawSw);
                     widths.Add(sw);
                 }
             }
+        }
+        if (commitSlotState && stripTraceEnabled)
+        {
+            StringBuilder ts = new StringBuilder();
+            StringBuilder ch = new StringBuilder();
+            for (int i = 0; i < activeKinds.Count; i++)
+            {
+                string k = activeKinds[i];
+                int rw = rawWidths[i];
+                int resW = widths[i];
+                if (i > 0) ts.Append(",");
+                ts.Append(k).Append(":").Append(rw).Append("/").Append(resW);
+                int prevW;
+                if (prevTraceReservedW.TryGetValue(k, out prevW) && prevW != resW)
+                {
+                    if (ch.Length > 0) ch.Append(",");
+                    ch.Append(k).Append(":").Append(prevW).Append("->").Append(resW).Append(resW > prevW ? "(inc)" : "(dec)");
+                }
+                prevTraceReservedW[k] = resW;
+            }
+            lastTraceSnapshot = "changed=[" + (ch.Length > 0 ? ch.ToString() : "init") + "]|slots=[" + ts.ToString() + "]";
         }
 
         slots = new List<StripSlotLayout>(activeKinds.Count);
@@ -2862,6 +2889,10 @@ class FullscreenWatcher
                 {
                     StripLog(string.Format("STRIP_GAP:{0}|rect={1},{2},{3},{4}|notifyL={5}|gap={6}|mW={7}|wcW={8}",
                         reason, x, y, w, h, stripLastAnchorX, stripLastGapPx, stripLastMeasuredW, stripLastWorstW));
+                    if (stripTraceEnabled && !string.IsNullOrEmpty(lastTraceSnapshot))
+                    {
+                        StripLog("STRIP_TRACE:" + reason + "|" + lastTraceSnapshot);
+                    }
                 }
             }
             else if (!stripFullscreen)
