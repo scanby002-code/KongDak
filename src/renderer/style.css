@@ -1150,7 +1150,9 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   align-items: center;
   gap: 4px;
   height: 24px;
-  padding: 0 7px;
+  padding: 0 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(0, 0, 0, 0.4);
