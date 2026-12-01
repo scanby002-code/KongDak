@@ -1440,8 +1440,13 @@ function sendStripMetrics() {
     const dtot = dc ? (dc.sizeGB || 0) : 0;
     const dused = dc ? (dc.usedGB || 0) : 0;
     const speedMatch = cachedDiskSpeed && (cachedDiskSpeed.drive || '').toUpperCase() === selMount;
-    const dr = (speedMatch && cachedDiskSpeed.readBytes >= 0) ? Math.round(Number(cachedDiskSpeed.readBytes)) : -1;
-    const dw = (speedMatch && cachedDiskSpeed.writeBytes >= 0) ? Math.round(Number(cachedDiskSpeed.writeBytes)) : -1;
+    let dr = (speedMatch && cachedDiskSpeed.readBytes >= 0) ? Math.round(Number(cachedDiskSpeed.readBytes)) : -1;
+    let dw = (speedMatch && cachedDiskSpeed.writeBytes >= 0) ? Math.round(Number(cachedDiskSpeed.writeBytes)) : -1;
+    // [TEST-ONLY HOOK] PULSEDOCK_STRIP_TEST=1일 때만 가짜 디스크 속도(dr/dw) 주입
+    if (process.env.PULSEDOCK_STRIP_TEST === '1') {
+      if (process.env.PULSEDOCK_STRIP_TEST_DR !== undefined) dr = parseInt(process.env.PULSEDOCK_STRIP_TEST_DR, 10);
+      if (process.env.PULSEDOCK_STRIP_TEST_DW !== undefined) dw = parseInt(process.env.PULSEDOCK_STRIP_TEST_DW, 10);
+    }
     cmd += `|dk=${selMount}|dtot=${dtot}|dused=${dused}|dr=${dr}|dw=${dw}|dok=${dok}`;
   }
   sendWatcherCommand(cmd);
