@@ -1006,9 +1006,8 @@ const mqlSystemDark = window.matchMedia('(prefers-color-scheme: dark)');
 const bgModeBtns = document.querySelectorAll('#bg-mode-switcher .bg-mode-btn');
 
 const FONT_SIZE_WIDTHS = {
-  normal: 540,
-  large: 560,
-  xlarge: 600
+  small: 540,
+  normal: 480
 };
 let currentFontSize = 'normal';
 let lastKnownWorkAreaWidth = window.screen.availWidth || 1920;

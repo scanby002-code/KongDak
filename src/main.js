@@ -593,7 +593,7 @@ function calculateCpuLoad() {
 
 const PILL_WIDTH = 480; // Emergency classic-bar width (unchanged)
 const PILL_HEIGHT = 40;
-const DEFAULT_FLYOUT_WIDTH = 540;
+const DEFAULT_FLYOUT_WIDTH = 480;
 const MAX_FLYOUT_WIDTH = 600;
 const DEFAULT_FLYOUT_HEIGHT = 560; // Compact natural height: fits Top 10 + footer without clipping
 let dynamicFlyoutWidth = DEFAULT_FLYOUT_WIDTH;

@@ -4,9 +4,9 @@
 
 :root {
   --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Pretendard", Roboto, "Helvetica Neue", sans-serif;
-  --fs-sm: 11px;
-  --fs-md: 13px;
-  --fs-lg: 16px;
+  --fs-sm: 9px;
+  --fs-md: 10px;
+  --fs-lg: 14px;
   
   /* Cyber Neon Theme (Default) */
   --bg-glass: rgba(15, 18, 30, 0.75);
@@ -36,16 +36,10 @@
   --radius-card: 12px;
 }
 
-:root[data-fontsize="large"] {
-  --fs-sm: 12px;
-  --fs-md: 14px;
-  --fs-lg: 18px;
-}
-
-:root[data-fontsize="xlarge"] {
-  --fs-sm: 14px;
-  --fs-md: 16px;
-  --fs-lg: 21px;
+:root[data-fontsize="small"] {
+  --fs-sm: 11px;
+  --fs-md: 13px;
+  --fs-lg: 16px;
 }
 
 small {
@@ -1241,16 +1235,12 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   font-weight: 700;
 }
 
-.fs-choice-normal {
+.fs-choice-small {
   transform: scale(0.84);
 }
 
-.fs-choice-large {
-  transform: scale(0.98);
-}
-
-.fs-choice-xlarge {
-  transform: scale(1.16);
+.fs-choice-normal {
+  transform: scale(1.02);
 }
 
 /* Control Strip (Theme + Time Range) */
