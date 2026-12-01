@@ -110,7 +110,8 @@ function renderDrivePicker() {
       detailHtml = `<span style="opacity:0.7;">${hint}</span>`;
     } else {
       const freePct = Math.max(0, 100 - d.usePercent);
-      detailHtml = `<span>${d.usedGB} / ${d.sizeGB} GB <span style="font-size:var(--fs-sm); opacity:0.8;">(${freePct}% 여유)</span></span>`;
+      const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
+      detailHtml = `<span>${d.usedGB} / ${d.sizeGB} GB <span style="font-size:var(--fs-sm); opacity:0.8;">(${freePct}% ${isEn ? 'free' : '여유'})</span></span>`;
     }
     item.innerHTML = `
       <span><strong>${d.mount}</strong> (${d.type || 'NTFS'})</span>
@@ -518,8 +519,9 @@ function buildProcTooltipHtml(proc) {
     const sectionTitle = isEn ? `📑 Detected Browser Tabs (${resolvedOpenTabs.length}):` : `📑 감지된 브라우저 탭 (${resolvedOpenTabs.length}개):`;
     const maxTabsToShow = 6;
     const tabItems = resolvedOpenTabs.slice(0, maxTabsToShow).map((tabTitle, idx) => {
+      const displayTab = translateTabTitle(tabTitle);
       let icon = '📄';
-      const lowTitle = (tabTitle || '').toLowerCase();
+      const lowTitle = (displayTab || '').toLowerCase();
       if (lowTitle.includes('youtube')) icon = '📺';
       else if (lowTitle.includes('google')) icon = '🔍';
       else if (lowTitle.includes('naver')) icon = '🟢';
@@ -529,13 +531,14 @@ function buildProcTooltipHtml(proc) {
         <div class="ptip-tab-item">
           <span class="ptip-tab-num">${idx + 1}.</span>
           <span style="font-size:var(--fs-sm); margin-right:3px;">${icon}</span>
-          <span class="ptip-tab-text" title="${escapeHtml(tabTitle)}">${escapeHtml(tabTitle)}</span>
+          <span class="ptip-tab-text" title="${escapeHtml(displayTab)}">${escapeHtml(displayTab)}</span>
         </div>
       `;
     }).join('');
 
-    const extraNote = resolvedOpenTabs.length > maxTabsToShow
-      ? `<div style="font-size:var(--fs-sm); color:#64748b; margin-top:2px;">+ ${resolvedOpenTabs.length - maxTabsToShow}개 탭 추가 실행 중</div>`
+    const extraCount = resolvedOpenTabs.length - maxTabsToShow;
+    const extraNote = extraCount > 0
+      ? `<div style="font-size:var(--fs-sm); color:#64748b; margin-top:2px;">${isEn ? `+ ${extraCount} more ${extraCount === 1 ? 'tab' : 'tabs'} running` : `+ ${extraCount}개 탭 추가 실행 중`}</div>`
       : '';
 
     tabsSectionHtml = `
@@ -547,12 +550,13 @@ function buildProcTooltipHtml(proc) {
     `;
   } else if (proc.tabTitle) {
     const sectionTitle = isEn ? '📑 Active Tab Title:' : '📑 활성 탭 제목:';
+    const displayTab = translateTabTitle(proc.tabTitle);
     tabsSectionHtml = `
       <div class="ptip-tabs-section">
         <div class="ptip-tabs-title">${sectionTitle}</div>
         <div class="ptip-tab-item">
           <span style="font-size:var(--fs-sm); margin-right:3px;">📄</span>
-          <span class="ptip-tab-text" title="${escapeHtml(proc.tabTitle)}">${escapeHtml(proc.tabTitle)}</span>
+          <span class="ptip-tab-text" title="${escapeHtml(displayTab)}">${escapeHtml(displayTab)}</span>
         </div>
       </div>
     `;
@@ -669,13 +673,16 @@ function translateTabTitle(title) {
   if (!title) return '';
   const lang = typeof window.getCurrentLang === 'function' ? window.getCurrentLang() : 'ko';
   if (lang !== 'en') return title;
+  let result = typeof window.translateBrowserTabStatus === 'function'
+    ? window.translateBrowserTabStatus(title)
+    : title;
   for (const [koName, enName] of Object.entries(SERVICE_NAME_EN)) {
-    if (title === koName) return enName;
-    if (title.startsWith(koName + ' ') || title.startsWith(koName + ' -') || title.startsWith(koName + ':')) {
-      return enName + title.slice(koName.length);
+    if (result === koName) return enName;
+    if (result.startsWith(koName + ' ') || result.startsWith(koName + ' -') || result.startsWith(koName + ':')) {
+      return enName + result.slice(koName.length);
     }
   }
-  return title;
+  return result;
 }
 
 // Render the 10 rows with in-place stability & protection badges

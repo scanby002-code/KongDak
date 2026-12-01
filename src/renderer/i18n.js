@@ -308,9 +308,55 @@ function applyLanguage(lang) {
     }
   });
 
+  // Translate initial placeholders before first metrics tick
+  const diskDetail = document.getElementById('card-disk-speed-detail');
+  if (diskDetail && (/^(읽기|Read)\s+0 B\/s/.test(diskDetail.textContent.trim()))) {
+    diskDetail.innerHTML = t('diskSpeedDetailFormat', { r: '0 B/s', w: '0 B/s' });
+  }
+  ['sum-proc-count', 'sum-thread-count'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      const txt = el.textContent.trim();
+      if (txt === '--개' || txt === '--') {
+        el.textContent = lang === 'en' ? '--' : '--개';
+      } else if (lang === 'en' && txt.endsWith('개')) {
+        el.textContent = txt.slice(0, -1);
+      } else if (lang === 'ko' && /^\d+$/.test(txt)) {
+        el.textContent = `${txt}개`;
+      }
+    }
+  });
+
   if (typeof fitFlyoutHeight === 'function') {
     setTimeout(fitFlyoutHeight, 20);
   }
+}
+
+const BROWSER_STATUS_EN = {
+  '메모리 사용량 많음': 'High memory usage',
+  '비활성 탭': 'Inactive tab',
+  '소리 재생 중': 'Playing audio',
+  '음소거됨': 'Muted'
+};
+
+function translateBrowserTabStatus(title) {
+  if (!title) return '';
+  if (currentLang !== 'en') return title;
+  const parts = String(title).split(' - ');
+  let changed = false;
+  const translated = parts.map(seg => {
+    if (Object.prototype.hasOwnProperty.call(BROWSER_STATUS_EN, seg)) {
+      changed = true;
+      return BROWSER_STATUS_EN[seg];
+    }
+    const freedMatch = seg.match(/^(\d+(?:[.,]\d+)?)\s*(KB|MB|GB|TB|B)\s*확보됨$/i);
+    if (freedMatch) {
+      changed = true;
+      return `${freedMatch[1]} ${freedMatch[2].toUpperCase()} freed`;
+    }
+    return seg;
+  });
+  return changed ? translated.join(' - ') : title;
 }
 
 // Expose on window
@@ -318,3 +364,5 @@ window.t = t;
 window.applyLanguage = applyLanguage;
 window.detectDefaultLanguage = detectDefaultLanguage;
 window.getCurrentLang = () => currentLang;
+window.BROWSER_STATUS_EN = BROWSER_STATUS_EN;
+window.translateBrowserTabStatus = translateBrowserTabStatus;
