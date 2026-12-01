@@ -15,7 +15,9 @@
   --fs-md: 10px;
   --fs-lg: 14px;
   --fs-pill: var(--fs-md);
+  --pill-optical-bias: 0.33px;
   --pill-text-offset: 0px;
+  --range-text-offset: 0px;
   
   /* Cyber Neon Theme (Default) */
   --bg-glass: rgba(15, 18, 30, 0.75);
@@ -50,6 +52,18 @@
   --fs-md: 13px;
   --fs-lg: 16px;
   --fs-pill: 11.5px;
+  --pill-text-offset: 0.33px;
+  --range-text-offset: 0.33px;
+}
+
+:root[data-lang="en"] {
+  --pill-text-offset: 0px;
+  --range-text-offset: 0px;
+}
+
+:root[data-fontsize="large"][data-lang="en"] {
+  --pill-text-offset: 0.33px;
+  --range-text-offset: 0.67px;
 }
 
 small {
@@ -1313,7 +1327,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   line-height: 1;
   text-box-trim: trim-both;
   text-box-edge: cap alphabetic;
-  padding: 4px 5px;
+  padding: calc(4px + var(--range-text-offset) + var(--pill-optical-bias)) 5px calc(4px - var(--range-text-offset) - var(--pill-optical-bias)) 5px;
   font-size: var(--fs-md);
   font-weight: 490;
   border: none;
@@ -1400,7 +1414,7 @@ body.bg-light .strip-divider {
 }
 
 .module-control-strip.tight .mod-pill {
-  padding: 3.5px 2px;
+  padding: calc(3.5px + var(--pill-text-offset) + var(--pill-optical-bias)) 2px calc(3.5px - var(--pill-text-offset) - var(--pill-optical-bias)) 2px;
 }
 
 .module-control-strip.tight .mod-move-btn {
@@ -1408,7 +1422,7 @@ body.bg-light .strip-divider {
 }
 
 .module-control-strip.tight .range-pill {
-  padding: 3.5px 3px;
+  padding: calc(3.5px + var(--range-text-offset) + var(--pill-optical-bias)) 3px calc(3.5px - var(--range-text-offset) - var(--pill-optical-bias)) 3px;
 }
 
 .mod-item {
@@ -1455,7 +1469,7 @@ body.bg-light .strip-divider {
   line-height: 1;
   text-box-trim: trim-both;
   text-box-edge: cap alphabetic;
-  padding: 4px 4px;
+  padding: calc(4px + var(--pill-text-offset) + var(--pill-optical-bias)) 4px calc(4px - var(--pill-text-offset) - var(--pill-optical-bias)) 4px;
   font-size: var(--fs-pill);
   font-weight: 490;
   border: none;
@@ -1468,11 +1482,11 @@ body.bg-light .strip-divider {
 }
 
 :root[data-fontsize="large"] .mod-pill {
-  padding: 4px 5px;
+  padding: calc(4px + var(--pill-text-offset) + var(--pill-optical-bias)) 5px calc(4px - var(--pill-text-offset) - var(--pill-optical-bias)) 5px;
 }
 
 :root[data-fontsize="large"] .module-control-strip.tight .mod-pill {
-  padding: 3.5px 4px;
+  padding: calc(3.5px + var(--pill-text-offset) + var(--pill-optical-bias)) 4px calc(3.5px - var(--pill-text-offset) - var(--pill-optical-bias)) 4px;
 }
 
 .mod-pill:hover {

@@ -243,6 +243,7 @@ function applyLanguage(lang) {
     lang = detectDefaultLanguage();
   }
   currentLang = lang;
+  document.documentElement.setAttribute('data-lang', lang);
   localStorage.setItem('wstat_lang', lang);
 
   if (window.api && window.api.setLang) {
