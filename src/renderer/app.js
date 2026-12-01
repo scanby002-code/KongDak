@@ -1023,6 +1023,9 @@ const isDebugFlyout = (() => {
 
 let flyoutFitRafId = 0;
 let flyoutChartsNeedRedraw = false;
+let flyoutFitConsecutiveCount = 0;
+let flyoutFitLastBurstTs = 0;
+const FLYOUT_FIT_MAX_BURST = 8;
 
 function scheduleFitFlyoutHeight(withCharts = false) {
   if (withCharts) flyoutChartsNeedRedraw = true;
@@ -1061,6 +1064,7 @@ function updateModuleStripFit() {
 }
 
 function applyFontSizeUI(size, notifyMain = false) {
+  flyoutFitConsecutiveCount = 0;
   let normalized = size;
   if (normalized === 'small') normalized = 'large';
   const validSize = Object.prototype.hasOwnProperty.call(FONT_SIZE_WIDTHS, normalized) ? normalized : 'normal';
@@ -1118,6 +1122,7 @@ function updateBodyClasses() {
 
 function setBgMode(mode) {
   if (!['dark', 'light', 'system'].includes(mode)) return;
+  flyoutFitConsecutiveCount = 0;
   currentBgMode = mode;
   localStorage.setItem('wstat_bg_mode', mode);
   updateBodyClasses();
@@ -1234,30 +1239,80 @@ function applyCompactMode(workAreaHeight, scaleFactor, workAreaWidth) {
   }
 }
 
+function measureNaturalDrawerHeight(drawer) {
+  const style = window.getComputedStyle(drawer);
+  const padTop = parseFloat(style.paddingTop) || 0;
+  const padBottom = parseFloat(style.paddingBottom) || 0;
+  const borderTop = parseFloat(style.borderTopWidth) || 0;
+  const borderBottom = parseFloat(style.borderBottomWidth) || 0;
+  const gap = parseFloat(style.rowGap) || parseFloat(style.gap) || 0;
+
+  let total = padTop + padBottom + borderTop + borderBottom;
+  let visibleCount = 0;
+
+  for (const child of Array.from(drawer.children)) {
+    const cs = window.getComputedStyle(child);
+    if (cs.display === 'none') continue;
+
+    const mt = parseFloat(cs.marginTop) || 0;
+    const mb = parseFloat(cs.marginBottom) || 0;
+    let ch = 0;
+
+    if (child.classList.contains('processes-section')) {
+      const ps = window.getComputedStyle(child);
+      const pTop = parseFloat(ps.paddingTop) || 0;
+      const pBot = parseFloat(ps.paddingBottom) || 0;
+      const bTop = parseFloat(ps.borderTopWidth) || 0;
+      const bBot = parseFloat(ps.borderBottomWidth) || 0;
+      const pGap = parseFloat(ps.rowGap) || parseFloat(ps.gap) || 0;
+      let innerSum = 0;
+      let innerCount = 0;
+      for (const sub of Array.from(child.children)) {
+        const scs = window.getComputedStyle(sub);
+        if (scs.display === 'none') continue;
+        if (sub.classList.contains('process-table-container')) {
+          const table = sub.querySelector('.proc-table');
+          innerSum += table ? Math.ceil(table.getBoundingClientRect().height) : sub.scrollHeight;
+        } else {
+          innerSum += Math.ceil(sub.getBoundingClientRect().height);
+        }
+        innerCount++;
+      }
+      ch = pTop + pBot + bTop + bBot + innerSum + Math.max(0, innerCount - 1) * pGap;
+    } else {
+      ch = child.getBoundingClientRect().height;
+    }
+
+    total += mt + ch + mb;
+    visibleCount++;
+  }
+
+  if (visibleCount > 1) {
+    total += (visibleCount - 1) * gap;
+  }
+  return Math.ceil(total);
+}
+
 function fitFlyoutHeight() {
   const drawer = document.getElementById('flyout-drawer');
   if (!drawer || !appContainer.classList.contains('flyout-open')) return;
 
-  const summaryFooter = drawer.querySelector('.system-summary-footer');
-  const procSection = drawer.querySelector('.processes-section');
-  const procContainer = drawer.querySelector('.process-table-container');
-  const bottomElement = summaryFooter || procSection || drawer;
+  const now = Date.now();
+  if (now - flyoutFitLastBurstTs > 120) {
+    flyoutFitConsecutiveCount = 0;
+  }
+  flyoutFitLastBurstTs = now;
+  if (flyoutFitConsecutiveCount >= FLYOUT_FIT_MAX_BURST) {
+    return;
+  }
 
-  const drawerRect = drawer.getBoundingClientRect();
-  const bottomRect = bottomElement.getBoundingClientRect();
   const style = window.getComputedStyle(drawer);
-  const padBottom = parseFloat(style.paddingBottom) || 6;
-  const borderBottom = parseFloat(style.borderBottomWidth) || 0;
   const isStrip = document.body.classList.contains('strip-mode');
   const mb = isStrip ? 0 : (parseFloat(style.marginBottom) || 10);
   const barOffset = isStrip ? 0 : 40; // 40px is PILL_HEIGHT
 
-  // Include hidden vertical scroll overflow inside the process table / drawer so expanding font/theme always expands window up to workArea limit
-  const procOverflow = procContainer ? Math.max(0, procContainer.scrollHeight - procContainer.clientHeight) : 0;
-  const drawerOverflow = Math.max(0, drawer.scrollHeight - drawer.clientHeight);
-  const docOverflow = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-  const renderedDrawerHeight = Math.ceil(bottomRect.bottom - drawerRect.top + padBottom + borderBottom);
-  const neededDrawerHeight = Math.max(renderedDrawerHeight + procOverflow, Math.ceil(drawer.scrollHeight + borderBottom + procOverflow));
+  // Measure natural content height independent of current stretched viewport height
+  const neededDrawerHeight = measureNaturalDrawerHeight(drawer);
 
   const workAvailH = lastKnownWorkAreaHeight || window.screen.availHeight || 900;
   const maxAllowedHeight = Math.max(350, Math.min(1300, workAvailH - 20));
@@ -1265,21 +1320,18 @@ function fitFlyoutHeight() {
   const totalWindowHeight = Math.max(350, Math.min(rawTotalHeight, maxAllowedHeight));
 
   if (isDebugFlyout) {
+    const procContainer = drawer.querySelector('.process-table-container');
     const entry = {
-      ts: Date.now(),
+      ts: now,
       fontSize: currentFontSize,
       bgMode: currentBgMode,
       bodyCls: document.body.className,
       winW: window.innerWidth,
       winH: window.innerHeight,
-      docScrollH: document.documentElement.scrollHeight,
       drawerScrollH: drawer.scrollHeight,
       drawerClientH: drawer.clientHeight,
       procScrollH: procContainer ? procContainer.scrollHeight : 0,
       procClientH: procContainer ? procContainer.clientHeight : 0,
-      procOverflow,
-      drawerOverflow,
-      docOverflow,
       neededDrawerHeight,
       maxAllowedHeight,
       totalWindowHeight
@@ -1292,10 +1344,13 @@ function fitFlyoutHeight() {
 
   if (totalWindowHeight >= 350 && totalWindowHeight <= 1300) {
     if (Math.abs(lastReportedHeight - totalWindowHeight) >= 1) {
+      flyoutFitConsecutiveCount++;
       lastReportedHeight = totalWindowHeight;
       if (window.api && window.api.updateFlyoutHeight) {
         window.api.updateFlyoutHeight(totalWindowHeight);
       }
+    } else {
+      flyoutFitConsecutiveCount = 0;
     }
   }
 }
@@ -1321,6 +1376,14 @@ window.addEventListener('resize', () => {
     scheduleFitFlyoutHeight(true);
   }
 });
+
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(() => {
+    if (isFlyoutOpen) {
+      scheduleFitFlyoutHeight(true);
+    }
+  });
+}
 
 // Toggle Flyout
 function toggleFlyout(forcedState) {
