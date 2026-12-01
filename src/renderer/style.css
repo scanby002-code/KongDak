@@ -15,6 +15,7 @@
   --fs-md: 10px;
   --fs-lg: 14px;
   --fs-pill: var(--fs-md);
+  --pill-text-offset: 0px;
   
   /* Cyber Neon Theme (Default) */
   --bg-glass: rgba(15, 18, 30, 0.75);
@@ -1039,6 +1040,12 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 }
 
 .mode-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
   padding: 3px 10px;
   font-size: var(--fs-md);
   font-weight: 540;
@@ -1069,6 +1076,12 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 }
 
 .action-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
   padding: 3px 8px;
   font-size: var(--fs-md);
   font-weight: 630;
@@ -1164,9 +1177,12 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 }
 
 .lang-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
   padding: 0 6px;
   height: 20px;
   border: none;
@@ -1174,7 +1190,6 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   color: var(--text-sub);
   font-size: var(--fs-md);
   font-weight: 630;
-  letter-spacing: 0.5px;
   border-radius: 10px;
   cursor: pointer;
   transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
@@ -1289,6 +1304,12 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 }
 
 .range-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
   padding: 2px 5px;
   font-size: var(--fs-md);
   font-weight: 540;
@@ -1425,6 +1446,12 @@ body.bg-light .strip-divider {
 }
 
 .mod-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
   padding: 2px 4px;
   font-size: var(--fs-pill);
   font-weight: 540;
