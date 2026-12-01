@@ -1518,9 +1518,14 @@ class FullscreenWatcher
     static int stripLastGapPx = 0;
     static string stripLayoutKey = "";
     static int stripHeldW = 0;
-    static List<StripSlotLayout> stripHeldSlots = new List<StripSlotLayout>();
-    static DateTime stripShrinkStartUtc = DateTime.MinValue;
-    static int stripShrinkPeakW = 0;
+    class SlotWidthState
+    {
+        public int ReservedW;
+        public DateTime UnderSinceUtc;
+        public int UnderPeakW;
+        public string ContextKey;
+    }
+    static readonly Dictionary<string, SlotWidthState> slotWidthStates = new Dictionary<string, SlotWidthState>(StringComparer.Ordinal);
     static int lastStripX = -1, lastStripY = -1, lastStripW = -1, lastStripH = -1;
     static int stripTimerTick = 0;
     static string lastRaisedTopClass = null;
@@ -2061,12 +2066,15 @@ class FullscreenWatcher
         }
     }
 
-    static int BuildTemplateInternal(int tier, double scale, List<string> order, bool dynamic, out List<StripSlotLayout> slots)
+    static int RoundUpQuant(int width, int quant)
     {
-        slots = new List<StripSlotLayout>();
-        EnsureStripThemeResources(scale);
+        if (quant <= 1) return width;
+        return ((width + quant - 1) / quant) * quant;
+    }
 
-        int gap = (tier >= 2) ? Math.Max(4, (int)Math.Round(6.0 * scale)) : Math.Max(6, (int)Math.Round(10.0 * scale));
+    static bool TryMeasureSlotRawWidth(System.Drawing.Graphics mg, string kind, int tier, double scale, bool dynamic, out int rawWidth)
+    {
+        rawWidth = 0;
         int inner = (tier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
         bool shortLbl = (tier >= 3);
         bool includeUpload = (tier < 4);
@@ -2074,175 +2082,236 @@ class FullscreenWatcher
         int textExtra = dynamic
             ? Math.Max(2, (int)Math.Round(2.0 * scale))
             : Math.Max(4, (int)Math.Round(4.0 * scale));
+        int quant = Math.Max(4, (int)Math.Round(4.0 * scale));
 
-        int curX = stripOuterPad;
+        if (kind == "cpu" && stripModCpu)
+        {
+            string lbl = shortLbl ? "C" : "CPU";
+            int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
+            rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
+            return true;
+        }
+        if (kind == "gpu" && stripModGpu)
+        {
+            string lbl = shortLbl ? "G" : "GPU";
+            int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
+            rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
+            return true;
+        }
+        if (kind == "ram" && stripModRam)
+        {
+            string lbl = shortLbl ? "R" : "RAM";
+            int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
+            rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
+            return true;
+        }
+        if (kind == "net" && stripModNet)
+        {
+            float baseW = MeasureGdiPlusWidth(mg, stripFontNet, "\u2193 999.9 KB/s");
+            float netW;
+            if (dynamic)
+            {
+                string rx = stripRxStr ?? "0 B/s";
+                float wRx = stripNetArrowW + MeasureGdiPlusWidth(mg, stripFontNet, rx);
+                netW = Math.Max(baseW, wRx);
+                if (includeUpload)
+                {
+                    string tx = stripTxStr ?? "0 B/s";
+                    float wTx = stripNetArrowW + MeasureGdiPlusWidth(mg, stripFontNet, tx);
+                    netW = Math.Max(netW, wTx);
+                }
+            }
+            else
+            {
+                netW = Math.Max(baseW, MeasureGdiPlusWidth(mg, stripFontNet, "\u2193 999.9 MB/s"));
+            }
+            int txtW = (int)Math.Ceiling(netW) + textExtra;
+            rawWidth = RoundUpQuant(stripNetDotSize + inner + txtW, quant);
+            return true;
+        }
+        if (kind == "weather" && stripModWeather && includeWeather)
+        {
+            float condW;
+            string tempSample;
+            if (dynamic)
+            {
+                string cond = stripWeatherCondStr ?? "\uD750\uB9BC";
+                condW = MeasureGdiPlusWidth(mg, stripFontLabel, cond);
+                tempSample = string.IsNullOrEmpty(stripTempStr) ? "--\u00B0C" : stripTempStr;
+            }
+            else
+            {
+                condW = Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, "Cloudy"), MeasureGdiPlusWidth(mg, stripFontLabel, "\uAD6C\uB984\uB9CE\uC74C"));
+                tempSample = "-99\u00B0C";
+            }
+            int txtW = (int)Math.Ceiling(Math.Max(condW, MeasureGdiPlusWidth(mg, stripFontVal, tempSample))) + textExtra;
+            rawWidth = RoundUpQuant(stripWeatherIconSize + inner + txtW, quant);
+            return true;
+        }
+        if (kind == "disk" && stripModDisk)
+        {
+            string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
+            float line1W;
+            float line2W;
+            if (tier >= 2)
+            {
+                line1W = 0f;
+                line2W = MeasureGdiPlusWidth(mg, stripFontVal, "C: 100%");
+                if (dynamic)
+                {
+                    int pct = (stripDiskOk && stripDiskTotGB > 0)
+                        ? Math.Min(100, Math.Max(0, (int)Math.Round(stripDiskUsedGB * 100.0 / stripDiskTotGB)))
+                        : -1;
+                    string actualCap = (pct >= 0) ? (driveChar + ": " + pct + "%") : (driveChar + ": --");
+                    line2W = Math.Max(line2W, MeasureGdiPlusWidth(mg, stripFontVal, actualCap));
+                }
+            }
+            else
+            {
+                float baseLine1 = (tier == 0)
+                    ? MeasureGdiPlusWidth(mg, stripFontLabel, "R 999.9M \u00B7 W 999.9M")
+                    : MeasureGdiPlusWidth(mg, stripFontLabel, "DISK");
+                float baseLine2 = MeasureGdiPlusWidth(mg, stripFontVal, "9999/9999G");
+                line1W = baseLine1;
+                line2W = baseLine2;
+                if (dynamic)
+                {
+                    long drBps = Interlocked.Read(ref stripDiskReadBps);
+                    long dwBps = Interlocked.Read(ref stripDiskWriteBps);
+                    string speedLine = (tier == 0)
+                        ? ("R " + FormatDiskCompactRate(drBps) + " \u00B7 W " + FormatDiskCompactRate(dwBps))
+                        : "DISK";
+                    string capLine = (stripDiskOk && stripDiskTotGB > 0)
+                        ? (stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G")
+                        : (driveChar + ": --");
+                    line1W = Math.Max(baseLine1, MeasureGdiPlusWidth(mg, stripFontLabel, speedLine));
+                    line2W = Math.Max(baseLine2, MeasureGdiPlusWidth(mg, stripFontVal, capLine));
+                }
+            }
+            int txtW = (int)Math.Ceiling(Math.Max(line1W, line2W)) + textExtra;
+            rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
+            return true;
+        }
+        return false;
+    }
+
+    static int ResolveSlotReservedWidth(string kind, int neededW, int tier, double scale, DateTime nowUtc)
+    {
+        string ctxKey = string.Format(CultureInfo.InvariantCulture, "{0}|{1:0.00}", tier, scale);
+        SlotWidthState st;
+        if (!slotWidthStates.TryGetValue(kind, out st))
+        {
+            st = new SlotWidthState();
+            slotWidthStates[kind] = st;
+        }
+        if (st.ReservedW <= 0 || !string.Equals(st.ContextKey, ctxKey, StringComparison.Ordinal))
+        {
+            st.ReservedW = neededW;
+            st.ContextKey = ctxKey;
+            st.UnderSinceUtc = DateTime.MinValue;
+            st.UnderPeakW = 0;
+        }
+        else if (neededW > st.ReservedW)
+        {
+            // Grow slot immediately when text exceeds current reserved width
+            st.ReservedW = neededW;
+            st.UnderSinceUtc = DateTime.MinValue;
+            st.UnderPeakW = 0;
+        }
+        else if (neededW < st.ReservedW)
+        {
+            // Hold smaller target width for >= 60s before shrinking once
+            if (st.UnderSinceUtc == DateTime.MinValue)
+            {
+                st.UnderSinceUtc = nowUtc;
+                st.UnderPeakW = neededW;
+            }
+            else
+            {
+                if (neededW > st.UnderPeakW) st.UnderPeakW = neededW;
+                if ((nowUtc - st.UnderSinceUtc).TotalSeconds >= 60.0)
+                {
+                    st.ReservedW = st.UnderPeakW;
+                    st.UnderSinceUtc = DateTime.MinValue;
+                    st.UnderPeakW = 0;
+                }
+            }
+        }
+        else
+        {
+            st.UnderSinceUtc = DateTime.MinValue;
+            st.UnderPeakW = 0;
+        }
+        return st.ReservedW;
+    }
+
+    static int BuildTemplateFromOrder(int tier, double scale, List<string> order, bool worstCase, bool commitSlotState, out List<StripSlotLayout> slots)
+    {
+        EnsureStripThemeResources(scale);
+        int gap = (tier >= 2) ? Math.Max(4, (int)Math.Round(6.0 * scale)) : Math.Max(6, (int)Math.Round(10.0 * scale));
+        DateTime nowUtc = DateTime.UtcNow;
+
+        List<string> activeKinds = new List<string>();
+        List<int> widths = new List<int>();
         using (System.Drawing.Bitmap scratch = new System.Drawing.Bitmap(4, 4, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
         using (System.Drawing.Graphics mg = System.Drawing.Graphics.FromImage(scratch))
         {
             mg.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-
             foreach (string rawKind in order)
             {
                 string kind = rawKind.ToLowerInvariant();
-                if (kind == "cpu" && stripModCpu)
+                int sw;
+                if (TryMeasureSlotRawWidth(mg, kind, tier, scale, !worstCase, out sw))
                 {
-                    string lbl = shortLbl ? "C" : "CPU";
-                    string valStr = dynamic ? (stripCpuVal >= 0 ? (stripCpuVal.ToString() + "%") : "--%") : "100%";
-                    int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, valStr))) + textExtra;
-                    int sw = stripRingBoxSize + inner + txtW;
-                    slots.Add(new StripSlotLayout { Kind = "cpu", X = curX, Width = sw });
-                    curX += sw + gap;
-                }
-                else if (kind == "gpu" && stripModGpu)
-                {
-                    string lbl = shortLbl ? "G" : "GPU";
-                    string valStr = dynamic ? (stripGpuVal >= 0 ? (stripGpuVal.ToString() + "%") : "--%") : "100%";
-                    int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, valStr))) + textExtra;
-                    int sw = stripRingBoxSize + inner + txtW;
-                    slots.Add(new StripSlotLayout { Kind = "gpu", X = curX, Width = sw });
-                    curX += sw + gap;
-                }
-                else if (kind == "ram" && stripModRam)
-                {
-                    string lbl = shortLbl ? "R" : "RAM";
-                    string valStr = dynamic ? (stripRamVal >= 0 ? (stripRamVal.ToString() + "%") : "--%") : "100%";
-                    int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, valStr))) + textExtra;
-                    int sw = stripRingBoxSize + inner + txtW;
-                    slots.Add(new StripSlotLayout { Kind = "ram", X = curX, Width = sw });
-                    curX += sw + gap;
-                }
-                else if (kind == "net" && stripModNet)
-                {
-                    float netW;
-                    if (dynamic)
+                    if (commitSlotState)
                     {
-                        string rx = stripRxStr ?? "0 B/s";
-                        float wRx = stripNetArrowW + MeasureGdiPlusWidth(mg, stripFontNet, rx);
-                        netW = wRx;
-                        if (includeUpload)
-                        {
-                            string tx = stripTxStr ?? "0 B/s";
-                            float wTx = stripNetArrowW + MeasureGdiPlusWidth(mg, stripFontNet, tx);
-                            netW = Math.Max(wRx, wTx);
-                        }
+                        sw = ResolveSlotReservedWidth(kind, sw, tier, scale, nowUtc);
                     }
-                    else
-                    {
-                        netW = MeasureGdiPlusWidth(mg, stripFontNet, "\u2193 999.9 MB/s");
-                    }
-                    int txtW = (int)Math.Ceiling(netW) + textExtra;
-                    int sw = stripNetDotSize + inner + txtW;
-                    slots.Add(new StripSlotLayout { Kind = "net", X = curX, Width = sw });
-                    curX += sw + gap;
-                }
-                else if (kind == "weather" && stripModWeather && includeWeather)
-                {
-                    float condW;
-                    string tempSample;
-                    if (dynamic)
-                    {
-                        string cond = stripWeatherCondStr ?? "\uD750\uB9BC";
-                        condW = MeasureGdiPlusWidth(mg, stripFontLabel, cond);
-                        tempSample = string.IsNullOrEmpty(stripTempStr) ? "--\u00B0C" : stripTempStr;
-                    }
-                    else
-                    {
-                        condW = Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, "Cloudy"), MeasureGdiPlusWidth(mg, stripFontLabel, "\uAD6C\uB984\uB9CE\uC74C"));
-                        tempSample = "-99\u00B0C";
-                    }
-                    int txtW = (int)Math.Ceiling(Math.Max(condW, MeasureGdiPlusWidth(mg, stripFontVal, tempSample))) + textExtra;
-                    int sw = stripWeatherIconSize + inner + txtW;
-                    slots.Add(new StripSlotLayout { Kind = "weather", X = curX, Width = sw });
-                    curX += sw + gap;
-                }
-                else if (kind == "disk" && stripModDisk)
-                {
-                    string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
-                    float line1W;
-                    string capSample;
-                    if (dynamic)
-                    {
-                        int pct = (stripDiskOk && stripDiskTotGB > 0)
-                            ? Math.Min(100, Math.Max(0, (int)Math.Round(stripDiskUsedGB * 100.0 / stripDiskTotGB)))
-                            : -1;
-                        if (tier >= 2)
-                        {
-                            line1W = 0f;
-                            capSample = (pct >= 0) ? (driveChar + ": " + pct + "%") : (driveChar + ": --");
-                        }
-                        else
-                        {
-                            long drBps = Interlocked.Read(ref stripDiskReadBps);
-                            long dwBps = Interlocked.Read(ref stripDiskWriteBps);
-                            string speedLine = (tier == 0)
-                                ? ("R " + FormatDiskCompactRate(drBps) + " \u00B7 W " + FormatDiskCompactRate(dwBps))
-                                : "DISK";
-                            line1W = MeasureGdiPlusWidth(mg, stripFontLabel, speedLine);
-                            capSample = (stripDiskOk && stripDiskTotGB > 0)
-                                ? (stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G")
-                                : (driveChar + ": --");
-                        }
-                    }
-                    else
-                    {
-                        line1W = (tier == 0)
-                            ? MeasureGdiPlusWidth(mg, stripFontLabel, "R 999.9M \u00B7 W 999.9M")
-                            : ((tier == 1) ? MeasureGdiPlusWidth(mg, stripFontLabel, "DISK") : 0f);
-                        capSample = (tier >= 2) ? "C: 100%" : "9999/9999G";
-                    }
-                    float line2W = MeasureGdiPlusWidth(mg, stripFontVal, capSample);
-                    int txtW = (int)Math.Ceiling(Math.Max(line1W, line2W)) + textExtra;
-                    int sw = stripRingBoxSize + inner + txtW;
-                    slots.Add(new StripSlotLayout { Kind = "disk", X = curX, Width = sw });
-                    curX += sw + gap;
+                    activeKinds.Add(kind);
+                    widths.Add(sw);
                 }
             }
         }
 
-        if (slots.Count == 0)
+        slots = new List<StripSlotLayout>(activeKinds.Count);
+        if (activeKinds.Count == 0)
         {
             return (int)Math.Round(120.0 * scale);
         }
-        return (curX - gap) + stripOuterPad;
+
+        int sumW = 0;
+        for (int i = 0; i < widths.Count; i++) sumW += widths[i];
+        int totalW = sumW + (widths.Count - 1) * gap + stripOuterPad * 2;
+
+        // Place slots from right (tray edge) toward left so right-aligned slots stay anchored
+        StripSlotLayout[] arranged = new StripSlotLayout[activeKinds.Count];
+        int rightCursor = totalW - stripOuterPad;
+        for (int i = activeKinds.Count - 1; i >= 0; i--)
+        {
+            int sx = rightCursor - widths[i];
+            arranged[i] = new StripSlotLayout { Kind = activeKinds[i], X = sx, Width = widths[i] };
+            rightCursor = sx - gap;
+        }
+        slots.AddRange(arranged);
+        return totalW;
     }
 
     static int BuildWorstCaseTemplate(int tier, double scale, List<string> order, out List<StripSlotLayout> slots)
     {
-        return BuildTemplateInternal(tier, scale, order, false, out slots);
+        return BuildTemplateFromOrder(tier, scale, order, true, false, out slots);
     }
 
-    static int BuildDynamicTemplate(int tier, double scale, List<string> order, out List<StripSlotLayout> slots)
+    static bool SlotsLayoutEquals(List<StripSlotLayout> a, List<StripSlotLayout> b)
     {
-        return BuildTemplateInternal(tier, scale, order, true, out slots);
-    }
-
-    static int BuildMergedExpandedSlots(int tier, double scale, List<StripSlotLayout> held, List<StripSlotLayout> cand, out List<StripSlotLayout> merged)
-    {
-        merged = new List<StripSlotLayout>();
-        int gap = (tier >= 2) ? Math.Max(4, (int)Math.Round(6.0 * scale)) : Math.Max(6, (int)Math.Round(10.0 * scale));
-        int curX = stripOuterPad;
-        for (int i = 0; i < cand.Count; i++)
+        if (a == null || b == null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
         {
-            int w = cand[i].Width;
-            if (held != null && i < held.Count && string.Equals(held[i].Kind, cand[i].Kind, StringComparison.Ordinal))
+            if (a[i].X != b[i].X || a[i].Width != b[i].Width || !string.Equals(a[i].Kind, b[i].Kind, StringComparison.Ordinal))
             {
-                w = Math.Max(w, held[i].Width);
+                return false;
             }
-            merged.Add(new StripSlotLayout { Kind = cand[i].Kind, X = curX, Width = w });
-            curX += w + gap;
         }
-        return (merged.Count > 0) ? ((curX - gap) + stripOuterPad) : stripFixedW;
-    }
-
-    static bool SlotsHaveOverflow(List<StripSlotLayout> held, List<StripSlotLayout> cand)
-    {
-        if (held == null || cand == null || held.Count != cand.Count) return true;
-        for (int i = 0; i < cand.Count; i++)
-        {
-            if (!string.Equals(cand[i].Kind, held[i].Kind, StringComparison.Ordinal)) return true;
-            if (cand[i].Width > held[i].Width) return true;
-        }
-        return false;
+        return true;
     }
 
     static bool ComputeStripRect(IntPtr hTray, out int x, out int y, out int w, out int h)
@@ -2305,43 +2374,39 @@ class FullscreenWatcher
         string orderKey;
         List<string> orderList = GetStripOrderSnapshot(out orderKey);
 
-        // Worst-case template provides upper bound tier selection (and fallback if dynamic exceeds maxW)
         int chosenTier = 4;
         int worstCapW = maxW;
         List<StripSlotLayout> candSlots = new List<StripSlotLayout>();
-        int dynRawW = maxW;
+        int candTotalW = maxW;
         for (int t = 0; t <= 4; t++)
         {
             List<StripSlotLayout> wcSlots;
             int wcW = BuildWorstCaseTemplate(t, scale, orderList, out wcSlots);
-            List<StripSlotLayout> dSlots;
-            int dW = BuildDynamicTemplate(t, scale, orderList, out dSlots);
-            if ((wcW <= maxW && dW <= maxW) || t == 4)
+            List<StripSlotLayout> previewSlots;
+            int prevW = BuildTemplateFromOrder(t, scale, orderList, false, false, out previewSlots);
+            if ((wcW <= maxW && prevW <= maxW) || t == 4)
             {
                 chosenTier = t;
                 worstCapW = Math.Min(maxW, Math.Max(minW, wcW));
-                candSlots = dSlots;
-                dynRawW = dW;
+                candTotalW = BuildTemplateFromOrder(t, scale, orderList, false, true, out candSlots);
                 break;
             }
         }
-        int dynW = Math.Max(minW, Math.Min(Math.Min(maxW, worstCapW), dynRawW));
 
+        int targetW = Math.Max(minW, Math.Min(Math.Min(maxW, worstCapW), candTotalW));
         string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}",
             trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey);
 
         bool structuralChange = (layoutKey != stripLayoutKey) || stripLayoutDirty || stripHeldW <= 0;
-        if (structuralChange)
+        bool slotsChanged = !SlotsLayoutEquals(stripSlots, candSlots);
+        if (structuralChange || slotsChanged || targetW != stripHeldW)
         {
             stripLayoutDirty = false;
             stripLayoutKey = layoutKey;
-            stripShrinkStartUtc = DateTime.MinValue;
-            stripShrinkPeakW = 0;
             stripCompactTier = chosenTier;
-            stripHeldW = dynW;
-            stripHeldSlots = candSlots;
-            stripFixedW = dynW;
-            stripLastMeasuredW = dynW;
+            stripHeldW = targetW;
+            stripFixedW = targetW;
+            stripLastMeasuredW = targetW;
             stripLastWorstW = worstCapW;
             stripLastMaxW = maxW;
             stripSlots = candSlots;
@@ -2351,61 +2416,6 @@ class FullscreenWatcher
                 stripPrevLoggedOrder = orderKey;
                 StripLog("STRIP_ORDER:" + orderKey);
             }
-        }
-        else if (dynW > stripHeldW || SlotsHaveOverflow(stripHeldSlots, candSlots))
-        {
-            // Expand immediately when displayed text grows without prematurely shrinking other slots
-            stripShrinkStartUtc = DateTime.MinValue;
-            stripShrinkPeakW = 0;
-            List<StripSlotLayout> mergedSlots;
-            int mergedRawW = BuildMergedExpandedSlots(chosenTier, scale, stripHeldSlots, candSlots, out mergedSlots);
-            int nextW = Math.Max(minW, Math.Min(Math.Min(maxW, worstCapW), mergedRawW));
-            if (nextW < dynW) nextW = dynW;
-            stripHeldW = nextW;
-            stripHeldSlots = (mergedRawW <= nextW || mergedRawW <= Math.Min(maxW, worstCapW)) ? mergedSlots : candSlots;
-            stripFixedW = nextW;
-            stripLastMeasuredW = dynW;
-            stripLastWorstW = worstCapW;
-            stripLastMaxW = maxW;
-            stripSlots = stripHeldSlots;
-            stripForceFullRedraw = true;
-        }
-        else if (dynW < stripHeldW)
-        {
-            // Shrink hysteresis: hold shrunk width for 5 seconds before resizing narrower
-            DateTime nowUtc = DateTime.UtcNow;
-            if (stripShrinkStartUtc == DateTime.MinValue)
-            {
-                stripShrinkStartUtc = nowUtc;
-                stripShrinkPeakW = dynW;
-            }
-            else
-            {
-                if (dynW > stripShrinkPeakW) stripShrinkPeakW = dynW;
-                if ((nowUtc - stripShrinkStartUtc).TotalMilliseconds >= 5000.0)
-                {
-                    stripShrinkStartUtc = DateTime.MinValue;
-                    stripShrinkPeakW = 0;
-                    stripHeldW = dynW;
-                    stripHeldSlots = candSlots;
-                    stripFixedW = dynW;
-                    stripLastMeasuredW = dynW;
-                    stripLastWorstW = worstCapW;
-                    stripLastMaxW = maxW;
-                    stripSlots = candSlots;
-                    stripForceFullRedraw = true;
-                }
-                else
-                {
-                    stripFixedW = stripHeldW;
-                }
-            }
-        }
-        else
-        {
-            stripShrinkStartUtc = DateTime.MinValue;
-            stripShrinkPeakW = 0;
-            stripFixedW = stripHeldW;
         }
 
         w = stripFixedW;
@@ -2436,6 +2446,8 @@ class FullscreenWatcher
         }
         stripTrayHwnd = IntPtr.Zero;
         stripLayoutKey = "";
+        stripHeldW = 0;
+        slotWidthStates.Clear();
         lastStripX = lastStripY = lastStripW = lastStripH = -1;
         stripForceFullRedraw = true;
     }
@@ -2842,11 +2854,15 @@ class FullscreenWatcher
             }
             if (moved)
             {
+                bool widthChanged = (w != lastStripW);
                 lastStripX = x; lastStripY = y; lastStripW = w; lastStripH = h;
                 RenderStripAndPresent(true, x, y, w, h);
                 EmitStripScreenBounds();
-                StripLog(string.Format("STRIP_GAP:{0}|rect={1},{2},{3},{4}|notifyL={5}|gap={6}|mW={7}|wcW={8}",
-                    reason, x, y, w, h, stripLastAnchorX, stripLastGapPx, stripLastMeasuredW, stripLastWorstW));
+                if (widthChanged)
+                {
+                    StripLog(string.Format("STRIP_GAP:{0}|rect={1},{2},{3},{4}|notifyL={5}|gap={6}|mW={7}|wcW={8}",
+                        reason, x, y, w, h, stripLastAnchorX, stripLastGapPx, stripLastMeasuredW, stripLastWorstW));
+                }
             }
             else if (!stripFullscreen)
             {
