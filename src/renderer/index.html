@@ -15,7 +15,7 @@
       <div id="chips-container" class="chips-container">
         
         <!-- 1. CPU Metric -->
-        <div class="metric-chip" id="chip-cpu" data-chip="cpu" draggable="true" title="CPU 사용량 (클릭: 상세 정보 / 드래그: 순서 변경)">
+        <div class="metric-chip" id="chip-cpu" data-chip="cpu" draggable="true" data-i18n-title="chipCpuTitle" title="CPU 사용량 (클릭: 상세 정보 / 드래그: 순서 변경)">
           <div class="ring-container">
             <svg class="ring-svg" width="22" height="22">
               <circle class="ring-bg" cx="11" cy="11" r="8"/>
@@ -30,7 +30,7 @@
         </div>
 
         <!-- 2. GPU Metric (User requested: CPU -> GPU -> RAM -> NET -> Weather) -->
-        <div class="metric-chip" id="chip-gpu" data-chip="gpu" draggable="true" title="GPU 사용률 (클릭: 상세 정보 / 드래그: 순서 변경)">
+        <div class="metric-chip" id="chip-gpu" data-chip="gpu" draggable="true" data-i18n-title="chipGpuTitle" title="GPU 사용률 (클릭: 상세 정보 / 드래그: 순서 변경)">
           <div class="ring-container">
             <svg class="ring-svg" width="22" height="22">
               <circle class="ring-bg" cx="11" cy="11" r="8"/>
@@ -45,7 +45,7 @@
         </div>
 
         <!-- 3. RAM Metric -->
-        <div class="metric-chip" id="chip-ram" data-chip="ram" draggable="true" title="메모리 사용량 (클릭: 상세 정보 / 드래그: 순서 변경)">
+        <div class="metric-chip" id="chip-ram" data-chip="ram" draggable="true" data-i18n-title="chipRamTitle" title="메모리 사용량 (클릭: 상세 정보 / 드래그: 순서 변경)">
           <div class="ring-container">
             <svg class="ring-svg" width="22" height="22">
               <circle class="ring-bg" cx="11" cy="11" r="8"/>
@@ -60,7 +60,7 @@
         </div>
 
         <!-- 4. Network Speed -->
-        <div class="metric-chip net-chip" id="chip-net" data-chip="net" draggable="true" title="실시간 네트워크 속도 (클릭: 상세 정보 / 드래그: 순서 변경)">
+        <div class="metric-chip net-chip" id="chip-net" data-chip="net" draggable="true" data-i18n-title="chipNetTitle" title="실시간 네트워크 속도 (클릭: 상세 정보 / 드래그: 순서 변경)">
           <div class="net-pulse-indicator" id="net-pulse"></div>
           <div class="net-speeds">
             <div class="speed-row down">
@@ -75,7 +75,7 @@
         </div>
 
         <!-- 5. Weather Chip -->
-        <div class="metric-chip weather-chip" id="chip-weather" data-chip="weather" draggable="true" title="실시간 날씨 (클릭: 상세 정보 / 드래그: 순서 변경)">
+        <div class="metric-chip weather-chip" id="chip-weather" data-chip="weather" draggable="true" data-i18n-title="chipWeatherTitle" title="실시간 날씨 (클릭: 상세 정보 / 드래그: 순서 변경)">
           <div class="weather-icon-container" id="weather-icon-box">
             <svg class="weather-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" stroke="#93c5fd" fill="rgba(147, 197, 253, 0.25)"/>
@@ -88,7 +88,7 @@
         </div>
 
         <!-- 6. Disk Metric (default off via config.modules.disk = false) -->
-        <div class="metric-chip" id="chip-disk" data-chip="disk" draggable="true" title="디스크 용량 및 읽기/쓰기 속도" style="display: none;">
+        <div class="metric-chip" id="chip-disk" data-chip="disk" draggable="true" data-i18n-title="chipDiskTitle" title="디스크 용량 및 읽기/쓰기 속도" style="display: none;">
           <div class="ring-container">
             <svg class="ring-svg" width="22" height="22">
               <circle class="ring-bg" cx="11" cy="11" r="8"/>
@@ -130,25 +130,25 @@
           </button>
 
           <!-- Language Selector (KO / EN) -->
-          <div class="lang-mode-segmented" id="lang-switcher" title="언어 선택 / Language">
+          <div class="lang-mode-segmented" id="lang-switcher" data-i18n-title="langSwitcherTitle" title="언어 선택 / Language">
             <button class="lang-btn active" data-lang="ko" title="한국어">KO</button>
             <button class="lang-btn" data-lang="en" title="English">EN</button>
           </div>
 
           <!-- Font Size Selector (Default / Large) -->
           <div class="bg-mode-segmented font-size-segmented" id="font-size-switcher" data-i18n-title="fontSizeGroupTitle" title="글자 크기 선택">
-            <button type="button" class="bg-mode-btn font-size-btn active" data-size="normal" data-i18n-title="fontSizeNormal" title="기본" aria-label="기본"><span class="fs-choice-glyph fs-choice-normal" data-i18n="fontSizeGlyph">가</span></button>
-            <button type="button" class="bg-mode-btn font-size-btn" data-size="large" data-i18n-title="fontSizeLarge" title="크게" aria-label="크게"><span class="fs-choice-glyph fs-choice-large" data-i18n="fontSizeGlyph">가</span></button>
+            <button type="button" class="bg-mode-btn font-size-btn active" data-size="normal" data-i18n-title="fontSizeNormal" data-i18n-aria="fontSizeNormal" title="기본" aria-label="기본"><span class="fs-choice-glyph fs-choice-normal" data-i18n="fontSizeGlyph">가</span></button>
+            <button type="button" class="bg-mode-btn font-size-btn" data-size="large" data-i18n-title="fontSizeLarge" data-i18n-aria="fontSizeLarge" title="크게" aria-label="크게"><span class="fs-choice-glyph fs-choice-large" data-i18n="fontSizeGlyph">가</span></button>
           </div>
 
           <!-- Background Mode Selector (Dark / Light / System) -->
-          <div class="bg-mode-segmented" id="bg-mode-switcher" title="배경 테마 선택 (다크 / 라이트 / 시스템)">
-            <button class="bg-mode-btn active" data-bg="dark" title="다크 모드">
+          <div class="bg-mode-segmented" id="bg-mode-switcher" data-i18n-title="bgModeGroupTitle" title="배경 테마 선택 (다크 / 라이트 / 시스템)">
+            <button class="bg-mode-btn active" data-bg="dark" data-i18n-title="bgDarkTitle" title="다크 모드">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
               </svg>
             </button>
-            <button class="bg-mode-btn" data-bg="light" title="라이트 모드">
+            <button class="bg-mode-btn" data-bg="light" data-i18n-title="bgLightTitle" title="라이트 모드">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="5"></circle>
                 <line x1="12" y1="1" x2="12" y2="3"></line>
@@ -161,7 +161,7 @@
                 <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
               </svg>
             </button>
-            <button class="bg-mode-btn" data-bg="system" title="시스템 설정 동기화">
+            <button class="bg-mode-btn" data-bg="system" data-i18n-title="bgSystemTitle" title="시스템 설정 동기화">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
                 <line x1="8" y1="21" x2="16" y2="21"></line>
@@ -170,7 +170,7 @@
             </button>
           </div>
 
-          <button class="icon-btn close-btn" id="btn-close" title="상세 정보 창 닫기">
+          <button class="icon-btn close-btn" id="btn-close" data-i18n-title="closeTitle" title="상세 정보 창 닫기">
             ✕
           </button>
         </div>
@@ -205,12 +205,12 @@
         <div class="module-bar">
           <span class="section-label" data-i18n="moduleLabel">모듈:</span>
           <div class="module-pills" id="module-toggles">
-            <div class="mod-item" data-mod="cpu"><button type="button" class="mod-move-btn" data-dir="-1" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="cpu" title="CPU 칩 표시 토글 (끌어서 순서 변경)">CPU</button><button type="button" class="mod-move-btn" data-dir="1" title="다음으로 이동">›</button></div>
-            <div class="mod-item" data-mod="gpu"><button type="button" class="mod-move-btn" data-dir="-1" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="gpu" title="GPU 칩 표시 토글 (끌어서 순서 변경)">GPU</button><button type="button" class="mod-move-btn" data-dir="1" title="다음으로 이동">›</button></div>
-            <div class="mod-item" data-mod="ram"><button type="button" class="mod-move-btn" data-dir="-1" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="ram" title="RAM 칩 표시 토글 (끌어서 순서 변경)">RAM</button><button type="button" class="mod-move-btn" data-dir="1" title="다음으로 이동">›</button></div>
-            <div class="mod-item" data-mod="net"><button type="button" class="mod-move-btn" data-dir="-1" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="net" title="네트워크 칩 표시 토글 (끌어서 순서 변경)">NET</button><button type="button" class="mod-move-btn" data-dir="1" title="다음으로 이동">›</button></div>
-            <div class="mod-item" data-mod="weather"><button type="button" class="mod-move-btn" data-dir="-1" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="weather" data-i18n="modWeather" title="날씨 칩 표시 토글 (끌어서 순서 변경)">날씨</button><button type="button" class="mod-move-btn" data-dir="1" title="다음으로 이동">›</button></div>
-            <div class="mod-item" data-mod="disk"><button type="button" class="mod-move-btn" data-dir="-1" title="이전으로 이동">‹</button><button type="button" class="mod-pill" data-mod="disk" title="디스크 칩 표시 토글 (끌어서 순서 변경)">DISK</button><button type="button" class="mod-move-btn" data-dir="1" title="다음으로 이동">›</button></div>
+            <div class="mod-item" data-mod="cpu"><button type="button" class="mod-move-btn" data-dir="-1" data-i18n-title="modMovePrevTitle" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="cpu" data-i18n-title="modToggleCpuTitle" title="CPU 칩 표시 토글 (끌어서 순서 변경)">CPU</button><button type="button" class="mod-move-btn" data-dir="1" data-i18n-title="modMoveNextTitle" title="다음으로 이동">›</button></div>
+            <div class="mod-item" data-mod="gpu"><button type="button" class="mod-move-btn" data-dir="-1" data-i18n-title="modMovePrevTitle" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="gpu" data-i18n-title="modToggleGpuTitle" title="GPU 칩 표시 토글 (끌어서 순서 변경)">GPU</button><button type="button" class="mod-move-btn" data-dir="1" data-i18n-title="modMoveNextTitle" title="다음으로 이동">›</button></div>
+            <div class="mod-item" data-mod="ram"><button type="button" class="mod-move-btn" data-dir="-1" data-i18n-title="modMovePrevTitle" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="ram" data-i18n-title="modToggleRamTitle" title="RAM 칩 표시 토글 (끌어서 순서 변경)">RAM</button><button type="button" class="mod-move-btn" data-dir="1" data-i18n-title="modMoveNextTitle" title="다음으로 이동">›</button></div>
+            <div class="mod-item" data-mod="net"><button type="button" class="mod-move-btn" data-dir="-1" data-i18n-title="modMovePrevTitle" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="net" data-i18n-title="modToggleNetTitle" title="네트워크 칩 표시 토글 (끌어서 순서 변경)">NET</button><button type="button" class="mod-move-btn" data-dir="1" data-i18n-title="modMoveNextTitle" title="다음으로 이동">›</button></div>
+            <div class="mod-item" data-mod="weather"><button type="button" class="mod-move-btn" data-dir="-1" data-i18n-title="modMovePrevTitle" title="이전으로 이동">‹</button><button type="button" class="mod-pill active" data-mod="weather" data-i18n="modWeather" data-i18n-title="modToggleWeatherTitle" title="날씨 칩 표시 토글 (끌어서 순서 변경)">날씨</button><button type="button" class="mod-move-btn" data-dir="1" data-i18n-title="modMoveNextTitle" title="다음으로 이동">›</button></div>
+            <div class="mod-item" data-mod="disk"><button type="button" class="mod-move-btn" data-dir="-1" data-i18n-title="modMovePrevTitle" title="이전으로 이동">‹</button><button type="button" class="mod-pill" data-mod="disk" data-i18n-title="modToggleDiskTitle" title="디스크 칩 표시 토글 (끌어서 순서 변경)">DISK</button><button type="button" class="mod-move-btn" data-dir="1" data-i18n-title="modMoveNextTitle" title="다음으로 이동">›</button></div>
           </div>
         </div>
 
@@ -294,15 +294,15 @@
           <div class="card-sub" id="card-ram-sub">0% 점유 중 (15.8 GB 사용 가능)</div>
         </div>
 
-        <div class="info-card drive-card" id="card-storage" title="클릭하여 드라이브 선택">
+        <div class="info-card drive-card" id="card-storage" data-i18n-title="storageCardTitle" title="클릭하여 드라이브 선택">
           <div class="card-title-row">
             <div style="display:flex; align-items:center; gap:6px;">
               <span class="card-icon">💾</span>
               <span class="card-name" id="card-storage-name" data-i18n="storageCardName">저장공간 (C:)</span>
             </div>
             <div style="margin-left: auto; display: flex; align-items: center; gap: 6px;">
-              <span class="card-disk-speed" id="card-disk-speed" title="실시간 I/O 속도">R: 0 B/s · W: 0 B/s</span>
-              <span class="drive-select-trigger" id="drive-trigger" title="드라이브 변경">▾</span>
+              <span class="card-disk-speed" id="card-disk-speed" data-i18n-title="diskSpeedTitle" title="실시간 I/O 속도">R: 0 B/s · W: 0 B/s</span>
+              <span class="drive-select-trigger" id="drive-trigger" data-i18n-title="driveTriggerTitle" title="드라이브 변경">▾</span>
             </div>
           </div>
           <div class="card-main-val" id="card-disk-val">0 GB / 0 GB</div>
@@ -328,7 +328,7 @@
               <span class="card-name" data-i18n="pingCardName">네트워크 지능화 (Ping & IP)</span>
             </div>
             <div style="margin-left: auto; display: flex; align-items: center; gap: 8px;">
-              <span class="net-ip-badge" id="card-net-ip" title="클릭 시 IP 주소가 클립보드에 복사됩니다">IP: 192.168.0.210 📋</span>
+              <span class="net-ip-badge" id="card-net-ip" data-i18n-title="netIpTitle" title="클릭 시 IP 주소가 클립보드에 복사됩니다">IP: 192.168.0.210 📋</span>
               <span class="card-main-val ping-val" id="card-ping-val">24 ms</span>
             </div>
           </div>

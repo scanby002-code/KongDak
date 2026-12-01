@@ -381,6 +381,75 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+const ROLE_FULL_EN = {
+  '확장 프로그램 (Extension)': 'Browser Extension',
+  '브라우저 내부 UI': 'Browser Internal UI',
+  '웹 페이지 탭 (Web Tab)': 'Web Page Tab',
+  'GPU 그래픽 가속': 'GPU Graphics Acceleration',
+  '네트워크 서비스': 'Network Service',
+  '스토리지 캐시': 'Storage Cache',
+  '오디오 엔진': 'Audio Engine',
+  '유틸리티 보조 프로세스': 'Utility Sub-Process',
+  '오류 보고 핸들러': 'Crashpad Handler',
+  '메인 브라우저 창 (Main Window)': 'Main Browser Window',
+  '에디터 작업창 (Editor UI)': 'Editor Renderer UI',
+  '확장 플러그인 호스트': 'Extension Host',
+  '파일 감시 서비스': 'File Watcher Service',
+  '통합 터미널 호스트': 'Integrated Terminal Host',
+  '메인 개발 에디터': 'Main Code Editor',
+  '클로드 대화창 (UI)': 'Claude Chat UI',
+  'Claude 메인 앱': 'Claude Main App',
+  '윈도우 탐색기 / 작업표시줄 (Shell)': 'Windows Explorer / Taskbar (Shell)',
+  'Microsoft Defender 백신': 'Microsoft Defender Antivirus',
+  'Windows 검색 인덱서': 'Windows Search Indexer',
+  '윈도우 시작 메뉴 호스트': 'Windows Start Menu Host',
+  '작업 관리자': 'Task Manager',
+  '응용 프로그램': 'Application'
+};
+
+const PROTECT_REASON_EN = {
+  '윈도우 OS 커널 및 시스템 하드웨어 인터럽트 관리 프로세스입니다. 강제 종료 시 즉시 블루스크린이 발생하므로 종료할 수 없습니다.':
+    'Windows OS kernel and system hardware interrupt manager. Terminating this causes an immediate BSOD.',
+  '윈도우 탐색기 및 작업표시줄 핵심 셸(Shell)입니다. 강제 종료 시 바탕화면과 작업표시줄이 사라지고 컴퓨터가 먹통이 되므로 안전을 위해 강제 종료가 차단되었습니다.':
+    'Core Windows Explorer & Taskbar Shell. Termination is blocked to prevent losing the desktop and taskbar.',
+  '바탕 화면 창 관리자(Desktop Window Manager)입니다. 모든 그래픽 합성 및 화면 렌더링을 총괄하므로 종료 시 화면 블랙아웃이 발생하여 보호됩니다.':
+    'Desktop Window Manager (DWM). Manages all desktop compositing and rendering; protected against screen blackout.',
+  '클라이언트-서버 런타임 하위 시스템(CSRSS)입니다. 윈도우 필수 서브시스템으로 종료 시 즉시 블루스크린(BSOD)이 발생합니다.':
+    'Client/Server Runtime Subsystem (CSRSS). Essential Windows subsystem; terminating causes an immediate BSOD.',
+  '윈도우 세션 관리자(SMSS) 시스템 프로세스입니다. 종료 시 즉각적인 시스템 정지(BSOD)가 발생합니다.':
+    'Windows Session Manager Subsystem (SMSS). Terminating causes an immediate system crash (BSOD).',
+  '윈도우 서비스 제어 관리자(Services)입니다. 백그라운드 필수 시스템 서비스 전체를 총괄하므로 종료할 수 없습니다.':
+    'Windows Service Control Manager (SCM). Manages all essential background system services and cannot be terminated.',
+  '로컬 보안 인증 하위 시스템(LSASS)입니다. 종료 시 윈도우 보안 정책에 의해 강제 자동 재부팅이 실행됩니다.':
+    'Local Security Authority Subsystem Service (LSASS). Terminating triggers a forced system reboot.',
+  '윈도우 시작 초기화 프로세스(WinInit)입니다. 윈도우 핵심 서비스의 상위 프로세스로 강제 종료가 차단되었습니다.':
+    'Windows Start-Up Application (WinInit). Parent process of core Windows services; termination is blocked.',
+  '윈도우 사용자 로그온 프로세스(WinLogon)입니다. 종료 시 사용자 세션이 강제 종료되거나 블루스크린이 발생합니다.':
+    'Windows Logon Application (WinLogon). Terminating ends the user session or causes a BSOD.',
+  '윈도우 서비스 호스트(svchost)입니다. RPC, DCOM, 오디오, 네트워크 등 OS 필수 서비스가 상주하여 보호됩니다.':
+    'Windows Service Host (svchost). Hosts critical OS services such as RPC, DCOM, Audio, and Networking.',
+  '셸 인프라 호스트(Shell Infrastructure Host)입니다. 작업표시줄 UI와 시작 메뉴 작동에 필수적입니다.':
+    'Shell Infrastructure Host. Essential for taskbar UI and Start menu operation.',
+  '윈도우 작업 호스트(Task Host)입니다. OS 주요 이벤트와 백그라운드 태스크를 총괄합니다.':
+    'Windows Task Host. Manages core OS events and background tasks.',
+  '유저 모드 폰트 드라이버 호스트입니다. 종료 시 글꼴 렌더링 락이 걸립니다.':
+    'User-Mode Font Driver Host. Terminating locks system font rendering.',
+  '현재 구동 중인 PulseDock 모니터링 본체입니다. 펄스닥 종료를 원하시면 트레이 아이콘 우클릭 후 [종료]를 선택하세요.':
+    'Active PulseDock monitoring process. To exit, right-click the tray icon and choose Exit.',
+  '시스템 필수 프로세스는 안전을 위해 강제 종료할 수 없습니다.':
+    'Critical OS process. Termination is blocked for system safety.'
+};
+
+function translateRole(role, isEn) {
+  if (!role || !isEn) return role || '';
+  return ROLE_FULL_EN[role] || role;
+}
+
+function translateProtectReason(reason, isEn) {
+  if (!reason || !isEn) return reason || '';
+  return PROTECT_REASON_EN[reason] || reason;
+}
+
 function buildProcTooltipHtml(proc) {
   if (!proc) return '';
   const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
@@ -388,14 +457,15 @@ function buildProcTooltipHtml(proc) {
   // Role tag
   let roleTagHtml = '';
   if (proc.role) {
-    roleTagHtml = `<span class="ptip-role-tag">${escapeHtml(proc.role)}</span>`;
+    roleTagHtml = `<span class="ptip-role-tag">${escapeHtml(translateRole(proc.role, isEn))}</span>`;
   }
 
   // Safety / Protection Banner
   let bannerHtml = '';
   if (proc.isProtected) {
     const bannerTitle = isEn ? 'Protected System Core' : '보호된 시스템 핵심 프로세스';
-    const reasonText = proc.protectReason || (isEn ? 'Critical OS process. Termination blocked.' : '윈도우 구동에 필수적인 프로세스로 안전을 위해 강제 종료가 차단되었습니다.');
+    const rawReason = proc.protectReason || (isEn ? 'Critical OS process. Termination blocked.' : '윈도우 구동에 필수적인 프로세스로 안전을 위해 강제 종료가 차단되었습니다.');
+    const reasonText = translateProtectReason(rawReason, isEn);
     bannerHtml = `
       <div class="ptip-banner ptip-banner-protected">
         <span class="ptip-banner-icon">🛡️</span>

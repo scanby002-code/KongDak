@@ -68,6 +68,21 @@ const I18N = {
     bgDarkTitle: '다크 모드',
     bgLightTitle: '라이트 모드',
     bgSystemTitle: '시스템 설정 동기화',
+    bgModeGroupTitle: '배경 테마 선택 (다크 / 라이트 / 시스템)',
+    langSwitcherTitle: '언어 선택 / Language',
+    chipDiskTitle: '디스크 용량 및 I/O 속도 (클릭: 상세 정보 / 드래그: 순서 변경)',
+    modMovePrevTitle: '이전으로 이동',
+    modMoveNextTitle: '다음으로 이동',
+    modToggleCpuTitle: 'CPU 칩 표시 토글 (끌어서 순서 변경)',
+    modToggleGpuTitle: 'GPU 칩 표시 토글 (끌어서 순서 변경)',
+    modToggleRamTitle: 'RAM 칩 표시 토글 (끌어서 순서 변경)',
+    modToggleNetTitle: '네트워크 칩 표시 토글 (끌어서 순서 변경)',
+    modToggleWeatherTitle: '날씨 칩 표시 토글 (끌어서 순서 변경)',
+    modToggleDiskTitle: '디스크 칩 표시 토글 (끌어서 순서 변경)',
+    storageCardTitle: '클릭하여 드라이브 선택',
+    diskSpeedTitle: '실시간 I/O 속도',
+    driveTriggerTitle: '드라이브 변경',
+    netIpTitle: '클릭 시 IP 주소가 클립보드에 복사됩니다',
     fontSizeGroupTitle: '글자 크기 선택',
     fontSizeGlyph: '가',
     fontSizeNormal: '기본',
@@ -162,6 +177,21 @@ const I18N = {
     bgDarkTitle: 'Dark Mode',
     bgLightTitle: 'Light Mode',
     bgSystemTitle: 'Sync with System Theme',
+    bgModeGroupTitle: 'Background Mode (Dark / Light / System)',
+    langSwitcherTitle: 'Language / 언어 선택',
+    chipDiskTitle: 'Disk Usage & I/O Speed (Click: Details / Drag: Reorder)',
+    modMovePrevTitle: 'Move left',
+    modMoveNextTitle: 'Move right',
+    modToggleCpuTitle: 'Toggle CPU chip (Drag to reorder)',
+    modToggleGpuTitle: 'Toggle GPU chip (Drag to reorder)',
+    modToggleRamTitle: 'Toggle RAM chip (Drag to reorder)',
+    modToggleNetTitle: 'Toggle Network chip (Drag to reorder)',
+    modToggleWeatherTitle: 'Toggle Weather chip (Drag to reorder)',
+    modToggleDiskTitle: 'Toggle Disk chip (Drag to reorder)',
+    storageCardTitle: 'Click to select drive',
+    diskSpeedTitle: 'Real-time I/O speed',
+    driveTriggerTitle: 'Change drive',
+    netIpTitle: 'Click to copy the IP address to the clipboard',
     fontSizeGroupTitle: 'Font Size',
     fontSizeGlyph: 'A',
     fontSizeNormal: 'Default',
@@ -234,6 +264,12 @@ function applyLanguage(lang) {
   document.querySelectorAll('[data-i18n-title]').forEach(el => {
     const key = el.getAttribute('data-i18n-title');
     el.setAttribute('title', t(key));
+  });
+
+  // Translate aria-labels with data-i18n-aria
+  document.querySelectorAll('[data-i18n-aria]').forEach(el => {
+    const key = el.getAttribute('data-i18n-aria');
+    el.setAttribute('aria-label', t(key));
   });
 
   // Translate tooltips for buttons and chips

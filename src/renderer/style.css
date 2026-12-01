@@ -266,7 +266,7 @@ body.bg-light .range-pills {
 
 body.bg-light .range-pill {
   color: #475569;
-  font-weight: 540;
+  font-weight: 490;
 }
 
 body.bg-light .range-pill:hover {
@@ -277,7 +277,7 @@ body.bg-light .range-pill.active {
   background: var(--accent-primary);
   border-color: var(--accent-primary);
   color: #ffffff;
-  font-weight: 630;
+  font-weight: 570;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
@@ -1313,9 +1313,9 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   line-height: 1;
   text-box-trim: trim-both;
   text-box-edge: cap alphabetic;
-  padding: 2px 5px;
+  padding: 4px 5px;
   font-size: var(--fs-md);
-  font-weight: 540;
+  font-weight: 490;
   border: none;
   background: transparent;
   color: var(--text-dim);
@@ -1332,7 +1332,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 .range-pill.active {
   background: var(--accent-primary);
   color: #0b0f19;
-  font-weight: 630;
+  font-weight: 570;
   box-shadow: 0 0 8px rgba(0, 242, 254, 0.4);
 }
 
@@ -1400,7 +1400,7 @@ body.bg-light .strip-divider {
 }
 
 .module-control-strip.tight .mod-pill {
-  padding: 1px 2px;
+  padding: 3.5px 2px;
 }
 
 .module-control-strip.tight .mod-move-btn {
@@ -1408,7 +1408,7 @@ body.bg-light .strip-divider {
 }
 
 .module-control-strip.tight .range-pill {
-  padding: 1px 3px;
+  padding: 3.5px 3px;
 }
 
 .mod-item {
@@ -1455,9 +1455,9 @@ body.bg-light .strip-divider {
   line-height: 1;
   text-box-trim: trim-both;
   text-box-edge: cap alphabetic;
-  padding: 2px 4px;
+  padding: 4px 4px;
   font-size: var(--fs-pill);
-  font-weight: 540;
+  font-weight: 490;
   border: none;
   background: transparent;
   color: var(--text-dim);
@@ -1468,11 +1468,11 @@ body.bg-light .strip-divider {
 }
 
 :root[data-fontsize="large"] .mod-pill {
-  padding: 2px 5px;
+  padding: 4px 5px;
 }
 
 :root[data-fontsize="large"] .module-control-strip.tight .mod-pill {
-  padding: 1px 4px;
+  padding: 3.5px 4px;
 }
 
 .mod-pill:hover {
@@ -1483,7 +1483,7 @@ body.bg-light .strip-divider {
 .mod-pill.active {
   background: var(--accent-primary);
   color: #0b0f19;
-  font-weight: 630;
+  font-weight: 570;
   box-shadow: 0 0 6px rgba(0, 242, 254, 0.3);
 }
 
@@ -1516,7 +1516,7 @@ body.bg-light .mod-pill:hover {
 body.bg-light .mod-pill.active {
   background: var(--accent-primary);
   color: #ffffff;
-  font-weight: 630;
+  font-weight: 570;
 }
 
 .net-ip-badge {
