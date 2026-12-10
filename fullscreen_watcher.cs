@@ -793,7 +793,7 @@ class FullscreenWatcher
     static volatile int diskPollTicks = 4; // 4=1000ms (flyout), 8=2000ms (strip only)
     static volatile string pendingDisk = null;
     static uint lastDriveMask = 0;
-    static readonly string[] runKeyTargetNames = new string[] { "KongDak", "PulseDock", "wStat", "wStats", "electron.app.PulseDock" };
+    static readonly string[] runKeyTargetNames = new string[] { "KongDak", "PulseDock", "wStat", "wStats", "electron.app.PulseDock", "electron.app.KongDak" };
 
     static void CleanRunRegistryKeys(bool keepElectronEntry)
     {
@@ -815,7 +815,10 @@ class FullscreenWatcher
                         }
                     }
                     if (!isTarget) continue;
-                    if (keepElectronEntry && string.Equals(name, "electron.app.PulseDock", StringComparison.OrdinalIgnoreCase))
+                    if (keepElectronEntry && (
+                        string.Equals(name, "electron.app.PulseDock", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(name, "electron.app.KongDak", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(name, "KongDak", StringComparison.OrdinalIgnoreCase)))
                     {
                         continue;
                     }
