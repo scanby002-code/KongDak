@@ -1177,16 +1177,22 @@ function createWindow() {
         mainWindow.setAlwaysOnTop(true, 'screen-saver');
         mainWindow.webContents.send('toggle-flyout-state', true);
         const testFs = process.env.PULSEDOCK_POPUP_FONTSIZE;
+        const testLang = process.env.PULSEDOCK_POPUP_LANG;
         setTimeout(async () => {
           try {
             if (!mainWindow || mainWindow.isDestroyed()) return;
+            if (testLang === 'ko' || testLang === 'en') {
+              await mainWindow.webContents.executeJavaScript(`document.querySelector('.lang-btn[data-lang="${testLang}"]')?.click();`);
+              await new Promise(r => setTimeout(r, 400));
+            }
             if (testFs === 'normal' || testFs === 'large') {
               await mainWindow.webContents.executeJavaScript(`document.querySelector('.font-size-btn[data-size="${testFs}"]')?.click();`);
               await new Promise(r => setTimeout(r, 500));
             }
             const img = await mainWindow.webContents.capturePage();
             fs.mkdirSync(popupDumpDir, { recursive: true });
-            const tag = `${config.lang || 'ko'}_${testFs || 'normal'}`;
+            const effectiveLang = testLang || config.lang || 'ko';
+            const tag = `${effectiveLang}_${testFs || 'normal'}`;
             fs.writeFileSync(path.join(popupDumpDir, `popup_${tag}.png`), img.toPNG());
             logDebug(`POPUP_DUMP_SAVED:${tag}`);
           } catch (e) {}
