@@ -171,6 +171,7 @@ function setFlyoutState(open) {
       isOpen: isFlyoutOpen,
       stripMode: !!config.taskbarStrip,
       workAreaHeight: curDisplay.workArea.height,
+      workAreaWidth: curDisplay.workArea.width,
       scaleFactor: curDisplay.scaleFactor || 1
     });
     if (flyoutFocusRetryTimer) {
@@ -192,6 +193,10 @@ function setFlyoutState(open) {
       collectMetrics();
     } else if (config.taskbarStrip) {
       mainWindow.hide();
+      if (pendingClassicBarHideAfterFallback) {
+        pendingClassicBarHideAfterFallback = false;
+        logDebug('strip recovered after fallback: classic bar hidden');
+      }
     } else {
       mainWindow.setAlwaysOnTop(true, 'screen-saver');
     }
@@ -205,6 +210,25 @@ function closeFlyout() {
 }
 
 // Default configuration
+const DEFAULT_MODULE_ORDER = ['cpu', 'gpu', 'ram', 'net', 'weather', 'disk'];
+
+function normalizeModuleOrder(order) {
+  const valid = new Set(DEFAULT_MODULE_ORDER);
+  const out = [];
+  if (Array.isArray(order)) {
+    for (const item of order) {
+      const k = typeof item === 'string' ? item.trim().toLowerCase() : '';
+      if (valid.has(k) && !out.includes(k)) {
+        out.push(k);
+      }
+    }
+  }
+  for (const k of DEFAULT_MODULE_ORDER) {
+    if (!out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
 const configPath = path.join(app.getPath('userData'), 'pulsedock-config.json');
 let config = {
   mode: 'taskbar', // default to taskbar docking
@@ -213,13 +237,15 @@ let config = {
   lang: 'auto', // 'auto' | 'ko' | 'en'
   alwaysOnTop: true,
   autoStart: false, // Windows startup auto-run
-  taskbarStrip: true, // Native child taskbar strip enabled by default for new installs
+  taskbarStrip: true, // Runtime-only state (always starts true; never persisted; false only on emergency fallback)
   selectedDrive: 'C:',
+  excludedDrives: [],
   floatingPos: null,
   taskbarX: null,
   trayOffset: 263, // Calibrated: perfectly flush next to Windows 11 tray chevron (~12px margin)
   refreshRate: 1000,
-  modules: { cpu: true, gpu: true, ram: true, net: true, weather: true, disk: false }
+  modules: { cpu: true, gpu: true, ram: true, net: true, weather: true, disk: false },
+  moduleOrder: [...DEFAULT_MODULE_ORDER]
 };
 
 // Load config
@@ -232,9 +258,12 @@ try {
     if (!data.modules || typeof data.modules.disk !== 'boolean') {
       config.modules.disk = false;
     }
-    if (!Object.prototype.hasOwnProperty.call(data, 'taskbarStrip')) {
-      config.taskbarStrip = false;
+    config.moduleOrder = normalizeModuleOrder(data.moduleOrder);
+    if (!Array.isArray(config.excludedDrives)) {
+      config.excludedDrives = [];
     }
+    // M4 Section 2: Always start in native taskbar strip mode regardless of any legacy saved value
+    config.taskbarStrip = true;
     // Migrate legacy or oversized test offset (365px created 102px blank space)
     if (config.trayOffset === 365 || !config.trayOffset) {
       config.trayOffset = 263;
@@ -260,7 +289,8 @@ function formatStripRate(bytesPerSec) {
 
 function saveConfig() {
   try {
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
+    const { taskbarStrip, ...persisted } = config;
+    fs.writeFileSync(configPath, JSON.stringify(persisted, null, 2), 'utf8');
   } catch (e) {
     console.error('Failed to save config:', e);
   }
@@ -270,6 +300,8 @@ function getAutoStartExecutablePath() {
   if (app.isPackaged) {
     return process.execPath;
   }
+  const kongdakExe = path.join(__dirname, '..', 'KongDak.exe');
+  if (fs.existsSync(kongdakExe)) return kongdakExe;
   const pulseExe = path.join(__dirname, '..', 'PulseDock.exe');
   if (fs.existsSync(pulseExe)) return pulseExe;
   const wstatsExe = path.join(__dirname, '..', 'wStats.exe');
@@ -446,11 +478,25 @@ let lastDiskRefresh = 0;
 let startupDiskDone = false;
 let hadDiskWriteSinceRefresh = false;
 
+function normalizeDriveMount(d) {
+  if (!d || typeof d !== 'string') return '';
+  let s = d.trim().replace(/[\\/]+$/, '').toUpperCase();
+  if (s.length === 1 && s >= 'A' && s <= 'Z') s += ':';
+  return s;
+}
+
+function isDriveExcluded(mount) {
+  const norm = normalizeDriveMount(mount);
+  if (!norm || !Array.isArray(config.excludedDrives) || config.excludedDrives.length === 0) return false;
+  return config.excludedDrives.some(ex => normalizeDriveMount(ex) === norm);
+}
+
 function refreshDiskAsync(mount, opts = {}) {
   if (!mount) return;
   if (driveTypes.size === 0) return; // Guard: do not statfs before DRIVES list arrives
   if (!opts.allowWhenOff && !isFlyoutOpen && !isStripDiskEnabled()) return;
-  const normMount = mount.replace(/\\+$/, '').toUpperCase();
+  const normMount = normalizeDriveMount(mount);
+  if (!normMount || isDriveExcluded(normMount)) return;
   const dtype = driveTypes.get(normMount);
   if (dtype === 4 && !opts.allowNetwork) return; // Skip automatic polling on network drives (4)
   if (diskInFlight.has(normMount)) return;
@@ -569,14 +615,20 @@ function calculateCpuLoad() {
   return { current: overall, coresLoad };
 }
 
-const PILL_WIDTH = 480;
+const PILL_WIDTH = 480; // Emergency classic-bar width (unchanged)
 const PILL_HEIGHT = 40;
+const DEFAULT_FLYOUT_WIDTH = 480;
+const MAX_FLYOUT_WIDTH = 600;
 const DEFAULT_FLYOUT_HEIGHT = 560; // Compact natural height: fits Top 10 + footer without clipping
+let dynamicFlyoutWidth = DEFAULT_FLYOUT_WIDTH;
 let dynamicFlyoutHeight = DEFAULT_FLYOUT_HEIGHT;
 
 let dynamicTrayLeft = 0;
 let stripScreenBounds = null;
 let stripFallbackReason = null;
+let pendingClassicBarHideAfterFallback = false;
+let lastStripReadyLine = '';
+let lastStripReadyVis = 0;
 let stripNoTraySince = 0;
 let stripTestFreezeScheduled = false;
 let lastStripMetrics = { cpu: 0, gpu: -1, ram: 0, rx: 0, tx: 0 };
@@ -641,19 +693,21 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
   }
 
   if (forFlyout) {
-    // Target height cannot exceed workArea.height - 16
+    // Target size cannot exceed workArea - 16
+    const maxAllowedWidth = Math.max(360, workArea.width - 16);
+    const flyoutWidth = Math.min(Math.max(PILL_WIDTH, Math.min(MAX_FLYOUT_WIDTH, dynamicFlyoutWidth)), maxAllowedWidth);
     const maxAllowedHeight = Math.max(300, workArea.height - 16);
     const defaultH = config.taskbarStrip ? (DEFAULT_FLYOUT_HEIGHT - PILL_HEIGHT) : dynamicFlyoutHeight;
     const effectiveH = (dynamicFlyoutHeight === DEFAULT_FLYOUT_HEIGHT && config.taskbarStrip) ? defaultH : dynamicFlyoutHeight;
     const flyoutHeight = Math.min(effectiveH, maxAllowedHeight);
 
     if (config.taskbarStrip) {
-      let flyX = x;
+      let flyX = Math.max(workArea.x + 8, Math.min(x, workArea.x + workArea.width - flyoutWidth - 8));
       if (stripScreenBounds && stripScreenBounds.right > 0) {
         const rightDip = Math.round(stripScreenBounds.right / scale);
-        flyX = Math.max(workArea.x + 8, Math.min(rightDip - pillWidth, workArea.x + workArea.width - pillWidth - 8));
+        flyX = Math.max(workArea.x + 8, Math.min(rightDip - flyoutWidth, workArea.x + workArea.width - flyoutWidth - 8));
       } else if (logicalTrayLeft > 500) {
-        flyX = Math.max(workArea.x + 8, Math.min(logicalTrayLeft - 8 - pillWidth, workArea.x + workArea.width - pillWidth - 8));
+        flyX = Math.max(workArea.x + 8, Math.min(logicalTrayLeft - 8 - flyoutWidth, workArea.x + workArea.width - flyoutWidth - 8));
       }
       let flyY;
       if (isTopTaskbar) {
@@ -661,9 +715,10 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
       } else {
         flyY = Math.max(workArea.y + 8, (workArea.y + workArea.height - 8) - flyoutHeight);
       }
-      return { x: flyX, y: flyY, width: pillWidth, height: flyoutHeight };
+      return { x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight };
     }
 
+    const classicFlyX = Math.max(workArea.x + 8, Math.min(x + pillWidth - flyoutWidth, workArea.x + workArea.width - flyoutWidth - 8));
     let y;
     if (isTopTaskbar) {
       y = pillY;
@@ -673,7 +728,7 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
         y = workArea.y + 8;
       }
     }
-    return { x, y, width: pillWidth, height: flyoutHeight };
+    return { x: classicFlyX, y, width: flyoutWidth, height: flyoutHeight };
   } else {
     return { x, y: pillY, width: pillWidth, height: pillHeight };
   }
@@ -754,7 +809,8 @@ function startFullscreenWatcher() {
     watcherDiskState = null;
     watcherDiskIntervalMs = 0;
     if (config.selectedDrive) {
-      sendWatcherCommand(`SET_DISK:${config.selectedDrive}`);
+      const initDrive = isDriveExcluded(config.selectedDrive) ? 'C:' : normalizeDriveMount(config.selectedDrive);
+      sendWatcherCommand(`SET_DISK:${initDrive}`);
     }
     syncWatcherDiskState();
     sendWatcherCommand(isFlyoutOpen ? 'PROCS_ON' : 'PROCS_OFF');
@@ -817,8 +873,15 @@ function startFullscreenWatcher() {
             }
           }
         } else if (line.startsWith('STRIP_READY:')) {
-          logDebug(line.trim());
+          const trimmedReady = line.trim();
+          logDebug(trimmedReady);
+          lastStripReadyLine = trimmedReady;
+          const visMatch = trimmedReady.match(/\|vis=(\d+)/);
+          if (visMatch) lastStripReadyVis = parseInt(visMatch[1], 10);
           stripNoTraySince = 0;
+          if (stripFallbackReason === 'hung' && !config.taskbarStrip && process.env.PULSEDOCK_STRIP_TEST_NO_RECOVER !== '1') {
+            recoverStripFromFallback();
+          }
           if (!stripTestFreezeScheduled && process.env.PULSEDOCK_STRIP_TEST === '1' && process.env.PULSEDOCK_STRIP_TEST_FREEZE_MS) {
             const freezeMs = parseInt(process.env.PULSEDOCK_STRIP_TEST_FREEZE_MS, 10);
             if (freezeMs > 0 && freezeMs <= 10000) {
@@ -832,7 +895,7 @@ function startFullscreenWatcher() {
         } else if (line.startsWith('STRIP_RECREATED:') || line.startsWith('STRIP_RECOVERED')) {
           logDebug(line.trim());
           stripNoTraySince = 0;
-        } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_THEME:')) {
+        } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_THEME:') || line.startsWith('STRIP_ORDER:') || line.startsWith('STRIP_GAP:') || line.startsWith('STRIP_TRACE:')) {
           logDebug(line.trim());
         } else if (line.startsWith('FULLSCREEN_WHY:')) {
           logDebug(line.trim());
@@ -842,24 +905,43 @@ function startFullscreenWatcher() {
           logDebug(line.trim());
         } else if (line.startsWith('DRIVES:')) {
           const raw = line.substring(7).trim();
+          logDebug(`DRIVES:${raw}`);
           const mounts = [];
+          const nextDriveTypes = new Map();
           if (raw) {
             for (const token of raw.split('|')) {
               const colonIdx = token.indexOf(':');
               if (colonIdx > 0) {
                 const mount = `${token.slice(0, colonIdx).toUpperCase()}:`;
+                if (isDriveExcluded(mount)) continue;
                 const dtype = parseInt(token.slice(colonIdx + 1), 10) || 3;
-                driveTypes.set(mount, dtype);
+                nextDriveTypes.set(mount, dtype);
                 mounts.push(mount);
               }
             }
           }
+          driveTypes.clear();
+          for (const [k, v] of nextDriveTypes.entries()) {
+            driveTypes.set(k, v);
+          }
           if (mounts.length > 0) {
             detectedDrives = mounts;
-            const selMount = (config.selectedDrive || mounts[0]).replace(/\\+$/, '').toUpperCase();
-            if (!startupDiskDone && mounts.includes(selMount) && isDiskTrackingActive()) {
+            const prevMount = normalizeDriveMount(config.selectedDrive || mounts[0]);
+            if (!mounts.includes(prevMount) || isDriveExcluded(prevMount)) {
+              const firstFixed = mounts.find(m => (nextDriveTypes.get(m) || 3) === 3);
+              const fallbackMount = mounts.includes('C:') ? 'C:' : (firstFixed || mounts[0]);
+              logDebug(`selectedDrive corrected: ${prevMount} -> ${fallbackMount}`);
+              config.selectedDrive = fallbackMount;
+              hadDiskWriteSinceRefresh = false;
+              saveConfig();
+              sendWatcherCommand(`SET_DISK:${fallbackMount}`);
               startupDiskDone = true;
-              refreshDiskAsync(selMount, { reason: 'startup', allowNetwork: false });
+              if (isDiskTrackingActive()) {
+                refreshDiskAsync(fallbackMount, { reason: 'select', allowNetwork: false });
+              }
+            } else if (!startupDiskDone && isDiskTrackingActive()) {
+              startupDiskDone = true;
+              refreshDiskAsync(prevMount, { reason: 'startup', allowNetwork: false });
             }
           }
         } else if (line.startsWith('TRAY_LEFT:')) {
@@ -1049,7 +1131,7 @@ function createWindow() {
     const appIcon = fs.existsSync(icoPath) ? nativeImage.createFromPath(icoPath) : nativeImage.createFromPath(pngPath);
 
     mainWindow = new BrowserWindow({
-      title: 'PulseDock',
+      title: 'KongDak',
       x: bounds.x,
       y: bounds.y,
       width: bounds.width,
@@ -1086,6 +1168,37 @@ function createWindow() {
 
     // Immediately show inactive on launch so it renders above taskbar without stealing focus
     mainWindow.once('ready-to-show', () => {
+      // [TEST-ONLY HOOK] PULSEDOCK_POPUP_DUMP=<dir>: 시험용 팝업 캡처(환경변수 없으면 동작 없음)
+      const popupDumpDir = process.env.PULSEDOCK_POPUP_DUMP;
+      if (popupDumpDir) {
+        isFlyoutOpen = true;
+        mainWindow.setBounds(getTargetBounds(true));
+        mainWindow.showInactive();
+        mainWindow.setAlwaysOnTop(true, 'screen-saver');
+        mainWindow.webContents.send('toggle-flyout-state', true);
+        const testFs = process.env.PULSEDOCK_POPUP_FONTSIZE;
+        const testLang = process.env.PULSEDOCK_POPUP_LANG;
+        setTimeout(async () => {
+          try {
+            if (!mainWindow || mainWindow.isDestroyed()) return;
+            if (testLang === 'ko' || testLang === 'en') {
+              await mainWindow.webContents.executeJavaScript(`document.querySelector('.lang-btn[data-lang="${testLang}"]')?.click();`);
+              await new Promise(r => setTimeout(r, 400));
+            }
+            if (testFs === 'normal' || testFs === 'large') {
+              await mainWindow.webContents.executeJavaScript(`document.querySelector('.font-size-btn[data-size="${testFs}"]')?.click();`);
+              await new Promise(r => setTimeout(r, 500));
+            }
+            const img = await mainWindow.webContents.capturePage();
+            fs.mkdirSync(popupDumpDir, { recursive: true });
+            const effectiveLang = testLang || config.lang || 'ko';
+            const tag = `${effectiveLang}_${testFs || 'normal'}`;
+            fs.writeFileSync(path.join(popupDumpDir, `popup_${tag}.png`), img.toPNG());
+            logDebug(`POPUP_DUMP_SAVED:${tag}`);
+          } catch (e) {}
+        }, 1200);
+        return;
+      }
       if (isFullscreenActive) return;
       if (config.taskbarStrip && !isFlyoutOpen) {
         mainWindow.hide();
@@ -1173,13 +1286,13 @@ function createTray() {
     }
 
     tray = new Tray(icon);
-    tray.setToolTip(config.lang === 'en' ? 'PulseDock - Windows Hardware Monitor' : 'PulseDock - 실시간 시스템 상태 툴바');
+    tray.setToolTip(config.lang === 'en' ? 'KongDak - Windows Hardware Monitor' : '콩닥 (KongDak) - 실시간 시스템 상태 툴바');
 
     const updateContextMenu = () => {
       const isEn = config.lang === 'en';
       const contextMenu = Menu.buildFromTemplate([
         {
-          label: 'PulseDock v1.0',
+          label: 'KongDak v1.0',
           enabled: false
         },
         { type: 'separator' },
@@ -1269,19 +1382,13 @@ function createTray() {
           checked: !!config.autoStart,
           click: (menuItem) => setAutoStart(menuItem.checked)
         },
-        {
-          label: isEn ? 'Native Taskbar Strip (Exp)' : '작업표시줄 네이티브 스트립 (실험)',
-          type: 'checkbox',
-          checked: !!config.taskbarStrip,
-          click: (menuItem) => setTaskbarStrip(menuItem.checked)
-        },
         ...(stripFallbackReason ? [{
           label: isEn ? 'Reverted to classic bar (strip error)' : '표시창 오류로 기존 바로 전환됨',
           enabled: false
         }] : []),
         { type: 'separator' },
         {
-          label: isEn ? 'Quit PulseDock' : 'PulseDock 종료 (Quit)',
+          label: isEn ? 'Quit KongDak' : '콩닥 (KongDak) 종료',
           click: () => {
             logDebug('Quit PulseDock clicked from tray menu');
             app.isQuitting = true;
@@ -1358,11 +1465,9 @@ let updateTrayContextMenu = null;
 function sendStripMetrics() {
   if (!config.taskbarStrip) return;
   const mods = config.modules || {};
-  const enabledList = ['cpu', 'gpu', 'ram', 'net', 'weather'].filter(k => mods[k] !== false);
   const diskModOn = (mods.disk === true);
-  if (diskModOn) {
-    enabledList.push('disk');
-  }
+  const order = normalizeModuleOrder(config.moduleOrder);
+  const enabledList = order.filter(k => (k === 'disk' ? diskModOn : mods[k] !== false));
   const cpuVal = Math.round(Number(lastStripMetrics.cpu) || 0);
   const ramVal = Math.round(Number(lastStripMetrics.ram) || 0);
   const gpuVal = (typeof lastStripMetrics.gpu === 'number' && lastStripMetrics.gpu >= 0) ? Math.round(lastStripMetrics.gpu) : -1;
@@ -1389,11 +1494,36 @@ function sendStripMetrics() {
     const dtot = dc ? (dc.sizeGB || 0) : 0;
     const dused = dc ? (dc.usedGB || 0) : 0;
     const speedMatch = cachedDiskSpeed && (cachedDiskSpeed.drive || '').toUpperCase() === selMount;
-    const dr = (speedMatch && cachedDiskSpeed.readBytes >= 0) ? Math.round(Number(cachedDiskSpeed.readBytes)) : -1;
-    const dw = (speedMatch && cachedDiskSpeed.writeBytes >= 0) ? Math.round(Number(cachedDiskSpeed.writeBytes)) : -1;
+    let dr = (speedMatch && cachedDiskSpeed.readBytes >= 0) ? Math.round(Number(cachedDiskSpeed.readBytes)) : -1;
+    let dw = (speedMatch && cachedDiskSpeed.writeBytes >= 0) ? Math.round(Number(cachedDiskSpeed.writeBytes)) : -1;
+    // [TEST-ONLY HOOK] PULSEDOCK_STRIP_TEST=1일 때만 가짜 디스크 속도(dr/dw) 주입
+    if (process.env.PULSEDOCK_STRIP_TEST === '1') {
+      if (process.env.PULSEDOCK_STRIP_TEST_DR !== undefined) dr = parseInt(process.env.PULSEDOCK_STRIP_TEST_DR, 10);
+      if (process.env.PULSEDOCK_STRIP_TEST_DW !== undefined) dw = parseInt(process.env.PULSEDOCK_STRIP_TEST_DW, 10);
+    }
     cmd += `|dk=${selMount}|dtot=${dtot}|dused=${dused}|dr=${dr}|dw=${dw}|dok=${dok}`;
   }
   sendWatcherCommand(cmd);
+}
+
+function recoverStripFromFallback() {
+  stripFallbackReason = null;
+  stripNoTraySince = 0;
+  config.taskbarStrip = true; // In-memory restore only; do not saveConfig()
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('strip-mode-changed', true);
+    if (isFlyoutOpen) {
+      pendingClassicBarHideAfterFallback = true;
+    } else {
+      pendingClassicBarHideAfterFallback = false;
+      mainWindow.hide();
+      logDebug('strip recovered after fallback: classic bar hidden');
+    }
+  }
+  if (updateTrayContextMenu) {
+    try { updateTrayContextMenu(); } catch (_) {}
+  }
+  updateMetricsSchedule();
 }
 
 function fallbackStripToClassicBar(reason) {
@@ -1420,41 +1550,6 @@ function fallbackStripToClassicBar(reason) {
     try { updateTrayContextMenu(); } catch (_) {}
   }
   updateMetricsSchedule();
-}
-
-function setTaskbarStrip(enabled) {
-  stripFallbackReason = null;
-  stripNoTraySince = 0;
-  config.taskbarStrip = !!enabled;
-  if (!config.taskbarStrip) {
-    stripScreenBounds = null;
-  }
-  saveConfig();
-  sendWatcherCommand(config.taskbarStrip ? 'STRIP_ON' : 'STRIP_OFF');
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('strip-mode-changed', config.taskbarStrip);
-    if (isFlyoutOpen) {
-      mainWindow.setBounds(getTargetBounds(true));
-      if (!mainWindow.isVisible()) mainWindow.show();
-      mainWindow.focus();
-      mainWindow.setAlwaysOnTop(true, 'screen-saver');
-    } else if (config.taskbarStrip) {
-      mainWindow.hide();
-    } else if (!isFullscreenActive) {
-      mainWindow.setBounds(getTargetBounds(false));
-      mainWindow.showInactive();
-      mainWindow.setAlwaysOnTop(true, 'screen-saver');
-    }
-  }
-  if (updateTrayContextMenu) {
-    try { updateTrayContextMenu(); } catch (_) {}
-  }
-  updateMetricsSchedule();
-  syncWatcherDiskState();
-  if (config.taskbarStrip) {
-    sendStripMetrics();
-    collectMetrics();
-  }
 }
 
 function setMode(newMode) {
@@ -1486,8 +1581,20 @@ ipcMain.on('set-modal-open', (event, isOpen) => {
 
 ipcMain.on('update-flyout-height', (event, newHeight) => {
   if (typeof newHeight === 'number' && newHeight >= 350 && newHeight <= 1300) {
-    if (Math.abs(dynamicFlyoutHeight - newHeight) >= 2) {
-      dynamicFlyoutHeight = newHeight;
+    if (Math.abs(dynamicFlyoutHeight - newHeight) >= 1) {
+      dynamicFlyoutHeight = Math.round(newHeight);
+      if (isFlyoutOpen && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setBounds(getTargetBounds(true));
+      }
+    }
+  }
+});
+
+ipcMain.on('update-flyout-width', (event, newWidth) => {
+  if (typeof newWidth === 'number' && newWidth >= PILL_WIDTH && newWidth <= MAX_FLYOUT_WIDTH) {
+    const rounded = Math.round(newWidth);
+    if (Math.abs(dynamicFlyoutWidth - rounded) >= 2) {
+      dynamicFlyoutWidth = rounded;
       if (isFlyoutOpen && mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.setBounds(getTargetBounds(true));
       }
@@ -1544,8 +1651,12 @@ ipcMain.on('set-modules', (event, modules) => {
   }
 });
 
-ipcMain.on('set-taskbar-strip', (event, enabled) => {
-  setTaskbarStrip(!!enabled);
+ipcMain.on('set-module-order', (event, order) => {
+  config.moduleOrder = normalizeModuleOrder(order);
+  saveConfig();
+  if (config.taskbarStrip) {
+    sendStripMetrics();
+  }
 });
 
 ipcMain.on('set-lang', (event, lang) => {
@@ -1554,7 +1665,7 @@ ipcMain.on('set-lang', (event, lang) => {
     saveConfig();
     if (tray) {
       // updateContextMenu will re-render tray menu
-      tray.setToolTip(lang === 'en' ? 'PulseDock - Windows Hardware Monitor' : 'PulseDock - 윈도우 작업표시줄 하드웨어 모니터');
+      tray.setToolTip(lang === 'en' ? 'KongDak - Windows Hardware Monitor' : '콩닥 (KongDak) - 윈도우 작업표시줄 하드웨어 모니터');
     }
     if (config.taskbarStrip) {
       sendStripMetrics();
@@ -1588,7 +1699,8 @@ ipcMain.on('close-window', () => {
 
 ipcMain.on('set-selected-drive', (event, drive) => {
   if (drive && typeof drive === 'string') {
-    const normDrive = drive.replace(/\\+$/, '').toUpperCase();
+    const normDrive = normalizeDriveMount(drive);
+    if (!normDrive || isDriveExcluded(normDrive)) return;
     config.selectedDrive = normDrive;
     hadDiskWriteSinceRefresh = false;
     saveConfig();
@@ -1737,10 +1849,10 @@ function getSystemProcessProtection(name, pid) {
     };
   }
 
-  if (pName.includes('pulsedock')) {
+  if (pName.includes('kongdak') || pName.includes('pulsedock')) {
     return {
       isProtected: true,
-      reason: '현재 구동 중인 PulseDock 모니터링 본체입니다. 펄스닥 종료를 원하시면 트레이 아이콘 우클릭 후 [종료]를 선택하세요.'
+      reason: '현재 구동 중인 콩닥 (KongDak) 모니터링 본체입니다. 종료를 원하시면 트레이 아이콘 우클릭 후 [종료]를 선택하세요.'
     };
   }
 
@@ -1939,6 +2051,50 @@ async function collectMetrics() {
 
 app.whenReady().then(() => {
   createWindow();
+
+  // [TEST-ONLY HOOK] PULSEDOCK_STRIP_TEST=1: 시뮬레이션 전용(평소 동작 무영향)
+  if (process.env.PULSEDOCK_STRIP_TEST === '1' && process.env.PULSEDOCK_STRIP_TEST_MODE === 'click3') {
+    [3000, 7000, 11000].forEach((ms) => {
+      setTimeout(() => { logDebug('STRIP_CLICK simulated (open)'); setFlyoutState(true); }, ms);
+      setTimeout(() => { logDebug('STRIP_CLICK simulated (close)'); setFlyoutState(false); }, ms + 1500);
+    });
+  } else if (process.env.PULSEDOCK_STRIP_TEST === '1' && !process.env.PULSEDOCK_STRIP_TEST_FREEZE_MS && process.env.PULSEDOCK_STRIP_TEST_MODE !== 'disk_only') {
+    const testMode = process.env.PULSEDOCK_STRIP_TEST_MODE || 'recover';
+    if (testMode === 'flyout') {
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          setFlyoutState(true);
+          logDebug(`STRIP_TEST_STATE:flyout_opened|classicVis=${mainWindow.isVisible()}|stripVis=${lastStripReadyVis}|flyout=${isFlyoutOpen}`);
+        }
+      }, 2500);
+    }
+    setTimeout(() => {
+      if (config.taskbarStrip) {
+        logDebug('STRIP_ERROR:hung');
+        fallbackStripToClassicBar('hung');
+      }
+      const cVis = mainWindow && !mainWindow.isDestroyed() ? mainWindow.isVisible() : false;
+      logDebug(`STRIP_TEST_STATE:after_hung|classicVis=${cVis}|stripVis=${lastStripReadyVis}|flyout=${isFlyoutOpen}|taskbarStrip=${config.taskbarStrip}`);
+    }, 4000);
+    setTimeout(() => {
+      if (testMode !== 'no_ready') {
+        const readyLine = lastStripReadyLine || 'STRIP_READY:create|vis=1';
+        logDebug(readyLine);
+        if (stripFallbackReason === 'hung' && !config.taskbarStrip && process.env.PULSEDOCK_STRIP_TEST_NO_RECOVER !== '1') {
+          recoverStripFromFallback();
+        }
+      }
+      const cVis = mainWindow && !mainWindow.isDestroyed() ? mainWindow.isVisible() : false;
+      logDebug(`STRIP_TEST_STATE:after_ready|classicVis=${cVis}|stripVis=${lastStripReadyVis}|flyout=${isFlyoutOpen}|taskbarStrip=${config.taskbarStrip}`);
+    }, 6000);
+    if (testMode === 'flyout') {
+      setTimeout(() => {
+        setFlyoutState(false);
+        const cVis = mainWindow && !mainWindow.isDestroyed() ? mainWindow.isVisible() : false;
+        logDebug(`STRIP_TEST_STATE:after_flyout_close|classicVis=${cVis}|stripVis=${lastStripReadyVis}|flyout=${isFlyoutOpen}|taskbarStrip=${config.taskbarStrip}`);
+      }, 8000);
+    }
+  }
 
   powerMonitor.on('lock-screen', () => {
     isScreenLocked = true;

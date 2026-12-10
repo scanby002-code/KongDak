@@ -44,7 +44,7 @@ Write-Host " PulseDock Performance & Spawn Verification Test ($($Duration)s)" -F
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 # 1. Detect PulseDock and fullscreen_watcher processes
-$targetProcNames = @('PulseDock', 'electron', 'fullscreen_watcher')
+$targetProcNames = @('KongDak', 'PulseDock', 'electron', 'fullscreen_watcher')
 $pulseProcs = Get-Process -Name $targetProcNames -ErrorAction SilentlyContinue
 
 if (-not $pulseProcs) {

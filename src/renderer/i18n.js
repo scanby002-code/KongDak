@@ -10,8 +10,14 @@ const I18N = {
     themeEmerald: '에메랄드 테크',
     themeStealth: '스텔스 OLED',
     moduleLabel: '모듈:',
-    refreshLabel: '주기:',
-    rangeLabel: '구간:',
+    refreshLabel: '갱신 주기:',
+    refreshLabelTitle: '데이터를 새로 읽는 간격',
+    refresh1s: '1초',
+    refresh2s: '2초',
+    refresh3s: '3초',
+    modWeather: '날씨',
+    rangeLabel: '그래프 구간:',
+    rangeLabelTitle: '아래 그래프가 보여주는 시간 범위',
     rangeRealtime: '실시간',
     range1m: '1분',
     range10m: '10분',
@@ -62,6 +68,38 @@ const I18N = {
     bgDarkTitle: '다크 모드',
     bgLightTitle: '라이트 모드',
     bgSystemTitle: '시스템 설정 동기화',
+    bgModeGroupTitle: '배경 테마 선택 (다크 / 라이트 / 시스템)',
+    langSwitcherTitle: '언어 선택 / Language',
+    chipDiskTitle: '디스크 용량 및 I/O 속도 (클릭: 상세 정보 / 드래그: 순서 변경)',
+    modMovePrevTitle: '이전으로 이동',
+    modMoveNextTitle: '다음으로 이동',
+    modToggleCpuTitle: 'CPU 칩 표시 토글 (끌어서 순서 변경)',
+    modToggleGpuTitle: 'GPU 칩 표시 토글 (끌어서 순서 변경)',
+    modToggleRamTitle: 'RAM 칩 표시 토글 (끌어서 순서 변경)',
+    modToggleNetTitle: '네트워크 칩 표시 토글 (끌어서 순서 변경)',
+    modToggleWeatherTitle: '날씨 칩 표시 토글 (끌어서 순서 변경)',
+    modToggleDiskTitle: '디스크 칩 표시 토글 (끌어서 순서 변경)',
+    storageCardTitle: '클릭하여 드라이브 선택',
+    diskSpeedTitle: '실시간 I/O 속도',
+    driveTriggerTitle: '드라이브 변경',
+    netIpTitle: '클릭 시 IP 주소가 클립보드에 복사됩니다',
+    fontSizeGroupTitle: '글자 크기 선택',
+    fontSizeGlyph: '가',
+    fontSizeNormal: '기본',
+    fontSizeLarge: '크게',
+    refresh1sTitle: '1초 (실시간 모니터링)',
+    refresh2sTitle: '2초 (균형 모드)',
+    refresh3sTitle: '3초 (초절전 모드)',
+    ramSubFormat: '{pct}% 점유 중 ({free} GB 여유 / {total} GB 사용 가능)',
+    storageCardNameMount: '저장공간 ({mount})',
+    storageFreeFormat: '{pct}% 여유 공간',
+    diskSpeedDetailFormat: '읽기 <span style="color:var(--text-main);font-weight:600;">{r}</span> · 쓰기 <span style="color:var(--text-main);font-weight:600;">{w}</span>',
+    weatherSubFormat: '습도: {hum}% · 기상청 관측소 기준',
+    netIfaceFormat: '어댑터: {iface} · DNS (1.1.1.1) 기준',
+    netIpCopied: '✓ 복사 완료!',
+    diskNetworkHint: '네트워크 (선택 시 조회)',
+    diskDisconnectedHint: '연결 안 됨 (-- GB)',
+    diskStatusDisconnected: '연결 상태: --',
     closeTitle: '상세 정보 창 닫기',
     chipCpuTitle: 'CPU 사용량 (클릭: 상세 정보 / 드래그: 순서 변경)',
     chipGpuTitle: 'GPU 사용률 (클릭: 상세 정보 / 드래그: 순서 변경)',
@@ -71,10 +109,7 @@ const I18N = {
     autoStartShort: '시작시 실행',
     autoStartTitleOn: '윈도우 시작 시 자동 실행 (켜짐 - 클릭하여 끄기)',
     autoStartTitleOff: '윈도우 시작 시 자동 실행 (꺼짐 - 클릭하여 켜기)',
-    trayAutoStart: '윈도우 시작 시 자동 실행',
-    taskbarDisplayLabel: '작업표시줄 표시 방식:',
-    stripModeClassic: '기존 바',
-    stripModeNative: '네이티브 표시창(권장)'
+    trayAutoStart: '윈도우 시작 시 자동 실행'
   },
   en: {
     brandDock: 'PRO',
@@ -84,9 +119,15 @@ const I18N = {
     themeEmerald: 'Emerald Tech',
     themeStealth: 'Stealth OLED',
     moduleLabel: 'Modules:',
-    refreshLabel: 'Interval:',
-    rangeLabel: 'Range:',
-    rangeRealtime: 'Realtime',
+    refreshLabel: 'Refresh interval:',
+    refreshLabelTitle: 'Interval for polling system metrics',
+    refresh1s: '1s',
+    refresh2s: '2s',
+    refresh3s: '3s',
+    modWeather: 'Weather',
+    rangeLabel: 'Graph range:',
+    rangeLabelTitle: 'Time range shown in the history charts below',
+    rangeRealtime: 'Live',
     range1m: '1m',
     range10m: '10m',
     range30m: '30m',
@@ -136,6 +177,38 @@ const I18N = {
     bgDarkTitle: 'Dark Mode',
     bgLightTitle: 'Light Mode',
     bgSystemTitle: 'Sync with System Theme',
+    bgModeGroupTitle: 'Background Mode (Dark / Light / System)',
+    langSwitcherTitle: 'Language / 언어 선택',
+    chipDiskTitle: 'Disk Usage & I/O Speed (Click: Details / Drag: Reorder)',
+    modMovePrevTitle: 'Move left',
+    modMoveNextTitle: 'Move right',
+    modToggleCpuTitle: 'Toggle CPU chip (Drag to reorder)',
+    modToggleGpuTitle: 'Toggle GPU chip (Drag to reorder)',
+    modToggleRamTitle: 'Toggle RAM chip (Drag to reorder)',
+    modToggleNetTitle: 'Toggle Network chip (Drag to reorder)',
+    modToggleWeatherTitle: 'Toggle Weather chip (Drag to reorder)',
+    modToggleDiskTitle: 'Toggle Disk chip (Drag to reorder)',
+    storageCardTitle: 'Click to select drive',
+    diskSpeedTitle: 'Real-time I/O speed',
+    driveTriggerTitle: 'Change drive',
+    netIpTitle: 'Click to copy the IP address to the clipboard',
+    fontSizeGroupTitle: 'Font Size',
+    fontSizeGlyph: 'A',
+    fontSizeNormal: 'Default',
+    fontSizeLarge: 'Large',
+    refresh1sTitle: '1s (Real-time)',
+    refresh2sTitle: '2s (Balanced)',
+    refresh3sTitle: '3s (Power Saver)',
+    ramSubFormat: '{pct}% used ({free} GB free / {total} GB total)',
+    storageCardNameMount: 'Storage ({mount})',
+    storageFreeFormat: '{pct}% free',
+    diskSpeedDetailFormat: 'Read <span style="color:var(--text-main);font-weight:600;">{r}</span> · Write <span style="color:var(--text-main);font-weight:600;">{w}</span>',
+    weatherSubFormat: 'Humidity: {hum}% · KMA Station',
+    netIfaceFormat: 'Adapter: {iface} · DNS (1.1.1.1)',
+    netIpCopied: '✓ Copied!',
+    diskNetworkHint: 'Network (Click to query)',
+    diskDisconnectedHint: 'Disconnected (-- GB)',
+    diskStatusDisconnected: 'Status: --',
     closeTitle: 'Close Flyout Window',
     chipCpuTitle: 'CPU Usage (Click: Details / Drag: Reorder)',
     chipGpuTitle: 'GPU Usage (Click: Details / Drag: Reorder)',
@@ -145,10 +218,7 @@ const I18N = {
     autoStartShort: 'Auto-Start',
     autoStartTitleOn: 'Start with Windows (Enabled - Click to Disable)',
     autoStartTitleOff: 'Start with Windows (Disabled - Click to Enable)',
-    trayAutoStart: 'Start with Windows',
-    taskbarDisplayLabel: 'Taskbar Style:',
-    stripModeClassic: 'Classic Bar',
-    stripModeNative: 'Native Strip (Rec)'
+    trayAutoStart: 'Start with Windows'
   }
 };
 
@@ -173,6 +243,7 @@ function applyLanguage(lang) {
     lang = detectDefaultLanguage();
   }
   currentLang = lang;
+  document.documentElement.setAttribute('data-lang', lang);
   localStorage.setItem('wstat_lang', lang);
 
   if (window.api && window.api.setLang) {
@@ -194,6 +265,12 @@ function applyLanguage(lang) {
   document.querySelectorAll('[data-i18n-title]').forEach(el => {
     const key = el.getAttribute('data-i18n-title');
     el.setAttribute('title', t(key));
+  });
+
+  // Translate aria-labels with data-i18n-aria
+  document.querySelectorAll('[data-i18n-aria]').forEach(el => {
+    const key = el.getAttribute('data-i18n-aria');
+    el.setAttribute('aria-label', t(key));
   });
 
   // Translate tooltips for buttons and chips
@@ -231,9 +308,55 @@ function applyLanguage(lang) {
     }
   });
 
+  // Translate initial placeholders before first metrics tick
+  const diskDetail = document.getElementById('card-disk-speed-detail');
+  if (diskDetail && (/^(읽기|Read)\s+0 B\/s/.test(diskDetail.textContent.trim()))) {
+    diskDetail.innerHTML = t('diskSpeedDetailFormat', { r: '0 B/s', w: '0 B/s' });
+  }
+  ['sum-proc-count', 'sum-thread-count'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      const txt = el.textContent.trim();
+      if (txt === '--개' || txt === '--') {
+        el.textContent = lang === 'en' ? '--' : '--개';
+      } else if (lang === 'en' && txt.endsWith('개')) {
+        el.textContent = txt.slice(0, -1);
+      } else if (lang === 'ko' && /^\d+$/.test(txt)) {
+        el.textContent = `${txt}개`;
+      }
+    }
+  });
+
   if (typeof fitFlyoutHeight === 'function') {
     setTimeout(fitFlyoutHeight, 20);
   }
+}
+
+const BROWSER_STATUS_EN = {
+  '메모리 사용량 많음': 'High memory usage',
+  '비활성 탭': 'Inactive tab',
+  '소리 재생 중': 'Playing audio',
+  '음소거됨': 'Muted'
+};
+
+function translateBrowserTabStatus(title) {
+  if (!title) return '';
+  if (currentLang !== 'en') return title;
+  const parts = String(title).split(' - ');
+  let changed = false;
+  const translated = parts.map(seg => {
+    if (Object.prototype.hasOwnProperty.call(BROWSER_STATUS_EN, seg)) {
+      changed = true;
+      return BROWSER_STATUS_EN[seg];
+    }
+    const freedMatch = seg.match(/^(\d+(?:[.,]\d+)?)\s*(KB|MB|GB|TB|B)\s*확보됨$/i);
+    if (freedMatch) {
+      changed = true;
+      return `${freedMatch[1]} ${freedMatch[2].toUpperCase()} freed`;
+    }
+    return seg;
+  });
+  return changed ? translated.join(' - ') : title;
 }
 
 // Expose on window
@@ -241,3 +364,5 @@ window.t = t;
 window.applyLanguage = applyLanguage;
 window.detectDefaultLanguage = detectDefaultLanguage;
 window.getCurrentLang = () => currentLang;
+window.BROWSER_STATUS_EN = BROWSER_STATUS_EN;
+window.translateBrowserTabStatus = translateBrowserTabStatus;

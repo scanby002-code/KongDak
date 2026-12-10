@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('api', {
   nudgeTaskbarX: (deltaX) => ipcRenderer.send('nudge-taskbar-x', deltaX),
   updateTaskbarX: (newX) => ipcRenderer.send('update-taskbar-x', newX),
   updateFlyoutHeight: (height) => ipcRenderer.send('update-flyout-height', height),
+  updateFlyoutWidth: (width) => ipcRenderer.send('update-flyout-width', width),
   setBgMode: (mode) => ipcRenderer.send('set-bg-mode', mode),
   setTheme: (theme) => ipcRenderer.send('set-theme', theme),
   setSelectedDrive: (drive) => ipcRenderer.send('set-selected-drive', drive),
@@ -43,7 +44,7 @@ contextBridge.exposeInMainWorld('api', {
   copyToClipboard: (text) => ipcRenderer.send('copy-to-clipboard', text),
   setRefreshRate: (rate) => ipcRenderer.send('set-refresh-rate', rate),
   setModules: (modules) => ipcRenderer.send('set-modules', modules),
-  setTaskbarStrip: (enabled) => ipcRenderer.send('set-taskbar-strip', !!enabled),
+  setModuleOrder: (order) => ipcRenderer.send('set-module-order', order),
   onStripModeChanged: (callback) => {
     ipcRenderer.on('strip-mode-changed', (event, enabled) => callback(!!enabled));
   },

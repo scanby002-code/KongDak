@@ -104,11 +104,14 @@ function renderDrivePicker() {
     item.className = `drive-item ${isAct ? 'active' : ''}`;
     let detailHtml;
     if (d.ok === false) {
-      const hint = d.isNetwork ? '네트워크 (선택 시 조회)' : '연결 안 됨 (-- GB)';
+      const hint = d.isNetwork
+        ? (typeof window.t === 'function' ? window.t('diskNetworkHint') : '네트워크 (선택 시 조회)')
+        : (typeof window.t === 'function' ? window.t('diskDisconnectedHint') : '연결 안 됨 (-- GB)');
       detailHtml = `<span style="opacity:0.7;">${hint}</span>`;
     } else {
       const freePct = Math.max(0, 100 - d.usePercent);
-      detailHtml = `<span>${d.usedGB} / ${d.sizeGB} GB <small style="opacity:0.8;">(${freePct}% 여유)</small></span>`;
+      const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
+      detailHtml = `<span>${d.usedGB} / ${d.sizeGB} GB <span style="font-size:var(--fs-sm); opacity:0.8;">(${freePct}% ${isEn ? 'free' : '여유'})</span></span>`;
     }
     item.innerHTML = `
       <span><strong>${d.mount}</strong> (${d.type || 'NTFS'})</span>
@@ -177,13 +180,22 @@ function formatBytes(bytes) {
   return `${val} ${units[i] || 'B/s'}`;
 }
 
-// Helper: Set SVG ring progress (0 to 100)
-const RING_CIRCUMFERENCE = 56.55; // 2 * PI * 9
+// Helper: Set SVG ring progress (0 to 100) for r=8 circle
+const RING_CIRCUMFERENCE = 2 * Math.PI * 8; // 50.2655
 function setRingProgress(element, percent) {
   if (!element) return;
-  const clamped = Math.max(0, Math.min(100, percent));
-  const offset = RING_CIRCUMFERENCE - (clamped / 100) * RING_CIRCUMFERENCE;
-  element.style.strokeDashoffset = offset;
+  const num = Number(percent);
+  const clamped = Number.isFinite(num) ? Math.max(0, Math.min(100, num)) : 0;
+  let offset;
+  if (clamped <= 0) {
+    offset = RING_CIRCUMFERENCE;
+  } else if (clamped >= 100) {
+    offset = 0;
+  } else {
+    const arcLen = Math.max((clamped / 100) * RING_CIRCUMFERENCE, 0.25);
+    offset = Math.max(0, RING_CIRCUMFERENCE - arcLen);
+  }
+  element.style.strokeDashoffset = offset.toFixed(4);
 }
 
 // ==========================================================================
@@ -379,6 +391,75 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+const ROLE_FULL_EN = {
+  '확장 프로그램 (Extension)': 'Browser Extension',
+  '브라우저 내부 UI': 'Browser Internal UI',
+  '웹 페이지 탭 (Web Tab)': 'Web Page Tab',
+  'GPU 그래픽 가속': 'GPU Graphics Acceleration',
+  '네트워크 서비스': 'Network Service',
+  '스토리지 캐시': 'Storage Cache',
+  '오디오 엔진': 'Audio Engine',
+  '유틸리티 보조 프로세스': 'Utility Sub-Process',
+  '오류 보고 핸들러': 'Crashpad Handler',
+  '메인 브라우저 창 (Main Window)': 'Main Browser Window',
+  '에디터 작업창 (Editor UI)': 'Editor Renderer UI',
+  '확장 플러그인 호스트': 'Extension Host',
+  '파일 감시 서비스': 'File Watcher Service',
+  '통합 터미널 호스트': 'Integrated Terminal Host',
+  '메인 개발 에디터': 'Main Code Editor',
+  '클로드 대화창 (UI)': 'Claude Chat UI',
+  'Claude 메인 앱': 'Claude Main App',
+  '윈도우 탐색기 / 작업표시줄 (Shell)': 'Windows Explorer / Taskbar (Shell)',
+  'Microsoft Defender 백신': 'Microsoft Defender Antivirus',
+  'Windows 검색 인덱서': 'Windows Search Indexer',
+  '윈도우 시작 메뉴 호스트': 'Windows Start Menu Host',
+  '작업 관리자': 'Task Manager',
+  '응용 프로그램': 'Application'
+};
+
+const PROTECT_REASON_EN = {
+  '윈도우 OS 커널 및 시스템 하드웨어 인터럽트 관리 프로세스입니다. 강제 종료 시 즉시 블루스크린이 발생하므로 종료할 수 없습니다.':
+    'Windows OS kernel and system hardware interrupt manager. Terminating this causes an immediate BSOD.',
+  '윈도우 탐색기 및 작업표시줄 핵심 셸(Shell)입니다. 강제 종료 시 바탕화면과 작업표시줄이 사라지고 컴퓨터가 먹통이 되므로 안전을 위해 강제 종료가 차단되었습니다.':
+    'Core Windows Explorer & Taskbar Shell. Termination is blocked to prevent losing the desktop and taskbar.',
+  '바탕 화면 창 관리자(Desktop Window Manager)입니다. 모든 그래픽 합성 및 화면 렌더링을 총괄하므로 종료 시 화면 블랙아웃이 발생하여 보호됩니다.':
+    'Desktop Window Manager (DWM). Manages all desktop compositing and rendering; protected against screen blackout.',
+  '클라이언트-서버 런타임 하위 시스템(CSRSS)입니다. 윈도우 필수 서브시스템으로 종료 시 즉시 블루스크린(BSOD)이 발생합니다.':
+    'Client/Server Runtime Subsystem (CSRSS). Essential Windows subsystem; terminating causes an immediate BSOD.',
+  '윈도우 세션 관리자(SMSS) 시스템 프로세스입니다. 종료 시 즉각적인 시스템 정지(BSOD)가 발생합니다.':
+    'Windows Session Manager Subsystem (SMSS). Terminating causes an immediate system crash (BSOD).',
+  '윈도우 서비스 제어 관리자(Services)입니다. 백그라운드 필수 시스템 서비스 전체를 총괄하므로 종료할 수 없습니다.':
+    'Windows Service Control Manager (SCM). Manages all essential background system services and cannot be terminated.',
+  '로컬 보안 인증 하위 시스템(LSASS)입니다. 종료 시 윈도우 보안 정책에 의해 강제 자동 재부팅이 실행됩니다.':
+    'Local Security Authority Subsystem Service (LSASS). Terminating triggers a forced system reboot.',
+  '윈도우 시작 초기화 프로세스(WinInit)입니다. 윈도우 핵심 서비스의 상위 프로세스로 강제 종료가 차단되었습니다.':
+    'Windows Start-Up Application (WinInit). Parent process of core Windows services; termination is blocked.',
+  '윈도우 사용자 로그온 프로세스(WinLogon)입니다. 종료 시 사용자 세션이 강제 종료되거나 블루스크린이 발생합니다.':
+    'Windows Logon Application (WinLogon). Terminating ends the user session or causes a BSOD.',
+  '윈도우 서비스 호스트(svchost)입니다. RPC, DCOM, 오디오, 네트워크 등 OS 필수 서비스가 상주하여 보호됩니다.':
+    'Windows Service Host (svchost). Hosts critical OS services such as RPC, DCOM, Audio, and Networking.',
+  '셸 인프라 호스트(Shell Infrastructure Host)입니다. 작업표시줄 UI와 시작 메뉴 작동에 필수적입니다.':
+    'Shell Infrastructure Host. Essential for taskbar UI and Start menu operation.',
+  '윈도우 작업 호스트(Task Host)입니다. OS 주요 이벤트와 백그라운드 태스크를 총괄합니다.':
+    'Windows Task Host. Manages core OS events and background tasks.',
+  '유저 모드 폰트 드라이버 호스트입니다. 종료 시 글꼴 렌더링 락이 걸립니다.':
+    'User-Mode Font Driver Host. Terminating locks system font rendering.',
+  '현재 구동 중인 콩닥 (KongDak) 모니터링 본체입니다. 종료를 원하시면 트레이 아이콘 우클릭 후 [종료]를 선택하세요.':
+    'Active KongDak monitoring process. To exit, right-click the tray icon and choose Exit.',
+  '시스템 필수 프로세스는 안전을 위해 강제 종료할 수 없습니다.':
+    'Critical OS process. Termination is blocked for system safety.'
+};
+
+function translateRole(role, isEn) {
+  if (!role || !isEn) return role || '';
+  return ROLE_FULL_EN[role] || role;
+}
+
+function translateProtectReason(reason, isEn) {
+  if (!reason || !isEn) return reason || '';
+  return PROTECT_REASON_EN[reason] || reason;
+}
+
 function buildProcTooltipHtml(proc) {
   if (!proc) return '';
   const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
@@ -386,14 +467,15 @@ function buildProcTooltipHtml(proc) {
   // Role tag
   let roleTagHtml = '';
   if (proc.role) {
-    roleTagHtml = `<span class="ptip-role-tag">${escapeHtml(proc.role)}</span>`;
+    roleTagHtml = `<span class="ptip-role-tag">${escapeHtml(translateRole(proc.role, isEn))}</span>`;
   }
 
   // Safety / Protection Banner
   let bannerHtml = '';
   if (proc.isProtected) {
     const bannerTitle = isEn ? 'Protected System Core' : '보호된 시스템 핵심 프로세스';
-    const reasonText = proc.protectReason || (isEn ? 'Critical OS process. Termination blocked.' : '윈도우 구동에 필수적인 프로세스로 안전을 위해 강제 종료가 차단되었습니다.');
+    const rawReason = proc.protectReason || (isEn ? 'Critical OS process. Termination blocked.' : '윈도우 구동에 필수적인 프로세스로 안전을 위해 강제 종료가 차단되었습니다.');
+    const reasonText = translateProtectReason(rawReason, isEn);
     bannerHtml = `
       <div class="ptip-banner ptip-banner-protected">
         <span class="ptip-banner-icon">🛡️</span>
@@ -437,8 +519,9 @@ function buildProcTooltipHtml(proc) {
     const sectionTitle = isEn ? `📑 Detected Browser Tabs (${resolvedOpenTabs.length}):` : `📑 감지된 브라우저 탭 (${resolvedOpenTabs.length}개):`;
     const maxTabsToShow = 6;
     const tabItems = resolvedOpenTabs.slice(0, maxTabsToShow).map((tabTitle, idx) => {
+      const displayTab = translateTabTitle(tabTitle);
       let icon = '📄';
-      const lowTitle = (tabTitle || '').toLowerCase();
+      const lowTitle = (displayTab || '').toLowerCase();
       if (lowTitle.includes('youtube')) icon = '📺';
       else if (lowTitle.includes('google')) icon = '🔍';
       else if (lowTitle.includes('naver')) icon = '🟢';
@@ -447,14 +530,15 @@ function buildProcTooltipHtml(proc) {
       return `
         <div class="ptip-tab-item">
           <span class="ptip-tab-num">${idx + 1}.</span>
-          <span style="font-size:10px; margin-right:3px;">${icon}</span>
-          <span class="ptip-tab-text" title="${escapeHtml(tabTitle)}">${escapeHtml(tabTitle)}</span>
+          <span style="font-size:var(--fs-sm); margin-right:3px;">${icon}</span>
+          <span class="ptip-tab-text" title="${escapeHtml(displayTab)}">${escapeHtml(displayTab)}</span>
         </div>
       `;
     }).join('');
 
-    const extraNote = resolvedOpenTabs.length > maxTabsToShow
-      ? `<div style="font-size:9px; color:#64748b; margin-top:2px;">+ ${resolvedOpenTabs.length - maxTabsToShow}개 탭 추가 실행 중</div>`
+    const extraCount = resolvedOpenTabs.length - maxTabsToShow;
+    const extraNote = extraCount > 0
+      ? `<div style="font-size:var(--fs-sm); color:#64748b; margin-top:2px;">${isEn ? `+ ${extraCount} more ${extraCount === 1 ? 'tab' : 'tabs'} running` : `+ ${extraCount}개 탭 추가 실행 중`}</div>`
       : '';
 
     tabsSectionHtml = `
@@ -466,12 +550,13 @@ function buildProcTooltipHtml(proc) {
     `;
   } else if (proc.tabTitle) {
     const sectionTitle = isEn ? '📑 Active Tab Title:' : '📑 활성 탭 제목:';
+    const displayTab = translateTabTitle(proc.tabTitle);
     tabsSectionHtml = `
       <div class="ptip-tabs-section">
         <div class="ptip-tabs-title">${sectionTitle}</div>
         <div class="ptip-tab-item">
-          <span style="font-size:10px; margin-right:3px;">📄</span>
-          <span class="ptip-tab-text" title="${escapeHtml(proc.tabTitle)}">${escapeHtml(proc.tabTitle)}</span>
+          <span style="font-size:var(--fs-sm); margin-right:3px;">📄</span>
+          <span class="ptip-tab-text" title="${escapeHtml(displayTab)}">${escapeHtml(displayTab)}</span>
         </div>
       </div>
     `;
@@ -542,6 +627,64 @@ function hideProcTooltip() {
   }, 120);
 }
 
+const ROLE_SHORT_EN = {
+  '확장': 'Ext',
+  '내부UI': 'UI',
+  '탭': 'Tab',
+  'GPU': 'GPU',
+  '네트워크': 'Network',
+  '스토리지': 'Storage',
+  '오디오': 'Audio',
+  '보조': 'Helper',
+  '오류': 'Crash',
+  '메인': 'Main',
+  '화면': 'UI',
+  '플러그인': 'Plugin',
+  '감시': 'Watch',
+  '터미널': 'Term',
+  '대화창': 'Chat',
+  '탐색기': 'Explorer',
+  '보안': 'Security',
+  '검색': 'Search',
+  '시작': 'Start',
+  '관리': 'TaskMgr'
+};
+
+function translateRoleShort(roleShort) {
+  if (!roleShort) return '';
+  const lang = typeof window.getCurrentLang === 'function' ? window.getCurrentLang() : 'ko';
+  if (lang !== 'en') return roleShort;
+  return ROLE_SHORT_EN[roleShort] || roleShort;
+}
+
+const SERVICE_NAME_EN = {
+  '넷플릭스': 'Netflix',
+  '유튜브': 'YouTube',
+  '네이버': 'Naver',
+  '구글': 'Google',
+  '카카오톡': 'KakaoTalk',
+  '쿠팡': 'Coupang',
+  '티빙': 'TVING',
+  '웨이브': 'Wavve',
+  '디즈니+': 'Disney+'
+};
+
+function translateTabTitle(title) {
+  if (!title) return '';
+  const lang = typeof window.getCurrentLang === 'function' ? window.getCurrentLang() : 'ko';
+  if (lang !== 'en') return title;
+  let result = typeof window.translateBrowserTabStatus === 'function'
+    ? window.translateBrowserTabStatus(title)
+    : title;
+  for (const [koName, enName] of Object.entries(SERVICE_NAME_EN)) {
+    if (result === koName) return enName;
+    if (result.startsWith(koName + ' ') || result.startsWith(koName + ' -') || result.startsWith(koName + ':')) {
+      return enName + result.slice(koName.length);
+    }
+  }
+  return result;
+}
+
 // Render the 10 rows with in-place stability & protection badges
 function renderProcessListTable() {
   procListTbody.innerHTML = '';
@@ -555,12 +698,14 @@ function renderProcessListTable() {
     let badgeHtml = '';
     if (proc.roleShort) {
       const badgeClass = proc.roleShort === '탭' ? 'badge-tab' : (proc.roleShort === 'GPU' ? 'badge-gpu' : '');
-      badgeHtml = `<span class="proc-role-badge ${badgeClass}">${escapeHtml(proc.roleShort)}</span>`;
+      const roleDisplay = translateRoleShort(proc.roleShort);
+      badgeHtml = `<span class="proc-role-badge ${badgeClass}">${escapeHtml(roleDisplay)}</span>`;
     }
 
     let tabPreviewHtml = '';
     if (proc.tabTitle) {
-      tabPreviewHtml = `<span class="proc-tab-preview">${escapeHtml(proc.tabTitle)}</span>`;
+      const tabDisplay = translateTabTitle(proc.tabTitle);
+      tabPreviewHtml = `<span class="proc-tab-preview">${escapeHtml(tabDisplay)}</span>`;
     }
 
     const isProtected = !!proc.isProtected;
@@ -645,7 +790,9 @@ function renderProcessListTable() {
     });
   });
 
-  if (typeof fitFlyoutHeight === 'function') {
+  if (typeof scheduleFitFlyoutHeight === 'function') {
+    scheduleFitFlyoutHeight();
+  } else if (typeof fitFlyoutHeight === 'function') {
     fitFlyoutHeight();
   }
 }
@@ -698,14 +845,19 @@ function handleIncomingProcesses(newList) {
 
         const nameCell = row.querySelector('.proc-name');
         if (nameCell) {
+          const roleBadge = nameCell.querySelector('.proc-role-badge');
+          if (roleBadge && p.roleShort) {
+            roleBadge.textContent = translateRoleShort(p.roleShort);
+          }
           let prev = nameCell.querySelector('.proc-tab-preview');
           if (p.tabTitle) {
+            const tabDisplay = translateTabTitle(p.tabTitle);
             if (prev) {
-              prev.textContent = p.tabTitle;
+              prev.textContent = tabDisplay;
             } else {
               const span = document.createElement('span');
               span.className = 'proc-tab-preview';
-              span.textContent = p.tabTitle;
+              span.textContent = tabDisplay;
               nameCell.appendChild(span);
             }
           } else if (prev) {
@@ -731,6 +883,28 @@ function handleIncomingProcesses(newList) {
   if (needsRerender) {
     renderProcessListTable();
   }
+}
+
+function getDiskUsageColor(pct) {
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  let r, g, b;
+  if (p <= 60) {
+    r = 139; g = 212; b = 80; // #8BD450
+  } else if (p <= 80) {
+    const t = (p - 60) / 20.0;
+    r = Math.round(139 + (255 - 139) * t);
+    g = Math.round(212 + (159 - 212) * t);
+    b = Math.round(80 + (26 - 80) * t);
+  } else if (p <= 95) {
+    const t = (p - 80) / 15.0;
+    r = 255;
+    g = Math.round(159 + (59 - 159) * t);
+    b = Math.round(26 + (48 - 26) * t);
+  } else {
+    r = 255; g = 59; b = 48; // #FF3B30
+  }
+  const toHex = (n) => n.toString(16).padStart(2, '0').toUpperCase();
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }
 
 // ==========================================================================
@@ -812,9 +986,9 @@ if (window.api) {
     barRam.style.width = `${ramPercent}%`;
     const freeRAM = data.mem.freeGB || (parseFloat(data.mem.totalGB) - parseFloat(data.mem.usedGB)).toFixed(1);
     if (typeof window.t === 'function') {
-      cardRamSub.textContent = window.t('ramSub', { pct: ramPercent, free: freeRAM, total: data.mem.totalGB });
       const cardRamNameEl = document.getElementById('card-ram-name');
       if (cardRamNameEl) cardRamNameEl.textContent = window.t('ramCardName', { total: data.mem.totalGB });
+      cardRamSub.textContent = window.t('ramSubFormat', { pct: ramPercent, free: freeRAM, total: data.mem.totalGB });
     } else {
       cardRamSub.textContent = `${ramPercent}% 점유 중 (${freeRAM} GB 여유 / ${data.mem.totalGB} GB 사용 가능)`;
     }
@@ -835,7 +1009,10 @@ if (window.api) {
         cardNetIp.setAttribute('data-ip', data.netInfo.ip4 || '127.0.0.1');
       }
       if (cardNetIface) {
-        cardNetIface.textContent = `어댑터: ${data.netInfo.iface || '이더넷'} · DNS (1.1.1.1) 기준`;
+        const ifaceName = data.netInfo.iface || 'Ethernet';
+        cardNetIface.textContent = typeof window.t === 'function'
+          ? window.t('netIfaceFormat', { iface: ifaceName })
+          : `어댑터: ${data.netInfo.iface || '이더넷'} · DNS (1.1.1.1) 기준`;
       }
     }
 
@@ -916,10 +1093,18 @@ if (window.api) {
       if (data.disk.ok === false) {
         cardDiskVal.textContent = '-- / -- GB';
         barDisk.style.width = '0%';
-        cardDiskSub.textContent = data.disk.isNetwork ? '네트워크 (선택 시 조회)' : '연결 상태: --';
+        barDisk.style.removeProperty('background');
+        cardDiskSub.textContent = data.disk.isNetwork
+          ? (typeof window.t === 'function' ? window.t('diskNetworkHint') : '네트워크 (선택 시 조회)')
+          : (typeof window.t === 'function' ? window.t('diskStatusDisconnected') : '연결 상태: --');
       } else {
+        const diskExactPct = (Number(data.disk.sizeGB) > 0 && Number.isFinite(Number(data.disk.usedGB)))
+          ? Math.max(0, Math.min(100, (Number(data.disk.usedGB) / Number(data.disk.sizeGB)) * 100))
+          : (Number.isFinite(Number(data.disk.usePercent)) ? Math.max(0, Math.min(100, Number(data.disk.usePercent))) : 0);
+        const diskColor = getDiskUsageColor(diskExactPct);
         cardDiskVal.textContent = `${data.disk.usedGB} GB / ${data.disk.sizeGB} GB`;
-        barDisk.style.width = `${data.disk.usePercent}%`;
+        barDisk.style.width = `${diskExactPct}%`;
+        barDisk.style.background = diskColor;
         cardDiskSub.textContent = typeof window.t === 'function'
           ? window.t('storageSub', { pct: Math.max(0, 100 - data.disk.usePercent) })
           : `${Math.max(0, 100 - data.disk.usePercent)}% 여유 공간`;
@@ -930,7 +1115,19 @@ if (window.api) {
       const pillDiskVal = document.getElementById('pill-disk-val');
       const drvLetter = (data.disk.mount || 'C:').charAt(0).toUpperCase();
       if (pillDiskBadge) pillDiskBadge.textContent = drvLetter;
-      if (pillDiskRing) setRingProgress(pillDiskRing, data.disk.ok === false ? 0 : (data.disk.usePercent || 0));
+      const pillDiskPct = data.disk.ok === false ? 0 : (
+        (Number(data.disk.sizeGB) > 0 && Number.isFinite(Number(data.disk.usedGB)))
+          ? Math.max(0, Math.min(100, (Number(data.disk.usedGB) / Number(data.disk.sizeGB)) * 100))
+          : (data.disk.usePercent || 0)
+      );
+      if (pillDiskRing) {
+        setRingProgress(pillDiskRing, pillDiskPct);
+        if (data.disk.ok === false) {
+          pillDiskRing.style.removeProperty('stroke');
+        } else {
+          pillDiskRing.style.setProperty('stroke', getDiskUsageColor(pillDiskPct), 'important');
+        }
+      }
       if (pillDiskVal) pillDiskVal.textContent = data.disk.ok === false ? `${drvLetter}: --` : `${data.disk.usedGB}/${data.disk.sizeGB}G`;
     }
 
@@ -962,7 +1159,9 @@ if (window.api) {
         cardDiskSpeed.innerHTML = `<span style="color:#34d399;">R</span> ${readFmt} · <span style="color:#60a5fa;">W</span> ${writeFmt}`;
       }
       if (cardDiskSpeedDetail) {
-        cardDiskSpeedDetail.innerHTML = `읽기 <span style="color:var(--text-main);font-weight:600;">${readFmt}</span> · 쓰기 <span style="color:var(--text-main);font-weight:600;">${writeFmt}</span>`;
+        cardDiskSpeedDetail.innerHTML = typeof window.t === 'function'
+          ? window.t('diskSpeedDetailFormat', { r: readFmt, w: writeFmt })
+          : `읽기 <span style="color:var(--text-main);font-weight:600;">${readFmt}</span> · 쓰기 <span style="color:var(--text-main);font-weight:600;">${writeFmt}</span>`;
       }
     }
 
@@ -997,11 +1196,106 @@ if (window.api) {
 // Interaction & UI Controls
 // ==========================================================================
 
-// Background Appearance (Dark / Light / System) & Accent Theme Management
+// Background Appearance (Dark / Light / System), Font Size & Accent Theme Management
 let currentTheme = 'cyber-neon';
 let currentBgMode = 'dark'; // 'dark' | 'light' | 'system'
 const mqlSystemDark = window.matchMedia('(prefers-color-scheme: dark)');
-const bgModeBtns = document.querySelectorAll('.bg-mode-btn');
+const bgModeBtns = document.querySelectorAll('#bg-mode-switcher .bg-mode-btn');
+
+const FONT_SIZE_WIDTHS = {
+  normal: 480,
+  large: 540
+};
+let currentFontSize = 'normal';
+let lastKnownWorkAreaWidth = window.screen.availWidth || 1920;
+const fontSizeBtns = document.querySelectorAll('#font-size-switcher .font-size-btn');
+
+const isDebugFlyout = (() => {
+  try {
+    return new URLSearchParams(window.location.search).get('debugFlyout') === '1' || window.__DEBUG_FLYOUT__ === true;
+  } catch {
+    return false;
+  }
+})();
+
+let flyoutFitRafId = 0;
+let flyoutChartsNeedRedraw = false;
+let flyoutFitConsecutiveCount = 0;
+let flyoutFitLastBurstTs = 0;
+const FLYOUT_FIT_MAX_BURST = 8;
+
+function scheduleFitFlyoutHeight(withCharts = false) {
+  if (withCharts) flyoutChartsNeedRedraw = true;
+  if (flyoutFitRafId) return;
+  flyoutFitRafId = requestAnimationFrame(() => {
+    flyoutFitRafId = 0;
+    const redrawCharts = flyoutChartsNeedRedraw;
+    flyoutChartsNeedRedraw = false;
+    updateModuleStripFit();
+    fitFlyoutHeight();
+    if (redrawCharts) updateCharts();
+  });
+}
+
+function updateModuleStripFit() {
+  const strip = document.querySelector('.module-control-strip');
+  if (!strip || !isFlyoutOpen) return;
+
+  const hadTight = strip.classList.contains('tight');
+  const hadWrap = strip.classList.contains('allow-wrap');
+  strip.classList.remove('tight', 'allow-wrap');
+
+  let needTight = false;
+  let needWrap = false;
+  if (strip.scrollWidth > strip.clientWidth + 1) {
+    needTight = true;
+    strip.classList.add('tight');
+    if (strip.scrollWidth > strip.clientWidth + 1) {
+      needWrap = true;
+      strip.classList.add('allow-wrap');
+    }
+  }
+
+  // Avoid extra style invalidation cycles unless final classes actually changed
+  if (needTight === hadTight && needWrap === hadWrap) return;
+}
+
+function applyFontSizeUI(size, notifyMain = false) {
+  flyoutFitConsecutiveCount = 0;
+  let normalized = size;
+  if (normalized === 'small') normalized = 'large';
+  const validSize = Object.prototype.hasOwnProperty.call(FONT_SIZE_WIDTHS, normalized) ? normalized : 'normal';
+  currentFontSize = validSize;
+  localStorage.setItem('wstat_font_size', validSize);
+
+  if (validSize === 'normal') {
+    document.documentElement.removeAttribute('data-fontsize');
+  } else {
+    document.documentElement.setAttribute('data-fontsize', validSize);
+  }
+
+  fontSizeBtns.forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.size === validSize);
+  });
+
+  if (notifyMain && window.api && window.api.updateFlyoutWidth) {
+    const availW = lastKnownWorkAreaWidth || window.screen.availWidth || 1920;
+    const targetWidth = Math.min(FONT_SIZE_WIDTHS[validSize], Math.max(440, availW - 16));
+    window.api.updateFlyoutWidth(targetWidth);
+  }
+
+  scheduleFitFlyoutHeight(true);
+}
+
+fontSizeBtns.forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    applyFontSizeUI(btn.dataset.size, true);
+  });
+});
+
+// Initialize font size cleanly before initial flyout measurement
+applyFontSizeUI(localStorage.getItem('wstat_font_size') || 'normal', true);
 
 function updateBodyClasses() {
   let effectiveBg = currentBgMode;
@@ -1009,17 +1303,23 @@ function updateBodyClasses() {
     effectiveBg = mqlSystemDark.matches ? 'dark' : 'light';
   }
 
-  document.body.className = `theme-${currentTheme} mode-taskbar bg-${effectiveBg}`;
+  Array.from(document.body.classList).forEach((cls) => {
+    if (cls.startsWith('theme-') || cls.startsWith('mode-') || cls.startsWith('bg-')) {
+      document.body.classList.remove(cls);
+    }
+  });
+  document.body.classList.add(`theme-${currentTheme}`, 'mode-taskbar', `bg-${effectiveBg}`);
 
   bgModeBtns.forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.bg === currentBgMode);
   });
 
-  setTimeout(updateCharts, 30);
+  scheduleFitFlyoutHeight(true);
 }
 
 function setBgMode(mode) {
   if (!['dark', 'light', 'system'].includes(mode)) return;
+  flyoutFitConsecutiveCount = 0;
   currentBgMode = mode;
   localStorage.setItem('wstat_bg_mode', mode);
   updateBodyClasses();
@@ -1087,7 +1387,8 @@ langBtns.forEach((btn) => {
     const lang = btn.dataset.lang;
     if (typeof applyLanguage === 'function') {
       applyLanguage(lang);
-      setTimeout(fitFlyoutHeight, 30);
+      if (typeof renderProcessListTable === 'function' && displayedProcesses.length > 0) renderProcessListTable();
+      scheduleFitFlyoutHeight(true);
     }
   });
 });
@@ -1096,7 +1397,8 @@ if (window.api && window.api.onSetLangFromMain) {
   window.api.onSetLangFromMain((lang) => {
     if (typeof applyLanguage === 'function') {
       applyLanguage(lang);
-      setTimeout(fitFlyoutHeight, 30);
+      if (typeof renderProcessListTable === 'function' && displayedProcesses.length > 0) renderProcessListTable();
+      scheduleFitFlyoutHeight(true);
     }
   });
 }
@@ -1114,12 +1416,15 @@ let lastReportedHeight = 0;
 let lastKnownWorkAreaHeight = 0;
 let lastKnownScaleFactor = 1;
 
-function applyCompactMode(workAreaHeight, scaleFactor) {
+function applyCompactMode(workAreaHeight, scaleFactor, workAreaWidth) {
   if (workAreaHeight !== undefined && workAreaHeight !== null) {
     lastKnownWorkAreaHeight = workAreaHeight;
   }
   if (scaleFactor !== undefined && scaleFactor !== null) {
     lastKnownScaleFactor = scaleFactor;
+  }
+  if (workAreaWidth !== undefined && workAreaWidth !== null) {
+    lastKnownWorkAreaWidth = workAreaWidth;
   }
 
   const dpr = lastKnownScaleFactor || window.devicePixelRatio || 1;
@@ -1133,32 +1438,150 @@ function applyCompactMode(workAreaHeight, scaleFactor) {
   }
 }
 
+function measureNaturalDrawerHeight(drawer) {
+  const style = window.getComputedStyle(drawer);
+  const padTop = parseFloat(style.paddingTop) || 0;
+  const padBottom = parseFloat(style.paddingBottom) || 0;
+  const borderTop = parseFloat(style.borderTopWidth) || 0;
+  const borderBottom = parseFloat(style.borderBottomWidth) || 0;
+  const gap = parseFloat(style.rowGap) || parseFloat(style.gap) || 0;
+
+  let total = padTop + padBottom + borderTop + borderBottom;
+  let visibleCount = 0;
+
+  for (const child of Array.from(drawer.children)) {
+    const cs = window.getComputedStyle(child);
+    if (cs.display === 'none') continue;
+
+    const mt = parseFloat(cs.marginTop) || 0;
+    const mb = parseFloat(cs.marginBottom) || 0;
+    let ch = 0;
+
+    if (child.classList.contains('processes-section')) {
+      const ps = window.getComputedStyle(child);
+      const pTop = parseFloat(ps.paddingTop) || 0;
+      const pBot = parseFloat(ps.paddingBottom) || 0;
+      const bTop = parseFloat(ps.borderTopWidth) || 0;
+      const bBot = parseFloat(ps.borderBottomWidth) || 0;
+      const pGap = parseFloat(ps.rowGap) || parseFloat(ps.gap) || 0;
+      let innerSum = 0;
+      let innerCount = 0;
+      for (const sub of Array.from(child.children)) {
+        const scs = window.getComputedStyle(sub);
+        if (scs.display === 'none') continue;
+        if (sub.classList.contains('process-table-container')) {
+          const table = sub.querySelector('.proc-table');
+          innerSum += table ? Math.ceil(table.getBoundingClientRect().height) : sub.scrollHeight;
+        } else {
+          innerSum += Math.ceil(sub.getBoundingClientRect().height);
+        }
+        innerCount++;
+      }
+      ch = pTop + pBot + bTop + bBot + innerSum + Math.max(0, innerCount - 1) * pGap;
+    } else {
+      ch = child.getBoundingClientRect().height;
+    }
+
+    total += mt + ch + mb;
+    visibleCount++;
+  }
+
+  if (visibleCount > 1) {
+    total += (visibleCount - 1) * gap;
+  }
+  return Math.ceil(total);
+}
+
 function fitFlyoutHeight() {
   const drawer = document.getElementById('flyout-drawer');
   if (!drawer || !appContainer.classList.contains('flyout-open')) return;
 
-  const summaryFooter = drawer.querySelector('.system-summary-footer');
-  const procSection = drawer.querySelector('.processes-section');
-  const bottomElement = summaryFooter || procSection || drawer;
+  const now = Date.now();
+  if (now - flyoutFitLastBurstTs > 120) {
+    flyoutFitConsecutiveCount = 0;
+  }
+  flyoutFitLastBurstTs = now;
+  if (flyoutFitConsecutiveCount >= FLYOUT_FIT_MAX_BURST) {
+    return;
+  }
 
-  const drawerRect = drawer.getBoundingClientRect();
-  const bottomRect = bottomElement.getBoundingClientRect();
   const style = window.getComputedStyle(drawer);
-  const padBottom = parseFloat(style.paddingBottom) || 6;
   const isStrip = document.body.classList.contains('strip-mode');
   const mb = isStrip ? 0 : (parseFloat(style.marginBottom) || 10);
   const barOffset = isStrip ? 0 : 40; // 40px is PILL_HEIGHT
-  const exactDrawerHeight = Math.ceil(bottomRect.bottom - drawerRect.top + padBottom);
-  const totalWindowHeight = exactDrawerHeight + Math.round(mb) + barOffset;
+
+  // Measure natural content height independent of current stretched viewport height
+  const neededDrawerHeight = measureNaturalDrawerHeight(drawer);
+
+  const workAvailH = lastKnownWorkAreaHeight || window.screen.availHeight || 900;
+  const maxAllowedHeight = Math.max(350, Math.min(1300, workAvailH - 20));
+  const rawTotalHeight = neededDrawerHeight + Math.round(mb) + barOffset;
+  const totalWindowHeight = Math.max(350, Math.min(rawTotalHeight, maxAllowedHeight));
+
+  if (isDebugFlyout) {
+    const procContainer = drawer.querySelector('.process-table-container');
+    const entry = {
+      ts: now,
+      fontSize: currentFontSize,
+      bgMode: currentBgMode,
+      bodyCls: document.body.className,
+      winW: window.innerWidth,
+      winH: window.innerHeight,
+      drawerScrollH: drawer.scrollHeight,
+      drawerClientH: drawer.clientHeight,
+      procScrollH: procContainer ? procContainer.scrollHeight : 0,
+      procClientH: procContainer ? procContainer.clientHeight : 0,
+      neededDrawerHeight,
+      maxAllowedHeight,
+      totalWindowHeight
+    };
+    window.__flyoutDebugLogs = window.__flyoutDebugLogs || [];
+    window.__flyoutDebugLogs.push(entry);
+    if (window.__flyoutDebugLogs.length > 200) window.__flyoutDebugLogs.shift();
+    console.log('[FLYOUT_DEBUG]', JSON.stringify(entry));
+  }
 
   if (totalWindowHeight >= 350 && totalWindowHeight <= 1300) {
-    if (Math.abs(lastReportedHeight - totalWindowHeight) >= 2) {
+    if (Math.abs(lastReportedHeight - totalWindowHeight) >= 1) {
+      flyoutFitConsecutiveCount++;
       lastReportedHeight = totalWindowHeight;
       if (window.api && window.api.updateFlyoutHeight) {
         window.api.updateFlyoutHeight(totalWindowHeight);
       }
+    } else {
+      flyoutFitConsecutiveCount = 0;
     }
   }
+}
+
+// Observe layout resizes on drawer & process table and coalesce fit updates via rAF
+if (typeof ResizeObserver !== 'undefined') {
+  const flyoutResizeObserver = new ResizeObserver(() => {
+    if (isFlyoutOpen) {
+      scheduleFitFlyoutHeight();
+    }
+  });
+  const drawerEl = document.getElementById('flyout-drawer');
+  if (drawerEl) flyoutResizeObserver.observe(drawerEl);
+  const stripEl = document.querySelector('.module-control-strip');
+  if (stripEl) flyoutResizeObserver.observe(stripEl);
+  if (procListTbody && procListTbody.parentElement) {
+    flyoutResizeObserver.observe(procListTbody.parentElement);
+  }
+}
+
+window.addEventListener('resize', () => {
+  if (isFlyoutOpen) {
+    scheduleFitFlyoutHeight(true);
+  }
+});
+
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(() => {
+    if (isFlyoutOpen) {
+      scheduleFitFlyoutHeight(true);
+    }
+  });
 }
 
 // Toggle Flyout
@@ -1171,10 +1594,8 @@ function toggleFlyout(forcedState) {
   if (isFlyoutOpen) {
     applyCompactMode();
     appContainer.classList.add('flyout-open');
-    setTimeout(() => {
-      fitFlyoutHeight();
-      updateCharts();
-    }, 40);
+    applyFontSizeUI(currentFontSize, true);
+    scheduleFitFlyoutHeight(true);
   } else {
     appContainer.classList.remove('flyout-open');
     hideProcTooltip();
@@ -1193,7 +1614,7 @@ if (window.api && window.api.onToggleFlyoutState) {
       if (payload.stripMode !== undefined) {
         applyStripModeUI(!!payload.stripMode);
       }
-      applyCompactMode(payload.workAreaHeight, payload.scaleFactor);
+      applyCompactMode(payload.workAreaHeight, payload.scaleFactor, payload.workAreaWidth);
     }
     toggleFlyout(openState);
   });
@@ -1275,40 +1696,24 @@ if (window.api) {
           }
         });
       }
+      applyModuleOrder(cfg.moduleOrder, false);
       if (cfg.refreshRate) {
         const refreshPills = document.querySelectorAll('#refresh-rate-toggles .range-pill');
         refreshPills.forEach(p => {
           p.classList.toggle('active', parseInt(p.getAttribute('data-rate'), 10) === cfg.refreshRate);
         });
       }
-      applyStripModeUI(!!cfg.taskbarStrip);
+      applyStripModeUI(cfg.taskbarStrip !== false);
     }
   });
 }
 
 function applyStripModeUI(enabled) {
   document.body.classList.toggle('strip-mode', !!enabled);
-  const stripPills = document.querySelectorAll('#taskbar-strip-toggles .range-pill');
-  stripPills.forEach(p => {
-    const val = p.getAttribute('data-strip') === 'true';
-    p.classList.toggle('active', val === !!enabled);
-  });
-  if (typeof fitFlyoutHeight === 'function') {
-    setTimeout(fitFlyoutHeight, 30);
+  if (typeof scheduleFitFlyoutHeight === 'function') {
+    scheduleFitFlyoutHeight(true);
   }
 }
-
-const stripModePills = document.querySelectorAll('#taskbar-strip-toggles .range-pill');
-stripModePills.forEach(pill => {
-  pill.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const enabled = pill.getAttribute('data-strip') === 'true';
-    applyStripModeUI(enabled);
-    if (window.api && window.api.setTaskbarStrip) {
-      window.api.setTaskbarStrip(enabled);
-    }
-  });
-});
 
 if (window.api && window.api.onStripModeChanged) {
   window.api.onStripModeChanged((enabled) => {
@@ -1328,7 +1733,7 @@ if (cardNetIp) {
       window.api.copyToClipboard(ip);
     }
     cardNetIp.setAttribute('data-copied', 'true');
-    cardNetIp.textContent = '✓ 복사 완료!';
+    cardNetIp.textContent = typeof window.t === 'function' ? window.t('netIpCopied') : '✓ 복사 완료!';
     cardNetIp.style.borderColor = '#10b981';
     cardNetIp.style.color = '#10b981';
     setTimeout(() => {
@@ -1340,6 +1745,8 @@ if (cardNetIp) {
   });
 }
 
+const DEFAULT_MODULE_ORDER = ['cpu', 'gpu', 'ram', 'net', 'weather', 'disk'];
+const moduleTogglesEl = document.getElementById('module-toggles');
 const modulePills = document.querySelectorAll('#module-toggles .mod-pill');
 const chipMap = {
   cpu: document.getElementById('chip-cpu'),
@@ -1350,6 +1757,60 @@ const chipMap = {
   disk: document.getElementById('chip-disk')
 };
 
+function normalizeModuleOrderList(order) {
+  const valid = new Set(DEFAULT_MODULE_ORDER);
+  const out = [];
+  if (Array.isArray(order)) {
+    for (const raw of order) {
+      const k = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+      if (valid.has(k) && !out.includes(k)) out.push(k);
+    }
+  }
+  for (const k of DEFAULT_MODULE_ORDER) {
+    if (!out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
+function getCurrentModuleOrder() {
+  if (!moduleTogglesEl) return [...DEFAULT_MODULE_ORDER];
+  return Array.from(moduleTogglesEl.querySelectorAll('.mod-item'))
+    .map(el => el.getAttribute('data-mod'))
+    .filter(Boolean);
+}
+
+function updateModuleMoveButtons() {
+  if (!moduleTogglesEl) return;
+  const items = Array.from(moduleTogglesEl.querySelectorAll('.mod-item'));
+  items.forEach((item, idx) => {
+    const prevBtn = item.querySelector('.mod-move-btn[data-dir="-1"]');
+    const nextBtn = item.querySelector('.mod-move-btn[data-dir="1"]');
+    if (prevBtn) prevBtn.disabled = (idx === 0);
+    if (nextBtn) nextBtn.disabled = (idx === items.length - 1);
+  });
+}
+
+function applyModuleOrder(order, notifyMain = false) {
+  const norm = normalizeModuleOrderList(order);
+  if (moduleTogglesEl) {
+    norm.forEach(mod => {
+      const item = moduleTogglesEl.querySelector(`.mod-item[data-mod="${mod}"]`);
+      if (item) moduleTogglesEl.appendChild(item);
+    });
+    updateModuleMoveButtons();
+  }
+  const barChipsEl = document.getElementById('chips-container');
+  if (barChipsEl) {
+    norm.forEach(mod => {
+      const chip = chipMap[mod];
+      if (chip) barChipsEl.appendChild(chip);
+    });
+  }
+  if (notifyMain && window.api && window.api.setModuleOrder) {
+    window.api.setModuleOrder(norm);
+  }
+}
+
 function applyModuleVisibility(mod, isVisible) {
   const chip = chipMap[mod];
   if (chip) {
@@ -1357,23 +1818,95 @@ function applyModuleVisibility(mod, isVisible) {
   }
 }
 
-modulePills.forEach(pill => {
-  pill.addEventListener('click', (e) => {
-    e.stopPropagation();
-    pill.classList.toggle('active');
-    const mod = pill.getAttribute('data-mod');
-    const isVisible = pill.classList.contains('active');
-    applyModuleVisibility(mod, isVisible);
+let suppressModulePillClickUntil = 0;
 
-    const currentModules = {};
-    modulePills.forEach(p => {
-      currentModules[p.getAttribute('data-mod')] = p.classList.contains('active');
+if (moduleTogglesEl) {
+  moduleTogglesEl.querySelectorAll('.mod-move-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const item = btn.closest('.mod-item');
+      if (!item) return;
+      const dir = parseInt(btn.getAttribute('data-dir'), 10);
+      if (dir === -1 && item.previousElementSibling) {
+        moduleTogglesEl.insertBefore(item, item.previousElementSibling);
+        applyModuleOrder(getCurrentModuleOrder(), true);
+      } else if (dir === 1 && item.nextElementSibling) {
+        moduleTogglesEl.insertBefore(item.nextElementSibling, item);
+        applyModuleOrder(getCurrentModuleOrder(), true);
+      }
     });
-    if (window.api && window.api.setModules) {
-      window.api.setModules(currentModules);
-    }
   });
-});
+
+  modulePills.forEach(pill => {
+    pill.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const item = pill.closest('.mod-item');
+      if (!item) return;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let dragging = false;
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!dragging && Math.hypot(dx, dy) >= 4) {
+          dragging = true;
+          item.classList.add('mod-dragging');
+        }
+        if (!dragging) return;
+        const siblings = Array.from(moduleTogglesEl.querySelectorAll('.mod-item'));
+        for (const sib of siblings) {
+          if (sib === item) continue;
+          const r = sib.getBoundingClientRect();
+          const midX = r.left + r.width / 2;
+          const itemIdx = siblings.indexOf(item);
+          const sibIdx = siblings.indexOf(sib);
+          if (itemIdx < sibIdx && ev.clientX > midX) {
+            moduleTogglesEl.insertBefore(sib, item);
+            break;
+          } else if (itemIdx > sibIdx && ev.clientX < midX) {
+            moduleTogglesEl.insertBefore(item, sib);
+            break;
+          }
+        }
+      };
+
+      const onEnd = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
+        if (dragging) {
+          item.classList.remove('mod-dragging');
+          suppressModulePillClickUntil = Date.now() + 120;
+          applyModuleOrder(getCurrentModuleOrder(), true);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+    });
+
+    pill.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (Date.now() < suppressModulePillClickUntil) return;
+      pill.classList.toggle('active');
+      const mod = pill.getAttribute('data-mod');
+      const isVisible = pill.classList.contains('active');
+      applyModuleVisibility(mod, isVisible);
+
+      const currentModules = {};
+      modulePills.forEach(p => {
+        currentModules[p.getAttribute('data-mod')] = p.classList.contains('active');
+      });
+      if (window.api && window.api.setModules) {
+        window.api.setModules(currentModules);
+      }
+    });
+  });
+
+  updateModuleMoveButtons();
+}
 
 const refreshPills = document.querySelectorAll('#refresh-rate-toggles .range-pill');
 refreshPills.forEach(pill => {

@@ -132,6 +132,30 @@ class FullscreenWatcher
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     public static extern uint GetDriveTypeW(string lpRootPathName);
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr CreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode,
+        IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct STORAGE_DEVICE_NUMBER
+    {
+        public uint DeviceType;
+        public uint DeviceNumber;
+        public uint PartitionNumber;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool DeviceIoControl(IntPtr hDevice, uint dwIoControlCode,
+        IntPtr lpInBuffer, uint nInBufferSize,
+        out STORAGE_DEVICE_NUMBER lpOutBuffer, uint nOutBufferSize,
+        out uint lpBytesReturned, IntPtr lpOverlapped);
+
+    const uint FILE_SHARE_READ = 0x00000001;
+    const uint FILE_SHARE_WRITE = 0x00000002;
+    const uint OPEN_EXISTING = 3;
+    const uint IOCTL_STORAGE_GET_DEVICE_NUMBER = 0x002D1080;
+    const uint FILE_DEVICE_DISK = 0x00000007;
+
     // ==========================================
     // Phase 1 Prototype: Native Taskbar Strip Win32 P/Invokes
     // ==========================================
@@ -769,7 +793,7 @@ class FullscreenWatcher
     static volatile int diskPollTicks = 4; // 4=1000ms (flyout), 8=2000ms (strip only)
     static volatile string pendingDisk = null;
     static uint lastDriveMask = 0;
-    static readonly string[] runKeyTargetNames = new string[] { "PulseDock", "wStat", "wStats", "electron.app.PulseDock" };
+    static readonly string[] runKeyTargetNames = new string[] { "KongDak", "PulseDock", "wStat", "wStats", "electron.app.PulseDock", "electron.app.KongDak" };
 
     static void CleanRunRegistryKeys(bool keepElectronEntry)
     {
@@ -791,7 +815,10 @@ class FullscreenWatcher
                         }
                     }
                     if (!isTarget) continue;
-                    if (keepElectronEntry && string.Equals(name, "electron.app.PulseDock", StringComparison.OrdinalIgnoreCase))
+                    if (keepElectronEntry && (
+                        string.Equals(name, "electron.app.PulseDock", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(name, "electron.app.KongDak", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(name, "KongDak", StringComparison.OrdinalIgnoreCase)))
                     {
                         continue;
                     }
@@ -801,6 +828,37 @@ class FullscreenWatcher
         }
         catch { }
     }
+
+    static bool IsPhysicalDiskVolume(char letter)
+    {
+        IntPtr hVol = IntPtr.Zero;
+        try
+        {
+            string volPath = @"\\.\" + letter + ":";
+            hVol = CreateFileW(volPath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+            if (hVol == IntPtr.Zero || hVol.ToInt64() == -1L) return false;
+            STORAGE_DEVICE_NUMBER sdn;
+            uint bytesRet = 0;
+            bool ok = DeviceIoControl(hVol, IOCTL_STORAGE_GET_DEVICE_NUMBER,
+                IntPtr.Zero, 0, out sdn, (uint)Marshal.SizeOf(typeof(STORAGE_DEVICE_NUMBER)), out bytesRet, IntPtr.Zero);
+            // Real fixed/removable disks report FILE_DEVICE_DISK (7) with a valid partition;
+            // cloud virtual filesystems (e.g. Google Drive) report FILE_DEVICE_FILE_SYSTEM (8) or fail IOCTL.
+            return ok && sdn.DeviceType == FILE_DEVICE_DISK && sdn.PartitionNumber != 0xFFFFFFFFu;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (hVol != IntPtr.Zero && hVol.ToInt64() != -1L)
+            {
+                try { CloseHandle(hVol); } catch { }
+            }
+        }
+    }
+
+    static readonly string[] cachedDriveEntries = new string[26];
 
     static void EmitDrivesIfChanged(bool force)
     {
@@ -812,12 +870,36 @@ class FullscreenWatcher
             List<string> parts = new List<string>();
             for (int i = 2; i < 26; i++) // C(2) .. Z(25)
             {
-                if ((mask & (1u << i)) != 0)
+                if ((mask & (1u << i)) == 0)
                 {
-                    char letter = (char)('A' + i);
-                    string root = letter + ":\\";
-                    uint dtype = GetDriveTypeW(root);
-                    parts.Add(string.Format("{0}:{1}", letter, dtype));
+                    cachedDriveEntries[i] = null;
+                    continue;
+                }
+                char letter = (char)('A' + i);
+                string root = letter + ":\\";
+                uint dtype = GetDriveTypeW(root);
+                if (dtype == 4) // DRIVE_REMOTE (NAS / network share): keep included
+                {
+                    string tok = string.Format("{0}:{1}", letter, dtype);
+                    cachedDriveEntries[i] = tok;
+                    parts.Add(tok);
+                }
+                else if (dtype == 2 || dtype == 3) // DRIVE_REMOVABLE / DRIVE_FIXED: verify physical device number with zero access
+                {
+                    if (IsPhysicalDiskVolume(letter))
+                    {
+                        string tok = string.Format("{0}:{1}", letter, dtype);
+                        cachedDriveEntries[i] = tok;
+                        parts.Add(tok);
+                    }
+                    else
+                    {
+                        cachedDriveEntries[i] = null;
+                    }
+                }
+                else
+                {
+                    cachedDriveEntries[i] = null;
                 }
             }
             WriteStdoutLine("DRIVES:" + string.Join("|", parts.ToArray()));
@@ -1198,7 +1280,7 @@ class FullscreenWatcher
                     StringBuilder tit = new StringBuilder(256);
                     GetWindowText(hWnd, tit, 256);
                     string title = tit.ToString();
-                    if (!string.IsNullOrEmpty(title) && title != "PulseDock")
+                    if (!string.IsNullOrEmpty(title) && title != "PulseDock" && title != "KongDak")
                     {
                         browserWindows.Add(hWnd);
                     }
@@ -1418,6 +1500,10 @@ class FullscreenWatcher
     static volatile bool stripModNet = true;
     static volatile bool stripModWeather = true;
     static volatile bool stripModDisk = false;
+    static readonly object stripOrderLock = new object();
+    static List<string> stripModuleOrder = new List<string>(new string[] { "cpu", "gpu", "ram", "net", "weather" });
+    static string stripActiveOrderKey = "cpu,gpu,ram,net,weather";
+    static string stripPrevLoggedOrder = "";
     static volatile string stripDiskMount = "C:";
     static volatile int stripDiskTotGB = 0;
     static volatile int stripDiskUsedGB = 0;
@@ -1430,7 +1516,20 @@ class FullscreenWatcher
     static int stripFixedW = 260;
     static int stripLastMeasuredW = 0;
     static int stripLastMaxW = 0;
+    static int stripLastWorstW = 0;
+    static int stripLastAnchorX = 0;
+    static int stripLastGapPx = 0;
     static string stripLayoutKey = "";
+    static int stripHeldW = 0;
+    class SlotWidthState
+    {
+        public int ReservedW;
+        public DateTime UnderSinceUtc;
+        public int UnderPeakW;
+        public string ContextKey;
+        public DateTime LastIncreaseUtc;
+    }
+    static readonly Dictionary<string, SlotWidthState> slotWidthStates = new Dictionary<string, SlotWidthState>(StringComparer.Ordinal);
     static int lastStripX = -1, lastStripY = -1, lastStripW = -1, lastStripH = -1;
     static int stripTimerTick = 0;
     static string lastRaisedTopClass = null;
@@ -1500,6 +1599,10 @@ class FullscreenWatcher
     static int stripWeatherIconSize = 18;
     static int stripInnerGap = 5;
     static int stripOuterPad = 8;
+    static float stripDiskRLabelW = 0f;
+    static float stripDiskSepW = 0f;
+    static float stripDiskValBoxW = 0f;
+    static float stripDiskSpeedFixedW = 0f;
     static double stripCurrentScale = 1.0;
 
     static List<StripSlotLayout> stripSlots = new List<StripSlotLayout>();
@@ -1510,6 +1613,25 @@ class FullscreenWatcher
     static string prevWeatherSig = null;
     static string prevDiskSig = null;
     static bool stripForceFullRedraw = true;
+    static readonly bool stripTraceEnabled = (Environment.GetEnvironmentVariable("PULSEDOCK_STRIP_TRACE") == "1");
+    static Dictionary<string, int> prevTraceReservedW = new Dictionary<string, int>(StringComparer.Ordinal);
+    static string lastTraceSnapshot = "";
+    // [TEST-ONLY HOOK] PULSEDOCK_STRIP_DUMP=<dir>: 시험용 비트맵 덤프(평소 동작 무영향)
+    static readonly string stripDumpDir = Environment.GetEnvironmentVariable("PULSEDOCK_STRIP_DUMP");
+    static int stripDumpCount = 0;
+
+    static void DumpStripBmpIfEnabled(int w, string tag)
+    {
+        if (string.IsNullOrEmpty(stripDumpDir) || stripDumpCount >= 20 || stripDibBitmap == null) return;
+        try
+        {
+            Directory.CreateDirectory(stripDumpDir);
+            string fname = string.Format(CultureInfo.InvariantCulture, "strip_{0:HHmmss_fff}_mW{1}_{2}.bmp", DateTime.Now, w, tag);
+            stripDibBitmap.Save(Path.Combine(stripDumpDir, fname), System.Drawing.Imaging.ImageFormat.Bmp);
+            stripDumpCount++;
+        }
+        catch { }
+    }
     static bool stripFirstDataLogged = false;
     static int lastUlwErr = 0;
     static volatile bool stripPendingNetActive = false;
@@ -1848,8 +1970,8 @@ class FullscreenWatcher
         stripRingBoxSize = Math.Max(20, (int)Math.Round(24.0 * scale));
         stripNetDotSize = Math.Max(14, (int)Math.Round(18.0 * scale));
         stripWeatherIconSize = Math.Max(14, (int)Math.Round(18.0 * scale));
-        stripInnerGap = Math.Max(4, (int)Math.Round(5.0 * scale));
-        stripOuterPad = Math.Max(6, (int)Math.Round(8.0 * scale));
+        stripInnerGap = Math.Max(3, (int)Math.Round(4.0 * scale));
+        stripOuterPad = Math.Max(4, (int)Math.Round(4.0 * scale));
 
         stripFontLabel = new System.Drawing.Font("Segoe UI", (float)(8.2 * scale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFontVal = new System.Drawing.Font("Segoe UI", (float)(11.0 * scale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
@@ -1864,6 +1986,17 @@ class FullscreenWatcher
         {
             sg.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             stripNetArrowW = MeasureGdiPlusWidth(sg, stripFontNet, "\u2193 ");
+            stripDiskRLabelW = MeasureGdiPlusWidth(sg, stripFontLabel, "R ");
+            stripDiskSepW = MeasureGdiPlusWidth(sg, stripFontLabel, " \u00B7 W ");
+            string[] maxSamples = new string[] { "999M", "888M", "000M", "8.8M", "999K", "999G", "999B" };
+            float maxValW = 0f;
+            foreach (string ms in maxSamples)
+            {
+                float mw = MeasureGdiPlusWidth(sg, stripFontLabel, ms);
+                if (mw > maxValW) maxValW = mw;
+            }
+            stripDiskValBoxW = maxValW;
+            stripDiskSpeedFixedW = stripDiskRLabelW + stripDiskValBoxW + stripDiskSepW + stripDiskValBoxW;
         }
 
         bool lt = stripLightTheme;
@@ -1962,83 +2095,289 @@ class FullscreenWatcher
         return g.MeasureString(text, font, 1000, stripFmt).Width;
     }
 
-    static int BuildWorstCaseTemplate(int tier, double scale, out List<StripSlotLayout> slots)
+    static List<string> GetStripOrderSnapshot(out string orderKey)
     {
-        slots = new List<StripSlotLayout>();
-        EnsureStripThemeResources(scale);
+        lock (stripOrderLock)
+        {
+            orderKey = stripActiveOrderKey ?? "";
+            return new List<string>(stripModuleOrder);
+        }
+    }
 
-        int gap = (tier >= 2) ? Math.Max(4, (int)Math.Round(6.0 * scale)) : Math.Max(6, (int)Math.Round(10.0 * scale));
-        int inner = (tier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+    static int RoundUpQuant(int width, int quant)
+    {
+        if (quant <= 1) return width;
+        return ((width + quant - 1) / quant) * quant;
+    }
+
+    static bool TryMeasureSlotRawWidth(System.Drawing.Graphics mg, string kind, int tier, double scale, bool dynamic, out int rawWidth)
+    {
+        rawWidth = 0;
+        int inner = (tier >= 2) ? Math.Max(2, (int)Math.Round(3.0 * scale)) : stripInnerGap;
         bool shortLbl = (tier >= 3);
         bool includeUpload = (tier < 4);
         bool includeWeather = (tier < 2);
-        int textExtra = Math.Max(4, (int)Math.Round(4.0 * scale));
+        int textExtra = dynamic
+            ? Math.Max(1, (int)Math.Round(1.5 * scale))
+            : Math.Max(3, (int)Math.Round(3.0 * scale));
+        int quant = Math.Max(4, (int)Math.Round(4.0 * scale));
 
-        int curX = stripOuterPad;
+        if (kind == "cpu" && stripModCpu)
+        {
+            string lbl = shortLbl ? "C" : "CPU";
+            int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
+            rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
+            return true;
+        }
+        if (kind == "gpu" && stripModGpu)
+        {
+            string lbl = shortLbl ? "G" : "GPU";
+            int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
+            rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
+            return true;
+        }
+        if (kind == "ram" && stripModRam)
+        {
+            string lbl = shortLbl ? "R" : "RAM";
+            int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
+            rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
+            return true;
+        }
+        if (kind == "net" && stripModNet)
+        {
+            float baseW = MeasureGdiPlusWidth(mg, stripFontNet, "\u2193 999.9 KB/s");
+            float netW;
+            if (dynamic)
+            {
+                string rx = stripRxStr ?? "0 B/s";
+                float wRx = stripNetArrowW + MeasureGdiPlusWidth(mg, stripFontNet, rx);
+                netW = Math.Max(baseW, wRx);
+                if (includeUpload)
+                {
+                    string tx = stripTxStr ?? "0 B/s";
+                    float wTx = stripNetArrowW + MeasureGdiPlusWidth(mg, stripFontNet, tx);
+                    netW = Math.Max(netW, wTx);
+                }
+            }
+            else
+            {
+                netW = Math.Max(baseW, MeasureGdiPlusWidth(mg, stripFontNet, "\u2193 999.9 MB/s"));
+            }
+            int txtW = (int)Math.Ceiling(netW) + textExtra;
+            rawWidth = RoundUpQuant(stripNetDotSize + inner + txtW, quant);
+            return true;
+        }
+        if (kind == "weather" && stripModWeather && includeWeather)
+        {
+            float condW;
+            string tempSample;
+            if (dynamic)
+            {
+                string cond = stripWeatherCondStr ?? "\uD750\uB9BC";
+                condW = MeasureGdiPlusWidth(mg, stripFontLabel, cond);
+                tempSample = string.IsNullOrEmpty(stripTempStr) ? "--\u00B0C" : stripTempStr;
+            }
+            else
+            {
+                condW = Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, "Cloudy"), MeasureGdiPlusWidth(mg, stripFontLabel, "\uAD6C\uB984\uB9CE\uC74C"));
+                tempSample = "-99\u00B0C";
+            }
+            int txtW = (int)Math.Ceiling(Math.Max(condW, MeasureGdiPlusWidth(mg, stripFontVal, tempSample))) + textExtra;
+            rawWidth = RoundUpQuant(stripWeatherIconSize + inner + txtW, quant);
+            return true;
+        }
+        if (kind == "disk" && stripModDisk)
+        {
+            string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
+            float line1W;
+            float line2W;
+            if (tier >= 2)
+            {
+                line1W = 0f;
+                line2W = MeasureGdiPlusWidth(mg, stripFontVal, "C: 100%");
+                if (dynamic)
+                {
+                    int pct = (stripDiskOk && stripDiskTotGB > 0)
+                        ? Math.Min(100, Math.Max(0, (int)Math.Round(stripDiskUsedGB * 100.0 / stripDiskTotGB)))
+                        : -1;
+                    string actualCap = (pct >= 0) ? (driveChar + ": " + pct + "%") : (driveChar + ": --");
+                    line2W = Math.Max(line2W, MeasureGdiPlusWidth(mg, stripFontVal, actualCap));
+                }
+            }
+            else
+            {
+                if (dynamic)
+                {
+                    string capLine = (stripDiskOk && stripDiskTotGB > 0)
+                        ? (stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G")
+                        : (driveChar + ": --");
+                    line1W = (tier == 0)
+                        ? stripDiskSpeedFixedW
+                        : MeasureGdiPlusWidth(mg, stripFontLabel, "DISK");
+                    line2W = MeasureGdiPlusWidth(mg, stripFontVal, capLine);
+                }
+                else
+                {
+                    line1W = (tier == 0)
+                        ? stripDiskSpeedFixedW
+                        : MeasureGdiPlusWidth(mg, stripFontLabel, "DISK");
+                    line2W = MeasureGdiPlusWidth(mg, stripFontVal, "9999/9999G");
+                }
+            }
+            int txtW = (int)Math.Ceiling(Math.Max(line1W, line2W)) + Math.Max(1, (int)Math.Round(1.0 * scale));
+            rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
+            return true;
+        }
+        return false;
+    }
+
+    static int ResolveSlotReservedWidth(string kind, int neededW, int tier, double scale, DateTime nowUtc)
+    {
+        string ctxKey = string.Format(CultureInfo.InvariantCulture, "{0}|{1:0.00}", tier, scale);
+        SlotWidthState st;
+        if (!slotWidthStates.TryGetValue(kind, out st))
+        {
+            st = new SlotWidthState();
+            slotWidthStates[kind] = st;
+        }
+        if (st.ReservedW <= 0 || !string.Equals(st.ContextKey, ctxKey, StringComparison.Ordinal))
+        {
+            st.ReservedW = neededW;
+            st.ContextKey = ctxKey;
+            st.UnderSinceUtc = DateTime.MinValue;
+            st.UnderPeakW = 0;
+            st.LastIncreaseUtc = DateTime.MinValue;
+        }
+        else if (neededW > st.ReservedW)
+        {
+            // Grow slot immediately when text exceeds current reserved width
+            st.ReservedW = neededW;
+            st.UnderSinceUtc = DateTime.MinValue;
+            st.UnderPeakW = 0;
+            st.LastIncreaseUtc = nowUtc;
+        }
+        else if (neededW < st.ReservedW)
+        {
+            // Hold smaller target width before shrinking once (25s hold + 25s post-increase hysteresis for disk, 60s for others)
+            bool isDisk = string.Equals(kind, "disk", StringComparison.Ordinal);
+            double holdSec = isDisk ? 25.0 : 60.0;
+            double hystSec = isDisk ? 25.0 : 0.0;
+            if (st.UnderSinceUtc == DateTime.MinValue)
+            {
+                st.UnderSinceUtc = nowUtc;
+                st.UnderPeakW = neededW;
+            }
+            else
+            {
+                if (neededW > st.UnderPeakW) st.UnderPeakW = neededW;
+                bool hystOk = (hystSec <= 0.0) || (st.LastIncreaseUtc == DateTime.MinValue) || ((nowUtc - st.LastIncreaseUtc).TotalSeconds >= hystSec);
+                if ((nowUtc - st.UnderSinceUtc).TotalSeconds >= holdSec && hystOk)
+                {
+                    st.ReservedW = st.UnderPeakW;
+                    st.UnderSinceUtc = DateTime.MinValue;
+                    st.UnderPeakW = 0;
+                }
+            }
+        }
+        else
+        {
+            st.UnderSinceUtc = DateTime.MinValue;
+            st.UnderPeakW = 0;
+        }
+        return st.ReservedW;
+    }
+
+    static int BuildTemplateFromOrder(int tier, double scale, List<string> order, bool worstCase, bool commitSlotState, out List<StripSlotLayout> slots)
+    {
+        EnsureStripThemeResources(scale);
+        int gap = (tier >= 2) ? Math.Max(3, (int)Math.Round(5.0 * scale)) : Math.Max(5, (int)Math.Round(8.0 * scale));
+        DateTime nowUtc = DateTime.UtcNow;
+
+        List<string> activeKinds = new List<string>();
+        List<int> rawWidths = new List<int>();
+        List<int> widths = new List<int>();
         using (System.Drawing.Bitmap scratch = new System.Drawing.Bitmap(4, 4, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
         using (System.Drawing.Graphics mg = System.Drawing.Graphics.FromImage(scratch))
         {
             mg.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-
-            // Exact Electron bar order: CPU -> GPU -> RAM -> NET -> Weather
-            if (stripModCpu)
+            foreach (string rawKind in order)
             {
-                string lbl = shortLbl ? "C" : "CPU";
-                int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
-                int sw = stripRingBoxSize + inner + txtW;
-                slots.Add(new StripSlotLayout { Kind = "cpu", X = curX, Width = sw });
-                curX += sw + gap;
-            }
-            if (stripModGpu)
-            {
-                string lbl = shortLbl ? "G" : "GPU";
-                int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
-                int sw = stripRingBoxSize + inner + txtW;
-                slots.Add(new StripSlotLayout { Kind = "gpu", X = curX, Width = sw });
-                curX += sw + gap;
-            }
-            if (stripModRam)
-            {
-                string lbl = shortLbl ? "R" : "RAM";
-                int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
-                int sw = stripRingBoxSize + inner + txtW;
-                slots.Add(new StripSlotLayout { Kind = "ram", X = curX, Width = sw });
-                curX += sw + gap;
-            }
-            if (stripModNet)
-            {
-                int txtW = (int)Math.Ceiling(MeasureGdiPlusWidth(mg, stripFontNet, "\u2193 999.9 MB/s")) + textExtra;
-                int sw = stripNetDotSize + inner + txtW;
-                slots.Add(new StripSlotLayout { Kind = "net", X = curX, Width = sw });
-                curX += sw + gap;
-            }
-            if (stripModWeather && includeWeather)
-            {
-                float condW = Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, "Cloudy"), MeasureGdiPlusWidth(mg, stripFontLabel, "\uAD6C\uB984\uB9CE\uC74C"));
-                int txtW = (int)Math.Ceiling(Math.Max(condW, MeasureGdiPlusWidth(mg, stripFontVal, "-99\u00B0C"))) + textExtra;
-                int sw = stripWeatherIconSize + inner + txtW;
-                slots.Add(new StripSlotLayout { Kind = "weather", X = curX, Width = sw });
-                curX += sw + gap;
-            }
-            if (stripModDisk)
-            {
-                float line1W = (tier == 0)
-                    ? MeasureGdiPlusWidth(mg, stripFontLabel, "R 999.9M \u00B7 W 999.9M")
-                    : ((tier == 1) ? MeasureGdiPlusWidth(mg, stripFontLabel, "DISK") : 0f);
-                string capSample = (tier >= 2) ? "C: 100%" : "9999/9999G";
-                float line2W = MeasureGdiPlusWidth(mg, stripFontVal, capSample);
-                int txtW = (int)Math.Ceiling(Math.Max(line1W, line2W)) + textExtra;
-                int sw = stripRingBoxSize + inner + txtW;
-                slots.Add(new StripSlotLayout { Kind = "disk", X = curX, Width = sw });
-                curX += sw + gap;
+                string kind = rawKind.ToLowerInvariant();
+                int sw;
+                if (TryMeasureSlotRawWidth(mg, kind, tier, scale, !worstCase, out sw))
+                {
+                    int rawSw = sw;
+                    if (commitSlotState)
+                    {
+                        sw = ResolveSlotReservedWidth(kind, sw, tier, scale, nowUtc);
+                    }
+                    activeKinds.Add(kind);
+                    rawWidths.Add(rawSw);
+                    widths.Add(sw);
+                }
             }
         }
-
-        if (slots.Count == 0)
+        if (commitSlotState && stripTraceEnabled)
         {
-            return (int)Math.Round(180.0 * scale);
+            StringBuilder ts = new StringBuilder();
+            StringBuilder ch = new StringBuilder();
+            for (int i = 0; i < activeKinds.Count; i++)
+            {
+                string k = activeKinds[i];
+                int rw = rawWidths[i];
+                int resW = widths[i];
+                if (i > 0) ts.Append(",");
+                ts.Append(k).Append(":").Append(rw).Append("/").Append(resW);
+                int prevW;
+                if (prevTraceReservedW.TryGetValue(k, out prevW) && prevW != resW)
+                {
+                    if (ch.Length > 0) ch.Append(",");
+                    ch.Append(k).Append(":").Append(prevW).Append("->").Append(resW).Append(resW > prevW ? "(inc)" : "(dec)");
+                }
+                prevTraceReservedW[k] = resW;
+            }
+            lastTraceSnapshot = "changed=[" + (ch.Length > 0 ? ch.ToString() : "init") + "]|slots=[" + ts.ToString() + "]";
         }
-        return (curX - gap) + stripOuterPad;
+
+        slots = new List<StripSlotLayout>(activeKinds.Count);
+        if (activeKinds.Count == 0)
+        {
+            return (int)Math.Round(120.0 * scale);
+        }
+
+        int sumW = 0;
+        for (int i = 0; i < widths.Count; i++) sumW += widths[i];
+        int totalW = sumW + (widths.Count - 1) * gap + stripOuterPad * 2;
+
+        // Place slots from right (tray edge) toward left so right-aligned slots stay anchored
+        StripSlotLayout[] arranged = new StripSlotLayout[activeKinds.Count];
+        int rightCursor = totalW - stripOuterPad;
+        for (int i = activeKinds.Count - 1; i >= 0; i--)
+        {
+            int sx = rightCursor - widths[i];
+            arranged[i] = new StripSlotLayout { Kind = activeKinds[i], X = sx, Width = widths[i] };
+            rightCursor = sx - gap;
+        }
+        slots.AddRange(arranged);
+        return totalW;
+    }
+
+    static int BuildWorstCaseTemplate(int tier, double scale, List<string> order, out List<StripSlotLayout> slots)
+    {
+        return BuildTemplateFromOrder(tier, scale, order, true, false, out slots);
+    }
+
+    static bool SlotsLayoutEquals(List<StripSlotLayout> a, List<StripSlotLayout> b)
+    {
+        if (a == null || b == null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (a[i].X != b[i].X || a[i].Width != b[i].Width || !string.Equals(a[i].Kind, b[i].Kind, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     static bool ComputeStripRect(IntPtr hTray, out int x, out int y, out int w, out int h)
@@ -2057,7 +2396,8 @@ class FullscreenWatcher
 
         EnsureStripThemeResources(scale);
 
-        int minW = Math.Max(140, (int)Math.Round(180.0 * scale));
+        int rightMargin = Math.Max(2, (int)Math.Round(2.0 * scale));
+        int minW = Math.Max(48, (int)Math.Round(48.0 * scale));
         int anchorX = Math.Max(minW + 16, trayW - (int)Math.Round(180.0 * scale));
         IntPtr hNotify = FindWindowEx(hTray, IntPtr.Zero, "TrayNotifyWnd", null);
         if (hNotify != IntPtr.Zero)
@@ -2087,51 +2427,67 @@ class FullscreenWatcher
                 if (ptRebar.X > 0 && ptRebar.X < anchorX - 60)
                 {
                     rebarGuardX = ptRebar.X + 8;
-                    int availGap = anchorX - rebarGuardX - 8;
+                    int availGap = anchorX - rebarGuardX - rightMargin;
                     if (availGap >= 120)
                     {
                         maxW = Math.Min(maxW, availGap);
-                        if (maxW < minW) minW = Math.Max(120, maxW);
+                        if (maxW < minW) minW = Math.Max(48, maxW);
                     }
                 }
             }
         }
 
-        string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}",
-            trayW, h, maxW, stripLightTheme ? 1 : 0,
-            stripModCpu ? 1 : 0, stripModRam ? 1 : 0, stripModGpu ? 1 : 0, stripModNet ? 1 : 0, stripModWeather ? 1 : 0, stripModDisk ? 1 : 0);
+        string orderKey;
+        List<string> orderList = GetStripOrderSnapshot(out orderKey);
 
-        if (layoutKey != stripLayoutKey || stripLayoutDirty)
+        int chosenTier = 4;
+        int worstCapW = maxW;
+        List<StripSlotLayout> candSlots = new List<StripSlotLayout>();
+        int candTotalW = maxW;
+        for (int t = 0; t <= 4; t++)
+        {
+            List<StripSlotLayout> wcSlots;
+            int wcW = BuildWorstCaseTemplate(t, scale, orderList, out wcSlots);
+            List<StripSlotLayout> previewSlots;
+            int prevW = BuildTemplateFromOrder(t, scale, orderList, false, false, out previewSlots);
+            if ((wcW <= maxW && prevW <= maxW) || t == 4)
+            {
+                chosenTier = t;
+                worstCapW = Math.Min(maxW, Math.Max(minW, wcW));
+                candTotalW = BuildTemplateFromOrder(t, scale, orderList, false, true, out candSlots);
+                break;
+            }
+        }
+
+        int targetW = Math.Max(minW, Math.Min(Math.Min(maxW, worstCapW), candTotalW));
+        string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}",
+            trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey);
+
+        bool structuralChange = (layoutKey != stripLayoutKey) || stripLayoutDirty || stripHeldW <= 0;
+        bool slotsChanged = !SlotsLayoutEquals(stripSlots, candSlots);
+        if (structuralChange || slotsChanged || targetW != stripHeldW)
         {
             stripLayoutDirty = false;
             stripLayoutKey = layoutKey;
-            int chosenTier = 4;
-            int chosenW = maxW;
-            int chosenMeasuredW = maxW;
-            List<StripSlotLayout> chosenSlots = new List<StripSlotLayout>();
-            for (int t = 0; t <= 4; t++)
-            {
-                List<StripSlotLayout> candSlots;
-                int measuredW = BuildWorstCaseTemplate(t, scale, out candSlots);
-                if (measuredW <= maxW || t == 4)
-                {
-                    chosenTier = t;
-                    chosenSlots = candSlots;
-                    chosenMeasuredW = measuredW;
-                    chosenW = Math.Max(minW, Math.Min(maxW, measuredW));
-                    break;
-                }
-            }
             stripCompactTier = chosenTier;
-            stripFixedW = chosenW;
-            stripLastMeasuredW = chosenMeasuredW;
+            stripHeldW = targetW;
+            stripFixedW = targetW;
+            stripLastMeasuredW = targetW;
+            stripLastWorstW = worstCapW;
             stripLastMaxW = maxW;
-            stripSlots = chosenSlots;
+            stripSlots = candSlots;
             stripForceFullRedraw = true;
+            if (!string.Equals(orderKey, stripPrevLoggedOrder, StringComparison.Ordinal))
+            {
+                stripPrevLoggedOrder = orderKey;
+                StripLog("STRIP_ORDER:" + orderKey);
+            }
         }
 
         w = stripFixedW;
-        x = Math.Max(rebarGuardX, anchorX - w - 8);
+        x = Math.Max(rebarGuardX, anchorX - w - rightMargin);
+        stripLastAnchorX = anchorX;
+        stripLastGapPx = anchorX - (x + w);
         return true;
     }
 
@@ -2156,6 +2512,8 @@ class FullscreenWatcher
         }
         stripTrayHwnd = IntPtr.Zero;
         stripLayoutKey = "";
+        stripHeldW = 0;
+        slotWidthStates.Clear();
         lastStripX = lastStripY = lastStripW = lastStripH = -1;
         stripForceFullRedraw = true;
     }
@@ -2171,10 +2529,8 @@ class FullscreenWatcher
 
         if (valPct > 0)
         {
-            int clamped = Math.Min(100, valPct);
-            // Exact match to index.html (r=8) & app.js setRingProgress (RING_CIRCUMFERENCE = 56.55)
-            double arcLen = (clamped / 100.0) * 56.55;
-            float sweepDeg = (float)Math.Min(360.0, (arcLen / (2.0 * Math.PI * 8.0)) * 360.0);
+            double clamped = Math.Min(100.0, Math.Max(0.0, valPct));
+            float sweepDeg = (clamped >= 100.0) ? 360.0f : Math.Max(1.8f, (float)(clamped * 3.6));
             float cx = slot.X + stripRingBoxSize / 2.0f;
             float cy = bmpY + stripRingBoxSize / 2.0f;
             float r = (float)(8.0 * scale);
@@ -2182,7 +2538,7 @@ class FullscreenWatcher
             g.DrawArc(ringPen, cx - r, cy - r, d, d, -90.0f, sweepDeg);
         }
 
-        int inner = (stripCompactTier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+        int inner = (stripCompactTier >= 2) ? Math.Max(2, (int)Math.Round(3.0 * scale)) : stripInnerGap;
         float textX = slot.X + stripRingBoxSize + inner;
         float line1H = stripFontLabel.Height;
         float line2H = stripFontVal.Height;
@@ -2227,7 +2583,7 @@ class FullscreenWatcher
         stripBrushNetCore.Color = System.Drawing.Color.FromArgb(coreAlpha, stripNetColor.R, stripNetColor.G, stripNetColor.B);
         g.FillEllipse(stripBrushNetCore, dotCx - coreR, dotCy - coreR, coreR * 2.0f, coreR * 2.0f);
 
-        int inner = (stripCompactTier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+        int inner = (stripCompactTier >= 2) ? Math.Max(2, (int)Math.Round(3.0 * scale)) : stripInnerGap;
         float textX = slot.X + stripNetDotSize + inner;
         float rowH = stripFontNet.Height;
         float arrowW = stripNetArrowW;
@@ -2262,7 +2618,7 @@ class FullscreenWatcher
             g.DrawImageUnscaled(wBmp, slot.X, icoY);
         }
 
-        int inner = (stripCompactTier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+        int inner = (stripCompactTier >= 2) ? Math.Max(2, (int)Math.Round(3.0 * scale)) : stripInnerGap;
         float textX = slot.X + stripWeatherIconSize + inner;
         float line1H = stripFontLabel.Height;
         float line2H = stripFontVal.Height;
@@ -2277,17 +2633,59 @@ class FullscreenWatcher
 
     static string FormatDiskCompactRate(double bytesPerSec)
     {
-        if (bytesPerSec < 0) return "--";
+        if (double.IsNaN(bytesPerSec) || double.IsInfinity(bytesPerSec) || bytesPerSec < 0) return "--";
         if (bytesPerSec < 50.0) return "0B";
+        if (bytesPerSec < 999.5) return ((int)Math.Round(bytesPerSec)).ToString(CultureInfo.InvariantCulture) + "B";
         string[] units = new string[] { "B", "K", "M", "G", "T" };
-        int i = 0;
-        double val = bytesPerSec;
-        while (val >= 1024.0 && i < units.Length - 1)
+        int i = 1;
+        double val = bytesPerSec / 1024.0;
+        while (val >= 999.5 && i < units.Length - 1)
         {
             val /= 1024.0;
             i++;
         }
-        return (i == 0 ? ((int)Math.Round(val)).ToString(CultureInfo.InvariantCulture) : val.ToString("F1", CultureInfo.InvariantCulture)) + units[i];
+        if (val < 9.95)
+        {
+            return val.ToString("F1", CultureInfo.InvariantCulture) + units[i];
+        }
+        int roundedInt = (int)Math.Round(val);
+        if (roundedInt >= 1000 && i < units.Length - 1)
+        {
+            val /= 1024.0;
+            i++;
+            return val.ToString("F1", CultureInfo.InvariantCulture) + units[i];
+        }
+        if (roundedInt > 999) roundedInt = 999;
+        return roundedInt.ToString(CultureInfo.InvariantCulture) + units[i];
+    }
+
+    static System.Drawing.Color GetDiskUsageColor(double pct)
+    {
+        double p = Math.Max(0.0, Math.Min(100.0, pct));
+        int r, g, b;
+        if (p <= 60.0)
+        {
+            r = 139; g = 212; b = 80; // #8BD450
+        }
+        else if (p <= 80.0)
+        {
+            double t = (p - 60.0) / 20.0;
+            r = (int)Math.Round(139.0 + (255.0 - 139.0) * t, MidpointRounding.AwayFromZero);
+            g = (int)Math.Round(212.0 + (159.0 - 212.0) * t, MidpointRounding.AwayFromZero);
+            b = (int)Math.Round(80.0 + (26.0 - 80.0) * t, MidpointRounding.AwayFromZero);
+        }
+        else if (p <= 95.0)
+        {
+            double t = (p - 80.0) / 15.0;
+            r = 255;
+            g = (int)Math.Round(159.0 + (59.0 - 159.0) * t, MidpointRounding.AwayFromZero);
+            b = (int)Math.Round(26.0 + (48.0 - 26.0) * t, MidpointRounding.AwayFromZero);
+        }
+        else
+        {
+            r = 255; g = 59; b = 48; // #FF3B30
+        }
+        return System.Drawing.Color.FromArgb(255, r, g, b);
     }
 
     static void DrawDiskChip(System.Drawing.Graphics g, StripSlotLayout slot, int h, double scale)
@@ -2306,13 +2704,15 @@ class FullscreenWatcher
             g.DrawImageUnscaled(stripTrackDiskBmp, slot.X, bmpY);
         }
 
-        int pct = (stripDiskOk && stripDiskTotGB > 0)
-            ? Math.Min(100, Math.Max(0, (int)Math.Round(stripDiskUsedGB * 100.0 / stripDiskTotGB)))
-            : -1;
-        if (pct > 0 && stripPenDisk != null)
+        double exactPct = (stripDiskOk && stripDiskTotGB > 0)
+            ? Math.Min(100.0, Math.Max(0.0, stripDiskUsedGB * 100.0 / stripDiskTotGB))
+            : -1.0;
+        int pct = (exactPct >= 0.0) ? (int)Math.Round(exactPct) : -1;
+        if (exactPct > 0.0 && stripPenDisk != null)
         {
-            double arcLen = (pct / 100.0) * 56.55;
-            float sweepDeg = (float)Math.Min(360.0, (arcLen / (2.0 * Math.PI * 8.0)) * 360.0);
+            System.Drawing.Color usageCol = GetDiskUsageColor(exactPct);
+            if (stripPenDisk.Color != usageCol) stripPenDisk.Color = usageCol;
+            float sweepDeg = (exactPct >= 100.0) ? 360.0f : Math.Max(1.8f, (float)(exactPct * 3.6));
             float cx = slot.X + stripRingBoxSize / 2.0f;
             float cy = bmpY + stripRingBoxSize / 2.0f;
             float r = (float)(8.0 * scale);
@@ -2320,7 +2720,7 @@ class FullscreenWatcher
             g.DrawArc(stripPenDisk, cx - r, cy - r, d, d, -90.0f, sweepDeg);
         }
 
-        int inner = (stripCompactTier >= 2) ? Math.Max(3, (int)Math.Round(4.0 * scale)) : stripInnerGap;
+        int inner = (stripCompactTier >= 2) ? Math.Max(2, (int)Math.Round(3.0 * scale)) : stripInnerGap;
         float textX = slot.X + stripRingBoxSize + inner;
         float line1H = stripFontLabel.Height;
         float line2H = stripFontVal.Height;
@@ -2337,14 +2737,28 @@ class FullscreenWatcher
         float topY = (h - (line1H + gapY + line2H)) / 2.0f;
         long drBps = Interlocked.Read(ref stripDiskReadBps);
         long dwBps = Interlocked.Read(ref stripDiskWriteBps);
-        string speedLine = (stripCompactTier == 0)
-            ? ("R " + FormatDiskCompactRate(drBps) + " \u00B7 W " + FormatDiskCompactRate(dwBps))
-            : "DISK";
         string capLine = (stripDiskOk && stripDiskTotGB > 0)
             ? (stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G")
             : (driveChar + ": --");
 
-        g.DrawString(speedLine, stripFontLabel, stripBrushLabel, textX, topY, stripFmt);
+        if (stripCompactTier == 0)
+        {
+            string rStr = FormatDiskCompactRate(drBps);
+            string wStr = FormatDiskCompactRate(dwBps);
+            float rValW = MeasureGdiPlusWidth(g, stripFontLabel, rStr);
+            float wValW = MeasureGdiPlusWidth(g, stripFontLabel, wStr);
+            float xRVal = textX + stripDiskRLabelW + Math.Max(0f, stripDiskValBoxW - rValW);
+            float xSep = textX + stripDiskRLabelW + stripDiskValBoxW;
+            float xWVal = xSep + stripDiskSepW + Math.Max(0f, stripDiskValBoxW - wValW);
+            g.DrawString("R ", stripFontLabel, stripBrushLabel, textX, topY, stripFmt);
+            g.DrawString(rStr, stripFontLabel, stripBrushLabel, xRVal, topY, stripFmt);
+            g.DrawString(" \u00B7 W ", stripFontLabel, stripBrushLabel, xSep, topY, stripFmt);
+            g.DrawString(wStr, stripFontLabel, stripBrushLabel, xWVal, topY, stripFmt);
+        }
+        else
+        {
+            g.DrawString("DISK", stripFontLabel, stripBrushLabel, textX, topY, stripFmt);
+        }
         g.DrawString(capLine, stripFontVal, stripBrushVal, textX, topY + line1H + gapY, stripFmt);
     }
 
@@ -2496,12 +2910,14 @@ class FullscreenWatcher
                     RenderStripAndPresent(true, x, y, w, h);
                 }
                 int twoLineH = stripFontLabel.Height + Math.Max(0, (int)Math.Round(1.0 * stripCurrentScale)) + stripFontVal.Height;
-                StripLog(string.Format("STRIP_{0}:{1}|hwnd=0x{2:X}|tray=0x{3:X}|rect={4},{5},{6},{7}|vis={8}|layered=ulw|tier={9}|light={10}|theme={11}|twoLineH={12}/{7}|slots={13}|mW={14}|maxW={15}",
+                StripLog(string.Format("STRIP_{0}:{1}|hwnd=0x{2:X}|tray=0x{3:X}|rect={4},{5},{6},{7}|notifyL={8}|gap={9}|vis={10}|layered=ulw|tier={11}|light={12}|theme={13}|twoLineH={14}/{7}|slots={15}|mW={16}|wcW={17}|maxW={18}",
                     reason == "create" ? "READY" : "RECREATED",
                     reason,
                     stripHwnd.ToInt64(),
                     hTray.ToInt64(),
                     x, y, w, h,
+                    stripLastAnchorX,
+                    stripLastGapPx,
                     IsWindowVisible(stripHwnd) ? 1 : 0,
                     stripCompactTier,
                     stripLightTheme ? 1 : 0,
@@ -2509,6 +2925,7 @@ class FullscreenWatcher
                     twoLineH,
                     stripSlots.Count,
                     stripLastMeasuredW,
+                    stripLastWorstW,
                     stripLastMaxW));
                 EmitStripScreenBounds();
 
@@ -2529,16 +2946,18 @@ class FullscreenWatcher
                     idx++;
                 }
                 StripLog("STRIP_SIBLINGS:" + sibSb.ToString());
+                if (reason == "create") DumpStripBmpIfEnabled(w, "ready");
             }
             else
             {
-                LogStripError("STRIP_ERROR:CreateWindowExW failed err=" + Marshal.GetLastWin32Error());
+                int cwErr = Marshal.GetLastWin32Error();
+                LogStripError(string.Format("STRIP_ERROR:CreateWindowExW failed err={0} rect={1},{2},{3},{4} style=0x{5:X} tray=0x{6:X} hInst=0x{7:X}",
+                    cwErr, x, y, w, h, style, hTray.ToInt64(), hInst.ToInt64()));
             }
             return;
         }
 
-        bool moved = Math.Abs(x - lastStripX) > 2 || Math.Abs(y - lastStripY) > 2 ||
-                     Math.Abs(w - lastStripW) > 2 || Math.Abs(h - lastStripH) > 2;
+        bool moved = (x != lastStripX) || (y != lastStripY) || (w != lastStripW) || (h != lastStripH);
         IntPtr topChild = GetTopWindow(hTray);
         bool occludedChild = !stripFullscreen && topChild != stripHwnd;
         if (moved || occludedChild)
@@ -2558,9 +2977,20 @@ class FullscreenWatcher
             }
             if (moved)
             {
+                bool widthChanged = (w != lastStripW);
                 lastStripX = x; lastStripY = y; lastStripW = w; lastStripH = h;
                 RenderStripAndPresent(true, x, y, w, h);
                 EmitStripScreenBounds();
+                if (widthChanged)
+                {
+                    StripLog(string.Format("STRIP_GAP:{0}|rect={1},{2},{3},{4}|notifyL={5}|gap={6}|mW={7}|wcW={8}",
+                        reason, x, y, w, h, stripLastAnchorX, stripLastGapPx, stripLastMeasuredW, stripLastWorstW));
+                    if (stripTraceEnabled && !string.IsNullOrEmpty(lastTraceSnapshot))
+                    {
+                        StripLog("STRIP_TRACE:" + reason + "|" + lastTraceSnapshot);
+                    }
+                    DumpStripBmpIfEnabled(w, reason);
+                }
             }
             else if (!stripFullscreen)
             {
@@ -2623,9 +3053,15 @@ class FullscreenWatcher
                 DestroyStripWindowOnly();
                 return IntPtr.Zero;
             case WM_APP_STRIP_TEXT:
-                if (stripLayoutDirty && stripEnabled)
+                if (stripEnabled)
                 {
-                    CreateOrSyncStrip("modules");
+                    int prevW = lastStripW;
+                    int prevX = lastStripX;
+                    CreateOrSyncStrip(stripLayoutDirty ? "modules" : "metrics");
+                    if (stripHwnd != IntPtr.Zero && IsWindow(stripHwnd) && !stripFullscreen && (lastStripW == prevW && lastStripX == prevX))
+                    {
+                        RenderStripAndPresent(false, lastStripX, lastStripY, lastStripW, lastStripH);
+                    }
                 }
                 if (stripPendingNetActive != stripNetActiveTarget)
                 {
@@ -2634,10 +3070,6 @@ class FullscreenWatcher
                     stripNetAnimStartUtc = DateTime.UtcNow;
                     stripNetAnimRunning = true;
                     SetTimer(hWnd, TIMER_NET_ANIM, 30, IntPtr.Zero);
-                }
-                if (stripHwnd != IntPtr.Zero && IsWindow(stripHwnd) && !stripFullscreen)
-                {
-                    RenderStripAndPresent(false, lastStripX, lastStripY, lastStripW, lastStripH);
                 }
                 return IntPtr.Zero;
             case WM_APP_STRIP_FS:
@@ -2985,6 +3417,7 @@ class FullscreenWatcher
                         string payloadStr = line.Substring("STRIP_DATA:".Length);
                         string[] kvPairs = payloadStr.Split('|');
                         bool nCpu = stripModCpu, nGpu = stripModGpu, nRam = stripModRam, nNet = stripModNet, nWeather = stripModWeather, nDisk = stripModDisk;
+                        List<string> parsedOrder = null;
                         foreach (string kv in kvPairs)
                         {
                             int eq = kv.IndexOf('=');
@@ -3018,17 +3451,37 @@ class FullscreenWatcher
                             else if (k == "dok") { stripDiskOk = (v == "1"); }
                             else if (k == "m")
                             {
-                                string padded = "," + v + ",";
-                                nCpu = padded.IndexOf(",cpu,", StringComparison.OrdinalIgnoreCase) >= 0;
-                                nGpu = padded.IndexOf(",gpu,", StringComparison.OrdinalIgnoreCase) >= 0;
-                                nRam = padded.IndexOf(",ram,", StringComparison.OrdinalIgnoreCase) >= 0;
-                                nNet = padded.IndexOf(",net,", StringComparison.OrdinalIgnoreCase) >= 0;
-                                nWeather = padded.IndexOf(",weather,", StringComparison.OrdinalIgnoreCase) >= 0;
-                                nDisk = padded.IndexOf(",disk,", StringComparison.OrdinalIgnoreCase) >= 0;
+                                parsedOrder = new List<string>();
+                                HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                                foreach (string tok in v.Split(','))
+                                {
+                                    string t = (tok ?? "").Trim().ToLowerInvariant();
+                                    if ((t == "cpu" || t == "gpu" || t == "ram" || t == "net" || t == "weather" || t == "disk") && !seen.Contains(t))
+                                    {
+                                        seen.Add(t);
+                                        parsedOrder.Add(t);
+                                    }
+                                }
+                                nCpu = seen.Contains("cpu");
+                                nGpu = seen.Contains("gpu");
+                                nRam = seen.Contains("ram");
+                                nNet = seen.Contains("net");
+                                nWeather = seen.Contains("weather");
+                                nDisk = seen.Contains("disk");
                             }
                         }
-                        if (!stripHasStructuredData || nCpu != stripModCpu || nGpu != stripModGpu || nRam != stripModRam || nNet != stripModNet || nWeather != stripModWeather || nDisk != stripModDisk)
+                        string nextOrderKey = parsedOrder != null ? string.Join(",", parsedOrder.ToArray()) : stripActiveOrderKey;
+                        bool orderChanged = parsedOrder != null && !string.Equals(nextOrderKey, stripActiveOrderKey, StringComparison.Ordinal);
+                        if (!stripHasStructuredData || orderChanged || nCpu != stripModCpu || nGpu != stripModGpu || nRam != stripModRam || nNet != stripModNet || nWeather != stripModWeather || nDisk != stripModDisk)
                         {
+                            if (parsedOrder != null)
+                            {
+                                lock (stripOrderLock)
+                                {
+                                    stripModuleOrder = parsedOrder;
+                                    stripActiveOrderKey = nextOrderKey;
+                                }
+                            }
                             stripModCpu = nCpu;
                             stripModGpu = nGpu;
                             stripModRam = nRam;
