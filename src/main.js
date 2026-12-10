@@ -239,6 +239,7 @@ let config = {
   autoStart: false, // Windows startup auto-run
   taskbarStrip: true, // Runtime-only state (always starts true; never persisted; false only on emergency fallback)
   selectedDrive: 'C:',
+  excludedDrives: [],
   floatingPos: null,
   taskbarX: null,
   trayOffset: 263, // Calibrated: perfectly flush next to Windows 11 tray chevron (~12px margin)
@@ -258,6 +259,9 @@ try {
       config.modules.disk = false;
     }
     config.moduleOrder = normalizeModuleOrder(data.moduleOrder);
+    if (!Array.isArray(config.excludedDrives)) {
+      config.excludedDrives = [];
+    }
     // M4 Section 2: Always start in native taskbar strip mode regardless of any legacy saved value
     config.taskbarStrip = true;
     // Migrate legacy or oversized test offset (365px created 102px blank space)
@@ -472,11 +476,25 @@ let lastDiskRefresh = 0;
 let startupDiskDone = false;
 let hadDiskWriteSinceRefresh = false;
 
+function normalizeDriveMount(d) {
+  if (!d || typeof d !== 'string') return '';
+  let s = d.trim().replace(/[\\/]+$/, '').toUpperCase();
+  if (s.length === 1 && s >= 'A' && s <= 'Z') s += ':';
+  return s;
+}
+
+function isDriveExcluded(mount) {
+  const norm = normalizeDriveMount(mount);
+  if (!norm || !Array.isArray(config.excludedDrives) || config.excludedDrives.length === 0) return false;
+  return config.excludedDrives.some(ex => normalizeDriveMount(ex) === norm);
+}
+
 function refreshDiskAsync(mount, opts = {}) {
   if (!mount) return;
   if (driveTypes.size === 0) return; // Guard: do not statfs before DRIVES list arrives
   if (!opts.allowWhenOff && !isFlyoutOpen && !isStripDiskEnabled()) return;
-  const normMount = mount.replace(/\\+$/, '').toUpperCase();
+  const normMount = normalizeDriveMount(mount);
+  if (!normMount || isDriveExcluded(normMount)) return;
   const dtype = driveTypes.get(normMount);
   if (dtype === 4 && !opts.allowNetwork) return; // Skip automatic polling on network drives (4)
   if (diskInFlight.has(normMount)) return;
@@ -789,7 +807,8 @@ function startFullscreenWatcher() {
     watcherDiskState = null;
     watcherDiskIntervalMs = 0;
     if (config.selectedDrive) {
-      sendWatcherCommand(`SET_DISK:${config.selectedDrive}`);
+      const initDrive = isDriveExcluded(config.selectedDrive) ? 'C:' : normalizeDriveMount(config.selectedDrive);
+      sendWatcherCommand(`SET_DISK:${initDrive}`);
     }
     syncWatcherDiskState();
     sendWatcherCommand(isFlyoutOpen ? 'PROCS_ON' : 'PROCS_OFF');
@@ -892,6 +911,7 @@ function startFullscreenWatcher() {
               const colonIdx = token.indexOf(':');
               if (colonIdx > 0) {
                 const mount = `${token.slice(0, colonIdx).toUpperCase()}:`;
+                if (isDriveExcluded(mount)) continue;
                 const dtype = parseInt(token.slice(colonIdx + 1), 10) || 3;
                 nextDriveTypes.set(mount, dtype);
                 mounts.push(mount);
@@ -904,9 +924,10 @@ function startFullscreenWatcher() {
           }
           if (mounts.length > 0) {
             detectedDrives = mounts;
-            const prevMount = (config.selectedDrive || mounts[0]).replace(/\\+$/, '').toUpperCase();
-            if (!mounts.includes(prevMount)) {
-              const fallbackMount = mounts.includes('C:') ? 'C:' : mounts[0];
+            const prevMount = normalizeDriveMount(config.selectedDrive || mounts[0]);
+            if (!mounts.includes(prevMount) || isDriveExcluded(prevMount)) {
+              const firstFixed = mounts.find(m => (nextDriveTypes.get(m) || 3) === 3);
+              const fallbackMount = mounts.includes('C:') ? 'C:' : (firstFixed || mounts[0]);
               logDebug(`selectedDrive corrected: ${prevMount} -> ${fallbackMount}`);
               config.selectedDrive = fallbackMount;
               hadDiskWriteSinceRefresh = false;
@@ -1670,7 +1691,8 @@ ipcMain.on('close-window', () => {
 
 ipcMain.on('set-selected-drive', (event, drive) => {
   if (drive && typeof drive === 'string') {
-    const normDrive = drive.replace(/\\+$/, '').toUpperCase();
+    const normDrive = normalizeDriveMount(drive);
+    if (!normDrive || isDriveExcluded(normDrive)) return;
     config.selectedDrive = normDrive;
     hadDiskWriteSinceRefresh = false;
     saveConfig();
