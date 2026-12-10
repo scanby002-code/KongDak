@@ -32,13 +32,12 @@
     "directories": {
       "output": "dist"
     },
+    "electronLanguages": [
+      "ko",
+      "en-US"
+    ],
     "files": [
       "src/**/*",
-      "icon.ico",
-      "icon.png",
-      "tray-icon.ico",
-      "tray-icon.png",
-      "fullscreen_watcher.exe",
       "package.json"
     ],
     "extraFiles": [
