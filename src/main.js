@@ -300,6 +300,8 @@ function getAutoStartExecutablePath() {
   if (app.isPackaged) {
     return process.execPath;
   }
+  const kongdakExe = path.join(__dirname, '..', 'KongDak.exe');
+  if (fs.existsSync(kongdakExe)) return kongdakExe;
   const pulseExe = path.join(__dirname, '..', 'PulseDock.exe');
   if (fs.existsSync(pulseExe)) return pulseExe;
   const wstatsExe = path.join(__dirname, '..', 'wStats.exe');
@@ -1129,7 +1131,7 @@ function createWindow() {
     const appIcon = fs.existsSync(icoPath) ? nativeImage.createFromPath(icoPath) : nativeImage.createFromPath(pngPath);
 
     mainWindow = new BrowserWindow({
-      title: 'PulseDock',
+      title: 'KongDak',
       x: bounds.x,
       y: bounds.y,
       width: bounds.width,
@@ -1278,13 +1280,13 @@ function createTray() {
     }
 
     tray = new Tray(icon);
-    tray.setToolTip(config.lang === 'en' ? 'PulseDock - Windows Hardware Monitor' : 'PulseDock - 실시간 시스템 상태 툴바');
+    tray.setToolTip(config.lang === 'en' ? 'KongDak - Windows Hardware Monitor' : '콩닥 (KongDak) - 실시간 시스템 상태 툴바');
 
     const updateContextMenu = () => {
       const isEn = config.lang === 'en';
       const contextMenu = Menu.buildFromTemplate([
         {
-          label: 'PulseDock v1.0',
+          label: 'KongDak v1.0',
           enabled: false
         },
         { type: 'separator' },
@@ -1380,7 +1382,7 @@ function createTray() {
         }] : []),
         { type: 'separator' },
         {
-          label: isEn ? 'Quit PulseDock' : 'PulseDock 종료 (Quit)',
+          label: isEn ? 'Quit KongDak' : '콩닥 (KongDak) 종료',
           click: () => {
             logDebug('Quit PulseDock clicked from tray menu');
             app.isQuitting = true;
@@ -1657,7 +1659,7 @@ ipcMain.on('set-lang', (event, lang) => {
     saveConfig();
     if (tray) {
       // updateContextMenu will re-render tray menu
-      tray.setToolTip(lang === 'en' ? 'PulseDock - Windows Hardware Monitor' : 'PulseDock - 윈도우 작업표시줄 하드웨어 모니터');
+      tray.setToolTip(lang === 'en' ? 'KongDak - Windows Hardware Monitor' : '콩닥 (KongDak) - 윈도우 작업표시줄 하드웨어 모니터');
     }
     if (config.taskbarStrip) {
       sendStripMetrics();
@@ -1841,10 +1843,10 @@ function getSystemProcessProtection(name, pid) {
     };
   }
 
-  if (pName.includes('pulsedock')) {
+  if (pName.includes('kongdak') || pName.includes('pulsedock')) {
     return {
       isProtected: true,
-      reason: '현재 구동 중인 PulseDock 모니터링 본체입니다. 펄스닥 종료를 원하시면 트레이 아이콘 우클릭 후 [종료]를 선택하세요.'
+      reason: '현재 구동 중인 콩닥 (KongDak) 모니터링 본체입니다. 종료를 원하시면 트레이 아이콘 우클릭 후 [종료]를 선택하세요.'
     };
   }
 

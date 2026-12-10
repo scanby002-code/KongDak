@@ -793,7 +793,7 @@ class FullscreenWatcher
     static volatile int diskPollTicks = 4; // 4=1000ms (flyout), 8=2000ms (strip only)
     static volatile string pendingDisk = null;
     static uint lastDriveMask = 0;
-    static readonly string[] runKeyTargetNames = new string[] { "PulseDock", "wStat", "wStats", "electron.app.PulseDock" };
+    static readonly string[] runKeyTargetNames = new string[] { "KongDak", "PulseDock", "wStat", "wStats", "electron.app.PulseDock" };
 
     static void CleanRunRegistryKeys(bool keepElectronEntry)
     {
@@ -1277,7 +1277,7 @@ class FullscreenWatcher
                     StringBuilder tit = new StringBuilder(256);
                     GetWindowText(hWnd, tit, 256);
                     string title = tit.ToString();
-                    if (!string.IsNullOrEmpty(title) && title != "PulseDock")
+                    if (!string.IsNullOrEmpty(title) && title != "PulseDock" && title != "KongDak")
                     {
                         browserWindows.Add(hWnd);
                     }

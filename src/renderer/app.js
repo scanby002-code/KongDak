@@ -444,8 +444,8 @@ const PROTECT_REASON_EN = {
     'Windows Task Host. Manages core OS events and background tasks.',
   '유저 모드 폰트 드라이버 호스트입니다. 종료 시 글꼴 렌더링 락이 걸립니다.':
     'User-Mode Font Driver Host. Terminating locks system font rendering.',
-  '현재 구동 중인 PulseDock 모니터링 본체입니다. 펄스닥 종료를 원하시면 트레이 아이콘 우클릭 후 [종료]를 선택하세요.':
-    'Active PulseDock monitoring process. To exit, right-click the tray icon and choose Exit.',
+  '현재 구동 중인 콩닥 (KongDak) 모니터링 본체입니다. 종료를 원하시면 트레이 아이콘 우클릭 후 [종료]를 선택하세요.':
+    'Active KongDak monitoring process. To exit, right-click the tray icon and choose Exit.',
   '시스템 필수 프로세스는 안전을 위해 강제 종료할 수 없습니다.':
     'Critical OS process. Termination is blocked for system safety.'
 };

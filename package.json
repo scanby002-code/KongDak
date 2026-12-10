@@ -1,6 +1,6 @@
 {
   "name": "pulsedock",
-  "productName": "PulseDock",
+  "productName": "KongDak",
   "version": "1.0.0",
   "description": "PulseDock - Premium Windows Taskbar & System Status Monitor",
   "main": "src/main.js",
@@ -27,8 +27,8 @@
   },
   "build": {
     "appId": "com.pulsedock.app",
-    "productName": "PulseDock",
-    "copyright": "Copyright © 2026 PulseDock",
+    "productName": "KongDak",
+    "copyright": "Copyright © 2026 KongDak",
     "directories": {
       "output": "dist"
     },
@@ -79,7 +79,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "PulseDock",
+      "shortcutName": "KongDak",
       "installerIcon": "icon.ico",
       "uninstallerIcon": "icon.ico",
       "installerHeaderIcon": "icon.ico",
