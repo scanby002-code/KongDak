@@ -1,11 +1,12 @@
 node_modules/
 dist/
-dist2/
-dist3/
+dist*/
 *.log
+*.bak
 debug.log
 launcher_debug.log
 electron_run.log
 fs_out.txt
+perf_reports/captures_*/
 
 _backup_tools/

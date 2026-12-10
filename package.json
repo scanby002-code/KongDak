@@ -2,7 +2,7 @@
   "name": "pulsedock",
   "productName": "KongDak",
   "version": "1.0.0",
-  "description": "PulseDock - Premium Windows Taskbar & System Status Monitor",
+  "description": "KongDak - Premium Windows Taskbar & System Status Monitor",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
@@ -18,7 +18,7 @@
     "glassmorphism",
     "dock"
   ],
-  "author": "PulseDock Team",
+  "author": "KongDak Team",
   "license": "MIT",
   "dependencies": {},
   "devDependencies": {
