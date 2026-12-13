@@ -247,7 +247,8 @@ let config = {
   trayOffset: 263, // Calibrated: perfectly flush next to Windows 11 tray chevron (~12px margin)
   refreshRate: 1000,
   modules: { cpu: true, gpu: true, ram: true, net: true, weather: true, disk: false },
-  moduleOrder: [...DEFAULT_MODULE_ORDER]
+  moduleOrder: [...DEFAULT_MODULE_ORDER],
+  showTemperature: false
 };
 
 // Load config
@@ -269,6 +270,9 @@ try {
       : [];
     if (!isDriveActive(config.selectedDrive)) {
       config.selectedDrive = 'C:';
+    }
+    if (typeof config.showTemperature !== 'boolean') {
+      config.showTemperature = false;
     }
     if (!['auto', 'left', 'right'].includes(config.stripPosition)) {
       config.stripPosition = 'auto';
@@ -1059,7 +1063,7 @@ function startFullscreenWatcher() {
             const model = parts[4] || cachedGpu.model;
 
             cachedGpu.usage = isNaN(usage) ? 0 : usage;
-            cachedGpu.temp = isNaN(temp) ? null : temp;
+            cachedGpu.temp = (!isNaN(temp) && temp >= 0) ? temp : null;
             cachedGpu.memUsedMB = isNaN(memUsedMB) ? 0 : memUsedMB;
             if (memTotalMB > 0) {
               cachedGpu.memTotalMB = memTotalMB;
@@ -1070,6 +1074,9 @@ function startFullscreenWatcher() {
               cachedGpu.model = model.trim();
             }
           }
+        } else if (line.startsWith('GPU_TEMP:')) {
+          const t = parseInt(line.substring(9).trim(), 10);
+          cachedGpu.temp = (!isNaN(t) && t >= 0) ? t : null;
         } else if (line.startsWith('TOP_PROCS:')) {
           try {
             const raw = line.substring(10);
@@ -1551,7 +1558,11 @@ function sendStripMetrics() {
   const netActive = (rxNum > 50 * 1024 || txNum > 20 * 1024) ? 1 : 0;
   const theme = config.theme || 'cyber-neon';
   const pos = ['auto', 'left', 'right'].includes(config.stripPosition) ? config.stripPosition : 'auto';
-  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}`;
+  const gpuTempEffective = (process.env.PULSEDOCK_TEST_GPU_TEMP !== undefined && process.env.PULSEDOCK_TEST_GPU_TEMP !== '')
+    ? parseInt(process.env.PULSEDOCK_TEST_GPU_TEMP, 10)
+    : ((cachedGpu && typeof cachedGpu.temp === 'number') ? Math.round(cachedGpu.temp) : -1);
+  const stripGpuTemp = (config.showTemperature === true && !isNaN(gpuTempEffective) && gpuTempEffective >= 0) ? gpuTempEffective : -1;
+  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}`;
   if (diskModOn) {
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     const dc = diskCache.get(selMount);
@@ -2251,7 +2262,14 @@ async function collectMetrics() {
         latency: cachedLatency
       },
       netInfo: cachedNetInfo,
-      gpu: cachedGpu,
+      gpu: (() => {
+        const testTempRaw = process.env.PULSEDOCK_TEST_GPU_TEMP;
+        if (testTempRaw !== undefined && testTempRaw !== '') {
+          const tt = parseInt(testTempRaw, 10);
+          if (!isNaN(tt) && tt >= 0) return { ...cachedGpu, temp: tt };
+        }
+        return cachedGpu;
+      })(),
       disk: diskInfo,
       diskSpeed: cachedDiskSpeed,
       allDisks: allDisks,

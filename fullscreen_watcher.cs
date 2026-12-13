@@ -114,6 +114,9 @@ class FullscreenWatcher
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern IntPtr LoadLibraryExW(string lpLibFileName, IntPtr hFile, uint dwFlags);
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Ansi, SetLastError = true)]
+    public static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
 
@@ -1084,33 +1087,173 @@ class FullscreenWatcher
         catch { }
     }
 
-    static void ReadGpuStats()
+    // AMD ADL GPU temperature state (dynamic LoadLibrary, zero external process/driver)
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate IntPtr AdlMallocDelegate(int size);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL2_Main_Control_Create_Delegate(AdlMallocDelegate callback, int enumConnectedAdapters, out IntPtr context);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL2_Main_Control_Destroy_Delegate(IntPtr context);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL2_Adapter_NumberOfAdapters_Get_Delegate(IntPtr context, out int numAdapters);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL2_Adapter_AdapterInfo_Get_Delegate(IntPtr context, IntPtr info, int inputSize);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL2_Adapter_Active_Get_Delegate(IntPtr context, int adapterIndex, out int status);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL2_OverdriveN_Temperature_Get_Delegate(IntPtr context, int adapterIndex, int tempType, out int temperature);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL2_Overdrive5_Temperature_Get_Delegate(IntPtr context, int adapterIndex, int thermalControllerIndex, ref ADLTemperature temp);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ADLTemperature
     {
-        if (!nvmlLoaded || nvmlDeviceHandle == IntPtr.Zero) return;
+        public int iSize;
+        public int iTemperature;
+    }
+
+    static readonly AdlMallocDelegate adlMallocCallback = delegate(int size)
+    {
+        return Marshal.AllocHGlobal(size);
+    };
+    static IntPtr adlModule = IntPtr.Zero;
+    static IntPtr adlContext = IntPtr.Zero;
+    static int adlAdapterIndex = -1;
+    static bool adlLoaded = false;
+    static ADL2_OverdriveN_Temperature_Get_Delegate adl2OdNTempGet = null;
+    static ADL2_Overdrive5_Temperature_Get_Delegate adl2Od5TempGet = null;
+
+    static void InitADL()
+    {
         try
         {
-            nvmlUtilization_t util = new nvmlUtilization_t();
-            int rUtil = nvmlDeviceGetUtilizationRates(nvmlDeviceHandle, ref util);
+            adlModule = LoadLibraryExW("atiadlxx.dll", IntPtr.Zero, LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if (adlModule == IntPtr.Zero) adlModule = LoadLibrary("atiadlxx.dll");
+            if (adlModule == IntPtr.Zero) return;
 
-            uint temp = 0;
-            int rTemp = nvmlDeviceGetTemperature(nvmlDeviceHandle, 0, out temp);
+            IntPtr pCreate = GetProcAddress(adlModule, "ADL2_Main_Control_Create");
+            IntPtr pNumAdapters = GetProcAddress(adlModule, "ADL2_Adapter_NumberOfAdapters_Get");
+            IntPtr pAdapterInfo = GetProcAddress(adlModule, "ADL2_Adapter_AdapterInfo_Get");
+            IntPtr pAdapterActive = GetProcAddress(adlModule, "ADL2_Adapter_Active_Get");
+            IntPtr pOdNTemp = GetProcAddress(adlModule, "ADL2_OverdriveN_Temperature_Get");
+            IntPtr pOd5Temp = GetProcAddress(adlModule, "ADL2_Overdrive5_Temperature_Get");
 
-            nvmlMemory_t mem = new nvmlMemory_t();
-            int rMem = nvmlDeviceGetMemoryInfo(nvmlDeviceHandle, ref mem);
+            if (pCreate == IntPtr.Zero || pNumAdapters == IntPtr.Zero || pAdapterInfo == IntPtr.Zero) return;
+            if (pOdNTemp == IntPtr.Zero && pOd5Temp == IntPtr.Zero) return;
 
-            if (rUtil == 0 && rMem == 0)
+            var createFn = (ADL2_Main_Control_Create_Delegate)Marshal.GetDelegateForFunctionPointer(pCreate, typeof(ADL2_Main_Control_Create_Delegate));
+            if (createFn(adlMallocCallback, 1, out adlContext) != 0 || adlContext == IntPtr.Zero) return;
+
+            var numFn = (ADL2_Adapter_NumberOfAdapters_Get_Delegate)Marshal.GetDelegateForFunctionPointer(pNumAdapters, typeof(ADL2_Adapter_NumberOfAdapters_Get_Delegate));
+            int numAdapters = 0;
+            if (numFn(adlContext, out numAdapters) != 0 || numAdapters <= 0) return;
+
+            // ADL AdapterInfo struct size is 1564 bytes on Windows x64/x86
+            const int adapterInfoSize = 1564;
+            IntPtr buf = Marshal.AllocHGlobal(adapterInfoSize * numAdapters);
+            try
             {
-                uint memUsedMB = (uint)(mem.used / 1024 / 1024);
-                uint memTotalMB = (uint)(mem.total / 1024 / 1024);
-                WriteStdoutLine(string.Format("GPU_STATS:{0}|{1}|{2}|{3}|{4}",
-                    util.gpu,
-                    rTemp == 0 ? temp.ToString() : "",
-                    memUsedMB,
-                    memTotalMB,
-                    gpuModelName));
+                var infoFn = (ADL2_Adapter_AdapterInfo_Get_Delegate)Marshal.GetDelegateForFunctionPointer(pAdapterInfo, typeof(ADL2_Adapter_AdapterInfo_Get_Delegate));
+                if (infoFn(adlContext, buf, adapterInfoSize * numAdapters) != 0) return;
+
+                ADL2_Adapter_Active_Get_Delegate activeFn = pAdapterActive != IntPtr.Zero
+                    ? (ADL2_Adapter_Active_Get_Delegate)Marshal.GetDelegateForFunctionPointer(pAdapterActive, typeof(ADL2_Adapter_Active_Get_Delegate))
+                    : null;
+
+                for (int i = 0; i < numAdapters; i++)
+                {
+                    IntPtr itemPtr = new IntPtr(buf.ToInt64() + (long)i * adapterInfoSize);
+                    int idx = Marshal.ReadInt32(itemPtr, 4);        // iAdapterIndex
+                    int vendorId = Marshal.ReadInt32(itemPtr, 276); // iVendorID
+                    if (vendorId != 1002 && vendorId != 0x1002) continue;
+                    if (activeFn != null)
+                    {
+                        int active = 0;
+                        if (activeFn(adlContext, idx, out active) != 0 || active == 0) continue;
+                    }
+                    adlAdapterIndex = idx;
+                    break;
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buf);
+            }
+
+            if (adlAdapterIndex < 0) return;
+            if (pOdNTemp != IntPtr.Zero)
+                adl2OdNTempGet = (ADL2_OverdriveN_Temperature_Get_Delegate)Marshal.GetDelegateForFunctionPointer(pOdNTemp, typeof(ADL2_OverdriveN_Temperature_Get_Delegate));
+            if (pOd5Temp != IntPtr.Zero)
+                adl2Od5TempGet = (ADL2_Overdrive5_Temperature_Get_Delegate)Marshal.GetDelegateForFunctionPointer(pOd5Temp, typeof(ADL2_Overdrive5_Temperature_Get_Delegate));
+            adlLoaded = (adl2OdNTempGet != null || adl2Od5TempGet != null);
+        }
+        catch
+        {
+            adlLoaded = false;
+        }
+    }
+
+    static int ReadAmdGpuTemp()
+    {
+        if (!adlLoaded || adlContext == IntPtr.Zero || adlAdapterIndex < 0) return -1;
+        try
+        {
+            if (adl2OdNTempGet != null)
+            {
+                int milliC = 0;
+                if (adl2OdNTempGet(adlContext, adlAdapterIndex, 1, out milliC) == 0 && milliC > 0)
+                {
+                    return milliC / 1000;
+                }
+            }
+            if (adl2Od5TempGet != null)
+            {
+                ADLTemperature t = new ADLTemperature();
+                t.iSize = Marshal.SizeOf(typeof(ADLTemperature));
+                if (adl2Od5TempGet(adlContext, adlAdapterIndex, 0, ref t) == 0 && t.iTemperature > 0)
+                {
+                    return t.iTemperature / 1000;
+                }
             }
         }
         catch { }
+        return -1;
+    }
+
+    static void ReadGpuStats()
+    {
+        if (nvmlLoaded && nvmlDeviceHandle != IntPtr.Zero)
+        {
+            try
+            {
+                nvmlUtilization_t util = new nvmlUtilization_t();
+                int rUtil = nvmlDeviceGetUtilizationRates(nvmlDeviceHandle, ref util);
+
+                uint temp = 0;
+                int rTemp = nvmlDeviceGetTemperature(nvmlDeviceHandle, 0, out temp);
+
+                nvmlMemory_t mem = new nvmlMemory_t();
+                int rMem = nvmlDeviceGetMemoryInfo(nvmlDeviceHandle, ref mem);
+
+                if (rUtil == 0 && rMem == 0)
+                {
+                    uint memUsedMB = (uint)(mem.used / 1024 / 1024);
+                    uint memTotalMB = (uint)(mem.total / 1024 / 1024);
+                    WriteStdoutLine(string.Format("GPU_STATS:{0}|{1}|{2}|{3}|{4}",
+                        util.gpu,
+                        rTemp == 0 ? temp.ToString() : "-1",
+                        memUsedMB,
+                        memTotalMB,
+                        gpuModelName));
+                }
+            }
+            catch { }
+        }
+        else if (adlLoaded)
+        {
+            int amdTemp = ReadAmdGpuTemp();
+            WriteStdoutLine("GPU_TEMP:" + amdTemp.ToString(CultureInfo.InvariantCulture));
+        }
     }
 
     // Native Process List State
@@ -3487,6 +3630,10 @@ class FullscreenWatcher
 
         EmitDrivesIfChanged(true);
         InitNVML();
+        if (!nvmlLoaded)
+        {
+            InitADL();
+        }
 
         bool lastFullscreen = false;
         bool isFirst = true;
