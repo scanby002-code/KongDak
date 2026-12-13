@@ -241,6 +241,7 @@ let config = {
   stripPosition: 'auto', // 'auto' | 'left' | 'right'
   selectedDrive: 'C:',
   excludedDrives: [],
+  addedDrives: [],
   floatingPos: null,
   taskbarX: null,
   trayOffset: 263, // Calibrated: perfectly flush next to Windows 11 tray chevron (~12px margin)
@@ -262,6 +263,12 @@ try {
     config.moduleOrder = normalizeModuleOrder(data.moduleOrder);
     if (!Array.isArray(config.excludedDrives)) {
       config.excludedDrives = [];
+    }
+    config.addedDrives = Array.isArray(config.addedDrives)
+      ? [...new Set(config.addedDrives.map(normalizeDriveMount).filter(m => m && m !== 'C:' && !isDriveExcluded(m)))]
+      : [];
+    if (!isDriveActive(config.selectedDrive)) {
+      config.selectedDrive = 'C:';
     }
     if (!['auto', 'left', 'right'].includes(config.stripPosition)) {
       config.stripPosition = 'auto';
@@ -495,12 +502,33 @@ function isDriveExcluded(mount) {
   return config.excludedDrives.some(ex => normalizeDriveMount(ex) === norm);
 }
 
+function isDriveActive(mount) {
+  const norm = normalizeDriveMount(mount);
+  if (!norm || isDriveExcluded(norm)) return false;
+  if (norm === 'C:') return true;
+  return Array.isArray(config.addedDrives) && config.addedDrives.some(a => normalizeDriveMount(a) === norm);
+}
+
+function getActiveDrives() {
+  const list = [];
+  if (!isDriveExcluded('C:')) list.push('C:');
+  if (Array.isArray(config.addedDrives)) {
+    for (const d of config.addedDrives) {
+      const norm = normalizeDriveMount(d);
+      if (norm && norm !== 'C:' && !isDriveExcluded(norm) && !list.includes(norm)) {
+        list.push(norm);
+      }
+    }
+  }
+  return list;
+}
+
 function refreshDiskAsync(mount, opts = {}) {
   if (!mount) return;
   if (driveTypes.size === 0) return; // Guard: do not statfs before DRIVES list arrives
   if (!opts.allowWhenOff && !isFlyoutOpen && !isStripDiskEnabled()) return;
   const normMount = normalizeDriveMount(mount);
-  if (!normMount || isDriveExcluded(normMount)) return;
+  if (!normMount || isDriveExcluded(normMount) || !isDriveActive(normMount)) return;
   const dtype = driveTypes.get(normMount);
   if (dtype === 4 && !opts.allowNetwork) return; // Skip automatic polling on network drives (4)
   if (diskInFlight.has(normMount)) return;
@@ -798,7 +826,11 @@ function startFullscreenWatcher() {
   }
 
   try {
-    fullscreenWatcherProcess = spawn(exePath, [process.pid.toString()], {
+    const excludedArg = Array.isArray(config.excludedDrives)
+      ? config.excludedDrives.map(d => normalizeDriveMount(d).slice(0, 1)).filter(Boolean).join(',')
+      : '';
+    const watcherArgs = excludedArg ? [process.pid.toString(), excludedArg] : [process.pid.toString()];
+    fullscreenWatcherProcess = spawn(exePath, watcherArgs, {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'ignore']
     });
@@ -813,7 +845,7 @@ function startFullscreenWatcher() {
     watcherDiskState = null;
     watcherDiskIntervalMs = 0;
     if (config.selectedDrive) {
-      const initDrive = isDriveExcluded(config.selectedDrive) ? 'C:' : normalizeDriveMount(config.selectedDrive);
+      const initDrive = isDriveActive(config.selectedDrive) ? normalizeDriveMount(config.selectedDrive) : 'C:';
       sendWatcherCommand(`SET_DISK:${initDrive}`);
     }
     syncWatcherDiskState();
@@ -943,10 +975,11 @@ function startFullscreenWatcher() {
           }
           if (mounts.length > 0) {
             detectedDrives = mounts;
-            const prevMount = normalizeDriveMount(config.selectedDrive || mounts[0]);
-            if (!mounts.includes(prevMount) || isDriveExcluded(prevMount)) {
-              const firstFixed = mounts.find(m => (nextDriveTypes.get(m) || 3) === 3);
-              const fallbackMount = mounts.includes('C:') ? 'C:' : (firstFixed || mounts[0]);
+            const activeMounts = mounts.filter(m => isDriveActive(m));
+            const prevMount = normalizeDriveMount(config.selectedDrive || 'C:');
+            if (!activeMounts.includes(prevMount)) {
+              const firstFixed = activeMounts.find(m => (nextDriveTypes.get(m) || 3) === 3);
+              const fallbackMount = activeMounts.includes('C:') ? 'C:' : (firstFixed || mounts[0]);
               logDebug(`selectedDrive corrected: ${prevMount} -> ${fallbackMount}`);
               config.selectedDrive = fallbackMount;
               hadDiskWriteSinceRefresh = false;
@@ -1772,7 +1805,7 @@ ipcMain.on('close-window', () => {
 ipcMain.on('set-selected-drive', (event, drive) => {
   if (drive && typeof drive === 'string') {
     const normDrive = normalizeDriveMount(drive);
-    if (!normDrive || isDriveExcluded(normDrive)) return;
+    if (!normDrive || !isDriveActive(normDrive)) return;
     config.selectedDrive = normDrive;
     hadDiskWriteSinceRefresh = false;
     saveConfig();
@@ -1784,8 +1817,10 @@ ipcMain.on('set-selected-drive', (event, drive) => {
 
 ipcMain.on('refresh-drive-list', () => {
   if (driveTypes.size === 0 || (!isFlyoutOpen && !isStripDiskEnabled())) return;
-  for (const m of detectedDrives) {
-    refreshDiskAsync(m, { reason: 'flyout', allowNetwork: false });
+  for (const m of getActiveDrives()) {
+    if (detectedDrives.includes(m)) {
+      refreshDiskAsync(m, { reason: 'flyout', allowNetwork: false });
+    }
   }
 });
 
@@ -2127,7 +2162,11 @@ async function collectMetrics() {
       threadCount: cachedTotalThreads || 2500
     };
 
-    const allDisks = detectedDrives.map(m => {
+    const activeDiskMounts = detectedDrives.length > 0
+      ? detectedDrives.filter(m => isDriveActive(m))
+      : getActiveDrives();
+    const candidateDrives = detectedDrives.filter(m => !isDriveActive(m) && !isDriveExcluded(m));
+    const allDisks = activeDiskMounts.map(m => {
       const norm = m.toUpperCase();
       const cached = diskCache.get(norm);
       if (cached) return cached;
@@ -2175,6 +2214,7 @@ async function collectMetrics() {
       disk: diskInfo,
       diskSpeed: cachedDiskSpeed,
       allDisks: allDisks,
+      candidateDrives: candidateDrives,
       topProcesses: cachedTopProcesses,
       openTabs: cachedBrowserTabs,
       systemSummary: systemSummary

@@ -133,6 +133,14 @@ class FullscreenWatcher
     public static extern uint GetDriveTypeW(string lpRootPathName);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool GetVolumeInformationW(
+        string lpRootPathName,
+        StringBuilder lpVolumeNameBuffer, int nVolumeNameSize,
+        out uint lpVolumeSerialNumber, out uint lpMaximumComponentLength,
+        out uint lpFileSystemFlags,
+        StringBuilder lpFileSystemNameBuffer, int nFileSystemNameSize);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern IntPtr CreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode,
         IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
 
@@ -864,6 +872,56 @@ class FullscreenWatcher
     }
 
     static readonly string[] cachedDriveEntries = new string[26];
+    static readonly object excludedDrivesLock = new object();
+    static HashSet<char> excludedDriveLetters = new HashSet<char>();
+
+    static void UpdateExcludedDriveLetters(string raw)
+    {
+        HashSet<char> next = new HashSet<char>();
+        if (!string.IsNullOrEmpty(raw))
+        {
+            foreach (string part in raw.Split(new char[] { ',', '|', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string t = part.Trim().ToUpperInvariant();
+                if (t.Length > 0 && t[0] >= 'A' && t[0] <= 'Z')
+                {
+                    next.Add(t[0]);
+                }
+            }
+        }
+        lock (excludedDrivesLock)
+        {
+            excludedDriveLetters = next;
+        }
+    }
+
+    static bool IsDriveExcludedLetter(char letter)
+    {
+        char up = char.ToUpperInvariant(letter);
+        lock (excludedDrivesLock)
+        {
+            return excludedDriveLetters.Contains(up);
+        }
+    }
+
+    static bool IsAllowedLocalFilesystem(string root)
+    {
+        try
+        {
+            uint serial, maxComp, flags;
+            StringBuilder fsName = new StringBuilder(64);
+            if (!GetVolumeInformationW(root, null, 0, out serial, out maxComp, out flags, fsName, fsName.Capacity))
+            {
+                return false;
+            }
+            string fs = fsName.ToString().Trim().ToUpperInvariant();
+            return fs == "NTFS" || fs == "EXFAT" || fs == "FAT32" || fs == "REFS";
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     static void EmitDrivesIfChanged(bool force)
     {
@@ -881,17 +939,16 @@ class FullscreenWatcher
                     continue;
                 }
                 char letter = (char)('A' + i);
+                if (IsDriveExcludedLetter(letter))
+                {
+                    cachedDriveEntries[i] = null;
+                    continue;
+                }
                 string root = letter + ":\\";
                 uint dtype = GetDriveTypeW(root);
-                if (dtype == 4) // DRIVE_REMOTE (NAS / network share): keep included
+                if (dtype == 2 || dtype == 3) // DRIVE_REMOVABLE / DRIVE_FIXED only (exclude Network=4, CDRom=5, Ram=6, Unknown=0)
                 {
-                    string tok = string.Format("{0}:{1}", letter, dtype);
-                    cachedDriveEntries[i] = tok;
-                    parts.Add(tok);
-                }
-                else if (dtype == 2 || dtype == 3) // DRIVE_REMOVABLE / DRIVE_FIXED: verify physical device number with zero access
-                {
-                    if (IsPhysicalDiskVolume(letter))
+                    if (IsPhysicalDiskVolume(letter) && IsAllowedLocalFilesystem(root))
                     {
                         string tok = string.Format("{0}:{1}", letter, dtype);
                         cachedDriveEntries[i] = tok;
@@ -3414,6 +3471,10 @@ class FullscreenWatcher
             uint.TryParse(args[0], out ownPid);
         }
         parentPid = ownPid;
+        if (args.Length > 1 && !string.IsNullOrEmpty(args[1]))
+        {
+            UpdateExcludedDriveLetters(args[1]);
+        }
 
         IntPtr hParent = ownPid > 0 ? OpenProcess(SYNCHRONIZE, false, ownPid) : IntPtr.Zero;
 
@@ -3444,14 +3505,19 @@ class FullscreenWatcher
                     while ((line = stdinReader.ReadLine()) != null)
                     {
                         line = line.Trim();
-                    if (line.StartsWith("SET_DISK:"))
+                    if (line.StartsWith("EXCLUDED_DRIVES:"))
+                    {
+                        UpdateExcludedDriveLetters(line.Substring("EXCLUDED_DRIVES:".Length).Trim());
+                        EmitDrivesIfChanged(true);
+                    }
+                    else if (line.StartsWith("SET_DISK:"))
                     {
                         string d = line.Substring("SET_DISK:".Length).Trim();
                         if (string.Equals(d, "OFF", StringComparison.OrdinalIgnoreCase))
                         {
                             diskEnabled = false;
                         }
-                        else
+                        else if (d.Length > 0 && !IsDriveExcludedLetter(d[0]))
                         {
                             pendingDisk = d;
                         }
