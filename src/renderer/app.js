@@ -2098,10 +2098,16 @@ const gearPopover = document.getElementById('gear-popover');
 const stripPresetBtns = document.querySelectorAll('#strip-preset-switcher .gear-preset-btn');
 const chkKeepStart = document.getElementById('chk-keep-start');
 const chkShowTemp = document.getElementById('chk-show-temp');
+const stripSizeBtns = document.querySelectorAll('#strip-size-switcher .gear-preset-btn');
 
 let currentStripPos = 'auto';
 let currentTaskbarAlign = 'center';
 let showTemperatureEnabled = false;
+let currentStripSize = 'normal';
+
+function updateStripSizeUI() {
+  stripSizeBtns.forEach(b => b.classList.toggle('active', b.dataset.stripSize === currentStripSize));
+}
 
 function updatePresetUI() {
   const effectivePos = (currentStripPos === 'auto')
@@ -2161,8 +2167,21 @@ if (window.api) {
       }
       showTemperatureEnabled = !!(cfg && cfg.showTemperature);
       if (chkShowTemp) chkShowTemp.checked = showTemperatureEnabled;
+      currentStripSize = (cfg && cfg.stripSize === 'compact') ? 'compact' : 'normal';
+      updateStripSizeUI();
     }).catch(() => {});
   }
+  stripSizeBtns.forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const nextSize = btn.dataset.stripSize === 'compact' ? 'compact' : 'normal';
+      currentStripSize = nextSize;
+      updateStripSizeUI();
+      if (window.api && window.api.setStripSize) {
+        window.api.setStripSize(nextSize);
+      }
+    });
+  });
   if (chkShowTemp) {
     chkShowTemp.addEventListener('change', () => {
       showTemperatureEnabled = !!chkShowTemp.checked;

@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('api', {
   updateFlyoutWidth: (width) => ipcRenderer.send('update-flyout-width', width),
   setBgMode: (mode) => ipcRenderer.send('set-bg-mode', mode),
   setStripPosition: (pos) => ipcRenderer.send('set-strip-position', pos),
+  setStripSize: (size) => ipcRenderer.send('set-strip-size', size),
   getTaskbarAlign: () => ipcRenderer.invoke('get-taskbar-align'),
   setTaskbarAlign: (align) => ipcRenderer.send('set-taskbar-align', align),
   onStripPositionChanged: (callback) => {
