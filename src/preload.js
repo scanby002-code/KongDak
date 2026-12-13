@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('api', {
   setRefreshRate: (rate) => ipcRenderer.send('set-refresh-rate', rate),
   setModules: (modules) => ipcRenderer.send('set-modules', modules),
   setModuleOrder: (order) => ipcRenderer.send('set-module-order', order),
+  setShowTemperature: (enabled) => ipcRenderer.send('set-show-temperature', enabled),
   onStripModeChanged: (callback) => {
     ipcRenderer.on('strip-mode-changed', (event, enabled) => callback(!!enabled));
   },

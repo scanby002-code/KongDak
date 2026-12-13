@@ -1818,6 +1818,13 @@ ipcMain.on('close-window', () => {
   app.quit();
 });
 
+ipcMain.on('set-show-temperature', (event, enabled) => {
+  config.showTemperature = !!enabled;
+  saveConfig();
+  sendStripMetrics();
+  collectMetrics();
+});
+
 ipcMain.on('set-selected-drive', (event, drive) => {
   if (drive && typeof drive === 'string') {
     const normDrive = normalizeDriveMount(drive);

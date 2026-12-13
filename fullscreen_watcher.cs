@@ -1736,6 +1736,7 @@ class FullscreenWatcher
     static volatile string stripText = "CPU --%  RAM --%  GPU --%  \u25BC0K \u25B20K";
     static volatile int stripCpuVal = -1;
     static volatile int stripGpuVal = -1;
+    static volatile int stripGpuTempVal = -1;
     static volatile int stripRamVal = -1;
     static volatile string stripRxStr = "0 B/s";
     static volatile string stripTxStr = "0 B/s";
@@ -2382,7 +2383,14 @@ class FullscreenWatcher
         if (kind == "gpu" && stripModGpu)
         {
             string lbl = shortLbl ? "G" : "GPU";
-            int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
+            int gTemp = stripGpuTempVal;
+            string sampleVal = (gTemp >= 0) ? (gTemp.ToString() + "\u00B0C") : "";
+            float valW = MeasureGdiPlusWidth(mg, stripFontVal, "100%");
+            if (gTemp >= 0)
+            {
+                valW += (float)Math.Max(2.0, 3.0 * scale) + MeasureGdiPlusWidth(mg, stripFontLabel, sampleVal);
+            }
+            int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), valW)) + textExtra;
             rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
             return true;
         }
@@ -2839,7 +2847,7 @@ class FullscreenWatcher
     }
 
     static void DrawGaugeChip(System.Drawing.Graphics g, StripSlotLayout slot, int h, double scale,
-        System.Drawing.Bitmap trackBmp, System.Drawing.Pen ringPen, string label, int valPct, bool useWarnColor)
+        System.Drawing.Bitmap trackBmp, System.Drawing.Pen ringPen, string label, int valPct, bool useWarnColor, int tempC)
     {
         int bmpY = (h - stripRingBoxSize) / 2;
         if (trackBmp != null)
@@ -2874,7 +2882,20 @@ class FullscreenWatcher
             if (valPct >= 95) valBrush = stripBrushCritRed;
             else if (valPct >= 85) valBrush = stripBrushWarnOrange;
         }
-        g.DrawString(valStr, stripFontVal, valBrush, textX, topY + line1H + gapY, stripFmt);
+        float line2Y = topY + line1H + gapY;
+        g.DrawString(valStr, stripFontVal, valBrush, textX, line2Y, stripFmt);
+
+        if (tempC >= 0)
+        {
+            float valW = MeasureGdiPlusWidth(g, stripFontVal, valStr);
+            float tempX = textX + valW + (float)Math.Max(2.0, 3.0 * scale);
+            float tempY = line2Y + Math.Max(0f, (line2H - stripFontLabel.Height) * 0.65f);
+            string tempTxt = tempC.ToString(CultureInfo.InvariantCulture) + "\u00B0C";
+            System.Drawing.SolidBrush tempBrush = stripBrushLabel;
+            if (tempC >= 85) tempBrush = stripBrushCritRed;
+            else if (tempC >= 75) tempBrush = stripBrushWarnOrange;
+            g.DrawString(tempTxt, stripFontLabel, tempBrush, tempX, tempY, stripFmt);
+        }
     }
 
     static void DrawNetChip(System.Drawing.Graphics g, StripSlotLayout slot, int h, double scale)
@@ -3097,7 +3118,7 @@ class FullscreenWatcher
 
         bool shortLbl = (stripCompactTier >= 3);
         string curCpuSig = stripCpuVal.ToString() + "|" + (shortLbl ? 1 : 0);
-        string curGpuSig = stripGpuVal.ToString() + "|" + (shortLbl ? 1 : 0);
+        string curGpuSig = stripGpuVal.ToString() + "|" + stripGpuTempVal.ToString() + "|" + (shortLbl ? 1 : 0);
         string curRamSig = stripRamVal.ToString() + "|" + (shortLbl ? 1 : 0);
         string curNetSig = (stripRxStr ?? "") + "|" + (stripTxStr ?? "") + "|" + stripCompactTier + "|" + ((int)Math.Round(stripNetAnimT * 100.0f)).ToString();
         string curWthSig = (stripWeatherIconKind ?? "") + "|" + (stripWeatherCondStr ?? "") + "|" + (stripTempStr ?? "");
@@ -3138,17 +3159,17 @@ class FullscreenWatcher
 
             if (slot.Kind == "cpu")
             {
-                DrawGaugeChip(g, slot, h, scale, stripTrackCpuBmp, stripPenCpu, shortLbl ? "C" : "CPU", stripCpuVal, true);
+                DrawGaugeChip(g, slot, h, scale, stripTrackCpuBmp, stripPenCpu, shortLbl ? "C" : "CPU", stripCpuVal, true, -1);
                 prevCpuSig = curCpuSig;
             }
             else if (slot.Kind == "gpu")
             {
-                DrawGaugeChip(g, slot, h, scale, stripTrackGpuBmp, stripPenGpu, shortLbl ? "G" : "GPU", stripGpuVal, false);
+                DrawGaugeChip(g, slot, h, scale, stripTrackGpuBmp, stripPenGpu, shortLbl ? "G" : "GPU", stripGpuVal, false, stripGpuTempVal);
                 prevGpuSig = curGpuSig;
             }
             else if (slot.Kind == "ram")
             {
-                DrawGaugeChip(g, slot, h, scale, stripTrackRamBmp, stripPenRam, shortLbl ? "R" : "RAM", stripRamVal, true);
+                DrawGaugeChip(g, slot, h, scale, stripTrackRamBmp, stripPenRam, shortLbl ? "R" : "RAM", stripRamVal, true, -1);
                 prevRamSig = curRamSig;
             }
             else if (slot.Kind == "net")
@@ -3812,6 +3833,16 @@ class FullscreenWatcher
                             int iv;
                             if (k == "cpu") { stripCpuVal = int.TryParse(v, out iv) ? iv : -1; }
                             else if (k == "gpu") { stripGpuVal = int.TryParse(v, out iv) ? iv : -1; }
+                            else if (k == "gputemp")
+                            {
+                                int nextGt = int.TryParse(v, out iv) ? iv : -1;
+                                if ((nextGt >= 0) != (stripGpuTempVal >= 0) ||
+                                    (nextGt >= 0 && stripGpuTempVal >= 0 && nextGt.ToString().Length != stripGpuTempVal.ToString().Length))
+                                {
+                                    stripLayoutDirty = true;
+                                }
+                                stripGpuTempVal = nextGt;
+                            }
                             else if (k == "ram") { stripRamVal = int.TryParse(v, out iv) ? iv : -1; }
                             else if (k == "rx") { stripRxStr = v; }
                             else if (k == "tx") { stripTxStr = v; }

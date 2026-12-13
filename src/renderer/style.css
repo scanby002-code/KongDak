@@ -1376,6 +1376,49 @@ body.bg-light .npp-badge.danger {
   color: #b91c1c;
 }
 
+.gpu-temp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  line-height: 1.2;
+  background: rgba(148, 163, 184, 0.16);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: var(--text-sub);
+}
+
+.gpu-temp-badge.warn {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #fbbf24;
+}
+
+.gpu-temp-badge.danger {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(239, 68, 68, 0.65);
+  color: #f87171;
+}
+
+body.bg-light .gpu-temp-badge {
+  background: rgba(100, 116, 139, 0.1);
+  border-color: rgba(100, 116, 139, 0.3);
+  color: #475569;
+}
+
+body.bg-light .gpu-temp-badge.warn {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(217, 119, 6, 0.45);
+  color: #b45309;
+}
+
+body.bg-light .gpu-temp-badge.danger {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(220, 38, 38, 0.5);
+  color: #b91c1c;
+}
+
 /* Auto-Start with Windows Toggle */
 .autostart-toggle-btn {
   display: inline-flex;

@@ -190,6 +190,10 @@
                   <input type="checkbox" id="chk-keep-start">
                   <span data-i18n="gearKeepStart">시작 버튼은 그대로 두기</span>
                 </label>
+                <label class="gear-keep-label" style="margin-top:4px;">
+                  <input type="checkbox" id="chk-show-temp">
+                  <span data-i18n="gearShowTemp">GPU 온도 표시</span>
+                </label>
               </div>
               <div class="gear-divider"></div>
               <div class="gear-section">
@@ -304,7 +308,10 @@
             <span class="card-icon">🎮</span>
             <span class="card-name" id="card-gpu-name">NVIDIA GeForce RTX 2060 (12 GB)</span>
           </div>
-          <div class="card-main-val" id="card-gpu-percent">0%</div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <div class="card-main-val" id="card-gpu-percent">0%</div>
+            <span class="gpu-temp-badge" id="gpu-temp-badge" style="display:none;"></span>
+          </div>
           <div class="progress-bar-bg">
             <div class="progress-bar-fill fill-gpu" id="bar-gpu" style="width: 0%"></div>
           </div>

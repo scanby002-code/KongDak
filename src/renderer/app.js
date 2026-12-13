@@ -77,6 +77,7 @@ const cardWeatherIconBox = document.getElementById('card-weather-icon-box');
 
 const cardGpuName = document.getElementById('card-gpu-name');
 const cardGpuPercent = document.getElementById('card-gpu-percent');
+const cardGpuTempBadge = document.getElementById('gpu-temp-badge');
 const barGpu = document.getElementById('bar-gpu');
 const cardGpuSub = document.getElementById('card-gpu-sub');
 
@@ -1156,7 +1157,17 @@ if (window.api) {
     if (cardGpuName) cardGpuName.textContent = data.gpu.model || 'NVIDIA GeForce RTX 2060 (12 GB)';
     if (cardGpuSub) {
       const vramInfo = `VRAM ${data.gpu.memUsedGB || '2.7'} / ${data.gpu.memTotalGB || '12.0'} GB`;
-      cardGpuSub.textContent = data.gpu.temp ? `${vramInfo} · ${data.gpu.temp}°C` : vramInfo;
+      cardGpuSub.textContent = vramInfo;
+    }
+    if (cardGpuTempBadge) {
+      if (showTemperatureEnabled && typeof data.gpu.temp === 'number' && data.gpu.temp >= 0) {
+        const gt = Math.round(data.gpu.temp);
+        cardGpuTempBadge.textContent = `${gt}°C`;
+        cardGpuTempBadge.className = 'gpu-temp-badge' + (gt >= 85 ? ' danger' : (gt >= 75 ? ' warn' : ''));
+        cardGpuTempBadge.style.display = 'inline-flex';
+      } else {
+        cardGpuTempBadge.style.display = 'none';
+      }
     }
 
     // 5. Disk
@@ -2086,9 +2097,11 @@ const btnGear = document.getElementById('btn-gear');
 const gearPopover = document.getElementById('gear-popover');
 const stripPresetBtns = document.querySelectorAll('#strip-preset-switcher .gear-preset-btn');
 const chkKeepStart = document.getElementById('chk-keep-start');
+const chkShowTemp = document.getElementById('chk-show-temp');
 
 let currentStripPos = 'auto';
 let currentTaskbarAlign = 'center';
+let showTemperatureEnabled = false;
 
 function updatePresetUI() {
   const effectivePos = (currentStripPos === 'auto')
@@ -2146,7 +2159,17 @@ if (window.api) {
         currentStripPos = cfg.stripPosition;
         updatePresetUI();
       }
+      showTemperatureEnabled = !!(cfg && cfg.showTemperature);
+      if (chkShowTemp) chkShowTemp.checked = showTemperatureEnabled;
     }).catch(() => {});
+  }
+  if (chkShowTemp) {
+    chkShowTemp.addEventListener('change', () => {
+      showTemperatureEnabled = !!chkShowTemp.checked;
+      if (window.api && window.api.setShowTemperature) {
+        window.api.setShowTemperature(showTemperatureEnabled);
+      }
+    });
   }
   if (window.api.onStripPositionChanged) {
     window.api.onStripPositionChanged((pos) => {
