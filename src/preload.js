@@ -31,6 +31,12 @@ contextBridge.exposeInMainWorld('api', {
   onTaskbarAlignChanged: (callback) => {
     ipcRenderer.on('taskbar-align-changed', (event, align) => callback(align));
   },
+  getUpdateInfo: () => ipcRenderer.invoke('get-update-info'),
+  checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
+  openReleasePage: () => ipcRenderer.send('open-release-page'),
+  onUpdateAvailable: (callback) => {
+    ipcRenderer.on('update-available', (event, info) => callback(info));
+  },
   setTheme: (theme) => ipcRenderer.send('set-theme', theme),
   setSelectedDrive: (drive) => ipcRenderer.send('set-selected-drive', drive),
   refreshDriveList: () => ipcRenderer.send('refresh-drive-list'),

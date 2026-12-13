@@ -2074,3 +2074,57 @@ if (window.api) {
     window.api.onTaskbarAlignChanged((align) => updateTaskbarAlignUI(align));
   }
 }
+
+// GitHub Release Update Badge & Manual Check
+const btnUpdate = document.getElementById('btn-update');
+const btnCheckUpdate = document.getElementById('btn-check-update');
+const updateStatusText = document.getElementById('update-status-text');
+
+function applyUpdateInfoUI(info) {
+  if (!info || !btnUpdate) return;
+  if (info.hasUpdate && info.latestTag) {
+    btnUpdate.textContent = `↑ ${info.latestTag}`;
+    btnUpdate.style.display = 'inline-flex';
+    if (updateStatusText && typeof window.t === 'function') {
+      updateStatusText.textContent = window.t('gearUpdateFound', { tag: info.latestTag });
+    }
+  } else {
+    btnUpdate.style.display = 'none';
+  }
+}
+
+if (btnUpdate) {
+  btnUpdate.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (window.api && window.api.openReleasePage) {
+      window.api.openReleasePage();
+    }
+  });
+}
+
+if (btnCheckUpdate) {
+  btnCheckUpdate.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (updateStatusText && typeof window.t === 'function') {
+      updateStatusText.textContent = window.t('gearUpdateChecking');
+    }
+    if (window.api && window.api.checkForUpdates) {
+      try {
+        const info = await window.api.checkForUpdates();
+        applyUpdateInfoUI(info);
+        if (info && !info.hasUpdate && updateStatusText && typeof window.t === 'function') {
+          updateStatusText.textContent = window.t('gearUpdateLatest', { ver: info.currentVersion || '1.0.0' });
+        }
+      } catch (_) {}
+    }
+  });
+}
+
+if (window.api) {
+  if (window.api.getUpdateInfo) {
+    window.api.getUpdateInfo().then(applyUpdateInfoUI).catch(() => {});
+  }
+  if (window.api.onUpdateAvailable) {
+    window.api.onUpdateAvailable(applyUpdateInfoUI);
+  }
+}

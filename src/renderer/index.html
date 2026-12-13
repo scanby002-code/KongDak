@@ -70,6 +70,11 @@
             <div class="speed-row up">
               <span class="arrow">↑</span>
               <span class="val" id="pill-net-up">0 B/s</span>
+              <div class="gear-divider"></div>
+              <div class="gear-section">
+                <button type="button" class="gear-update-btn" id="btn-check-update" data-i18n="gearCheckUpdate">업데이트 확인</button>
+                <div class="gear-update-status" id="update-status-text"></div>
+              </div>
             </div>
           </div>
         </div>
@@ -114,6 +119,7 @@
           <img src="./assets/logo.png" width="20" height="20" class="brand-gauge-icon" alt="KongDak Logo" style="border-radius: 50%; box-shadow: 0 0 10px rgba(0, 242, 254, 0.45); flex-shrink: 0;">
           <span class="brand-name">KongDak</span>
           <span class="brand-tag">PRO</span>
+          <button type="button" class="update-badge-btn" id="btn-update" style="display:none;" data-i18n-title="updateBadgeTitle" title="새 버전이 있습니다 (클릭하여 다운로드)">v1.1.0</button>
         </div>
 
         <!-- Window Actions -->
@@ -193,6 +199,11 @@
                   <button type="button" class="gear-seg-btn" data-align="left" data-i18n="gearStartLeft">왼쪽 정렬</button>
                   <button type="button" class="gear-seg-btn" data-align="center" data-i18n="gearStartCenter">가운데 정렬</button>
                 </div>
+              </div>
+              <div class="gear-divider"></div>
+              <div class="gear-section">
+                <button type="button" class="gear-update-btn" id="btn-check-update" data-i18n="gearCheckUpdate">업데이트 확인</button>
+                <div class="gear-update-status" id="update-status-text"></div>
               </div>
             </div>
           </div>
@@ -330,6 +341,11 @@
             <div style="margin-left: auto; display: flex; align-items: center; gap: 6px;">
               <span class="card-disk-speed" id="card-disk-speed" data-i18n-title="diskSpeedTitle" title="실시간 I/O 속도">R: 0 B/s · W: 0 B/s</span>
               <span class="drive-select-trigger" id="drive-trigger" data-i18n-title="driveTriggerTitle" title="드라이브 변경">▾</span>
+              <div class="gear-divider"></div>
+              <div class="gear-section">
+                <button type="button" class="gear-update-btn" id="btn-check-update" data-i18n="gearCheckUpdate">업데이트 확인</button>
+                <div class="gear-update-status" id="update-status-text"></div>
+              </div>
             </div>
           </div>
           <div class="card-main-val" id="card-disk-val">0 GB / 0 GB</div>
@@ -357,6 +373,11 @@
             <div style="margin-left: auto; display: flex; align-items: center; gap: 8px;">
               <span class="net-ip-badge" id="card-net-ip" data-i18n-title="netIpTitle" title="클릭 시 IP 주소가 클립보드에 복사됩니다">IP: 192.168.0.210 📋</span>
               <span class="card-main-val ping-val" id="card-ping-val">24 ms</span>
+              <div class="gear-divider"></div>
+              <div class="gear-section">
+                <button type="button" class="gear-update-btn" id="btn-check-update" data-i18n="gearCheckUpdate">업데이트 확인</button>
+                <div class="gear-update-status" id="update-status-text"></div>
+              </div>
             </div>
           </div>
           <div class="latency-status">

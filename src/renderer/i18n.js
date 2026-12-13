@@ -116,7 +116,12 @@ const I18N = {
     gearPosRight: '오른쪽',
     gearStartAlignLabel: 'Windows 시작 버튼 정렬',
     gearStartLeft: '왼쪽 정렬',
-    gearStartCenter: '가운데 정렬'
+    gearStartCenter: '가운데 정렬',
+    gearCheckUpdate: '업데이트 확인',
+    gearUpdateChecking: '확인 중...',
+    gearUpdateLatest: '최신 버전입니다 (v{ver})',
+    gearUpdateFound: '새 버전 {tag} 출시! (클릭해 받기)',
+    updateBadgeTitle: 'GitHub Releases에서 새 버전 내려받기'
   },
   en: {
     brandDock: 'PRO',
@@ -232,7 +237,12 @@ const I18N = {
     gearPosRight: 'Right',
     gearStartAlignLabel: 'Windows Start Alignment',
     gearStartLeft: 'Left',
-    gearStartCenter: 'Center'
+    gearStartCenter: 'Center',
+    gearCheckUpdate: 'Check for Updates',
+    gearUpdateChecking: 'Checking...',
+    gearUpdateLatest: 'Up to date (v{ver})',
+    gearUpdateFound: 'New {tag} available! (Click to open)',
+    updateBadgeTitle: 'Download new version from GitHub Releases'
   }
 };
 
