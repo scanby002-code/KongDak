@@ -3887,6 +3887,7 @@ class FullscreenWatcher
 
         bool usePopup = isDesktop || hasTestEdge;
         bool wantCardBg = isDesktop || (hasTestEdge && (detectedEdge == "left" || detectedEdge == "right" || detectedEdge == "top"));
+        bool wantNarrowTray = stripIsNarrowTrayMode;
         stripPaintCardBg = wantCardBg;
 
         bool needRecreate = (stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd) || stripIsPopupMode != usePopup || (!usePopup && stripTrayHwnd != hTray));
@@ -3894,6 +3895,7 @@ class FullscreenWatcher
         {
             DestroyStripWindowOnly();
             stripPaintCardBg = wantCardBg;
+            stripIsNarrowTrayMode = wantNarrowTray;
             IntPtr hInst = GetModuleHandleW(null);
             uint exStyle = usePopup ? (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST) : WS_EX_LAYERED;
             uint style = usePopup
