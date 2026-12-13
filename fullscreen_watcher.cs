@@ -2860,7 +2860,8 @@ class FullscreenWatcher
 
     static bool ComputeVerticalTrayRect(IntPtr hTray, RECT wa, int trayW, int trayH, string detectedEdge, out int x, out int y, out int w, out int h)
     {
-        w = Math.Max(48, trayW - 4);
+        int maxWidthCap = Math.Max(48, trayW - 4);
+        w = Math.Min(maxWidthCap, Math.Max(48, trayW - 4));
         double vTrayScale = Math.Max(0.75, Math.Min(1.6, (w - 4) / 60.0));
         stripCurrentScale = vTrayScale;
         stripIsNarrowTrayMode = true;
@@ -2921,6 +2922,7 @@ class FullscreenWatcher
         {
             int rh = twoLineBase;
             if (k == "gpu" && stripGpuTempVal >= 0) rh += stripFontLabel.Height + 1;
+            else if (k == "disk") rh += stripFontLabel.Height + 1;
             rowHeights.Add(rh);
             totalNeeded += rh;
         }
@@ -3612,6 +3614,12 @@ class FullscreenWatcher
         }
         else if (slot.Kind == "disk")
         {
+            long drBps = Interlocked.Read(ref stripDiskReadBps);
+            long dwBps = Interlocked.Read(ref stripDiskWriteBps);
+            bool showRwLine = (slotH >= l1H + gapY + l2H + l1H + 3.0f);
+            float totalH = l1H + gapY + l2H + (showRwLine ? (l1H + 1.0f) : 0f);
+            topY = slotY + Math.Max(0f, (slotH - totalH) / 2.0f);
+
             string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
             double exactPct = (stripDiskOk && stripDiskTotGB > 0) ? Math.Min(100.0, Math.Max(0.0, stripDiskUsedGB * 100.0 / stripDiskTotGB)) : -1.0;
             int pct = (exactPct >= 0.0) ? (int)Math.Round(exactPct) : -1;
@@ -3645,6 +3653,11 @@ class FullscreenWatcher
                 capLine = stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "G";
             }
             DrawNarrowCentered(g, stripFontVal, stripBrushVal, capLine, cx, topY + l1H + gapY, maxW);
+            if (showRwLine)
+            {
+                string rwTxt = "R" + FormatDiskCompactRate(drBps) + " W" + FormatDiskCompactRate(dwBps);
+                DrawNarrowCentered(g, stripFontLabel, stripBrushLabel, rwTxt, cx, topY + l1H + gapY + l2H + 1.0f, maxW);
+            }
         }
         else if (slot.Kind == "weather")
         {
