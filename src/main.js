@@ -1193,6 +1193,8 @@ function createWindow() {
         mainWindow.showInactive();
         mainWindow.setAlwaysOnTop(true, 'screen-saver');
         mainWindow.webContents.send('toggle-flyout-state', true);
+        sendWatcherCommand('PROCS_ON');
+        setTimeout(() => { try { collectMetrics(); } catch (_) {} }, 500);
         const testFs = process.env.PULSEDOCK_POPUP_FONTSIZE;
         const testLang = process.env.PULSEDOCK_POPUP_LANG;
         setTimeout(async () => {

@@ -993,6 +993,36 @@ if (window.api) {
       cardRamSub.textContent = `${ramPercent}% 점유 중 (${freeRAM} GB 여유 / ${data.mem.totalGB} GB 사용 가능)`;
     }
 
+    const nppWrap = document.getElementById('card-npp-wrap');
+    const nppValEl = document.getElementById('card-npp-val');
+    const nppBadgeEl = document.getElementById('card-npp-badge');
+    if (nppWrap && nppValEl && nppBadgeEl) {
+      const nppMB = data.mem && typeof data.mem.nonPagedMB === 'number' ? data.mem.nonPagedMB : null;
+      if (nppMB !== null && nppMB >= 0) {
+        const valText = nppMB >= 1024 ? `${(nppMB / 1024).toFixed(2)} GB` : `${nppMB} MB`;
+        nppValEl.textContent = typeof window.t === 'function'
+          ? window.t('nppLabel', { val: valText })
+          : `비페이지 풀: ${valText}`;
+        nppWrap.style.display = 'inline-flex';
+        if (nppMB >= 2560) {
+          nppBadgeEl.textContent = typeof window.t === 'function' ? window.t('nppLeak') : '누수 의심';
+          nppBadgeEl.className = 'npp-badge danger';
+          nppBadgeEl.style.display = 'inline-flex';
+          nppWrap.title = typeof window.t === 'function' ? window.t('nppLeakTip') : '작업 관리자 → 성능 → 메모리 → 비페이지 풀 확인 권장';
+        } else if (nppMB >= 1536) {
+          nppBadgeEl.textContent = typeof window.t === 'function' ? window.t('nppHigh') : '높음';
+          nppBadgeEl.className = 'npp-badge warn';
+          nppBadgeEl.style.display = 'inline-flex';
+          nppWrap.title = '';
+        } else {
+          nppBadgeEl.style.display = 'none';
+          nppWrap.title = '';
+        }
+      } else {
+        nppWrap.style.display = 'none';
+      }
+    }
+
     // 3. Network
     const downFormatted = formatBytes(data.net.rx_sec);
     const upFormatted = formatBytes(data.net.tx_sec);
