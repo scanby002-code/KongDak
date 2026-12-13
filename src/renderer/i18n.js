@@ -109,7 +109,14 @@ const I18N = {
     autoStartShort: '시작시 실행',
     autoStartTitleOn: '윈도우 시작 시 자동 실행 (켜짐 - 클릭하여 끄기)',
     autoStartTitleOff: '윈도우 시작 시 자동 실행 (꺼짐 - 클릭하여 켜기)',
-    trayAutoStart: '윈도우 시작 시 자동 실행'
+    trayAutoStart: '윈도우 시작 시 자동 실행',
+    gearTitle: '표시창 및 작업표시줄 위치 설정',
+    gearStripPosLabel: '콩닥 표시창 위치',
+    gearPosLeft: '왼쪽',
+    gearPosRight: '오른쪽',
+    gearStartAlignLabel: 'Windows 시작 버튼 정렬',
+    gearStartLeft: '왼쪽 정렬',
+    gearStartCenter: '가운데 정렬'
   },
   en: {
     brandDock: 'PRO',
@@ -218,7 +225,14 @@ const I18N = {
     autoStartShort: 'Auto-Start',
     autoStartTitleOn: 'Start with Windows (Enabled - Click to Disable)',
     autoStartTitleOff: 'Start with Windows (Disabled - Click to Enable)',
-    trayAutoStart: 'Start with Windows'
+    trayAutoStart: 'Start with Windows',
+    gearTitle: 'Strip & Taskbar Position Settings',
+    gearStripPosLabel: 'KongDak Strip Position',
+    gearPosLeft: 'Left',
+    gearPosRight: 'Right',
+    gearStartAlignLabel: 'Windows Start Alignment',
+    gearStartLeft: 'Left',
+    gearStartCenter: 'Center'
   }
 };
 

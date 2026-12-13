@@ -261,6 +261,11 @@ class FullscreenWatcher
         IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam,
         uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
 
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeoutStr(
+        IntPtr hWnd, uint Msg, IntPtr wParam, string lParam,
+        uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
     [DllImport("user32.dll")]
     public static extern bool IsWindow(IntPtr hWnd);
 
@@ -3417,6 +3422,42 @@ class FullscreenWatcher
                         if (int.TryParse(line.Substring("DISK_INTERVAL:".Length).Trim(), out ms))
                         {
                             diskPollTicks = (ms >= 1500) ? 8 : 4;
+                        }
+                    }
+                    else if (line == "GET_TASKBAR_AL")
+                    {
+                        int al, da;
+                        ReadTaskbarAlignmentAndWidgets(out al, out da);
+                        WriteStdoutLine("TASKBAR_AL:" + (al == 0 ? "0" : "1"));
+                    }
+                    else if (line.StartsWith("SET_TASKBAR_AL:"))
+                    {
+                        string v = line.Substring("SET_TASKBAR_AL:".Length).Trim();
+                        if (v == "0" || v == "1")
+                        {
+                            int nextAl = (v == "0") ? 0 : 1;
+                            try
+                            {
+                                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", true))
+                                {
+                                    if (key != null)
+                                    {
+                                        key.SetValue("TaskbarAl", nextAl, RegistryValueKind.DWord);
+                                    }
+                                }
+                                IntPtr smRes;
+                                SendMessageTimeoutStr(new IntPtr(0xFFFF), WM_SETTINGCHANGE, IntPtr.Zero, "TraySettings", SMTO_ABORTIFHUNG, 1000, out smRes);
+                            }
+                            catch { }
+                            WriteStdoutLine("TASKBAR_AL:" + nextAl);
+                            if (string.Equals(stripPositionMode, "left", StringComparison.OrdinalIgnoreCase))
+                            {
+                                stripLayoutDirty = true;
+                                if (stripEnabled && stripHostHwnd != IntPtr.Zero)
+                                {
+                                    PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
+                                }
+                            }
                         }
                     }
                     else if (line.StartsWith("RUNKEY_CLEAN:"))

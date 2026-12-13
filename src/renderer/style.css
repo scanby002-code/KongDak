@@ -1089,7 +1089,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 .window-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .action-pill-btn {
@@ -1145,6 +1145,101 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   background: rgba(239, 68, 68, 0.4);
   border-color: rgba(239, 68, 68, 0.8);
   color: #fff;
+}
+
+/* Header Quick Settings Gear Popover */
+.gear-menu-wrapper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.gear-popover {
+  display: none;
+  position: absolute;
+  top: 30px;
+  right: 0;
+  z-index: 250;
+  min-width: 210px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(14px);
+}
+
+.gear-popover.open {
+  display: block;
+}
+
+body.bg-light .gear-popover {
+  background: rgba(255, 255, 255, 0.98);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+}
+
+.gear-section-label {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+  white-space: nowrap;
+}
+
+.gear-seg-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.gear-seg-btn {
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-main);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.gear-seg-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.gear-seg-btn.active {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #09111e;
+}
+
+body.bg-light .gear-seg-btn {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(15, 23, 42, 0.04);
+  color: #1e293b;
+}
+
+body.bg-light .gear-seg-btn:hover {
+  background: rgba(15, 23, 42, 0.09);
+}
+
+body.bg-light .gear-seg-btn.active {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
+.gear-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.1);
+  margin: 9px 0;
+}
+
+body.bg-light .gear-divider {
+  background: rgba(15, 23, 42, 0.1);
 }
 
 /* Auto-Start with Windows Toggle */

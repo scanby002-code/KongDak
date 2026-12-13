@@ -906,6 +906,12 @@ function startFullscreenWatcher() {
           logDebug(line.trim());
         } else if (line.startsWith('DOCK_RAISED:')) {
           logDebug(line.trim());
+        } else if (line.startsWith('TASKBAR_AL:')) {
+          const alVal = line.substring(11).trim() === '0' ? 'left' : 'center';
+          cachedTaskbarAlign = alVal;
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('taskbar-align-changed', alVal);
+          }
         } else if (line.startsWith('DISK_PDH_')) {
           logDebug(line.trim());
         } else if (line.startsWith('DRIVES:')) {
@@ -1194,10 +1200,15 @@ function createWindow() {
               await mainWindow.webContents.executeJavaScript(`document.querySelector('.font-size-btn[data-size="${testFs}"]')?.click();`);
               await new Promise(r => setTimeout(r, 500));
             }
+            if (process.env.PULSEDOCK_POPUP_GEAR === '1') {
+              await mainWindow.webContents.executeJavaScript(`document.getElementById('btn-gear')?.click();`);
+              await new Promise(r => setTimeout(r, 400));
+            }
             const img = await mainWindow.webContents.capturePage();
             fs.mkdirSync(popupDumpDir, { recursive: true });
             const effectiveLang = testLang || config.lang || 'ko';
-            const tag = `${effectiveLang}_${testFs || 'normal'}`;
+            const gearSuffix = process.env.PULSEDOCK_POPUP_GEAR === '1' ? '_gear' : '';
+            const tag = `${effectiveLang}_${testFs || 'normal'}${gearSuffix}`;
             fs.writeFileSync(path.join(popupDumpDir, `popup_${tag}.png`), img.toPNG());
             logDebug(`POPUP_DUMP_SAVED:${tag}`);
           } catch (e) {}
@@ -1615,6 +1626,33 @@ ipcMain.on('set-bg-mode', (event, mode) => {
   }
 });
 
+ipcMain.on('set-strip-position', (event, pos) => {
+  if (pos === 'left' || pos === 'right') {
+    config.stripPosition = pos;
+    saveConfig();
+    sendWatcherCommand(`STRIP_POS:${pos}`);
+    if (config.taskbarStrip) {
+      sendStripMetrics();
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('strip-position-changed', pos);
+    }
+  }
+});
+
+ipcMain.handle('get-taskbar-align', () => {
+  sendWatcherCommand('GET_TASKBAR_AL');
+  return cachedTaskbarAlign;
+});
+
+ipcMain.on('set-taskbar-align', (event, align) => {
+  if (align === 'left' || align === 'center') {
+    const val = align === 'left' ? '0' : '1';
+    cachedTaskbarAlign = align;
+    sendWatcherCommand(`SET_TASKBAR_AL:${val}`);
+  }
+});
+
 ipcMain.on('set-theme', (event, theme) => {
   if (['cyber-neon', 'sapphire', 'emerald', 'stealth-dark'].includes(theme)) {
     config.theme = theme;
@@ -1942,6 +1980,7 @@ function resolveProcessRole(name, cmd = '', pPath = '') {
 }
 
 let isCollectingMetrics = false;
+let cachedTaskbarAlign = 'center';
 let metricsInterval = null;
 let currentMetricsIntervalMs = 1000;
 
