@@ -278,7 +278,7 @@ try {
     if (!['normal', 'compact'].includes(config.stripSize)) {
       config.stripSize = 'normal';
     }
-    if (!['auto', 'left', 'right'].includes(config.stripPosition)) {
+    if (!['auto', 'left', 'right', 'desktop-left', 'desktop-right'].includes(config.stripPosition)) {
       config.stripPosition = 'auto';
     }
     // M4 Section 2: Always start in native taskbar strip mode regardless of any legacy saved value
@@ -742,6 +742,21 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
     const flyoutHeight = Math.min(effectiveH, maxAllowedHeight);
 
     if (config.taskbarStrip) {
+      if (config.stripPosition === 'desktop-left' || config.stripPosition === 'desktop-right') {
+        let flyX;
+        if (config.stripPosition === 'desktop-left') {
+          const rightDip = (stripScreenBounds && stripScreenBounds.right > 0) ? Math.round(stripScreenBounds.right / scale) : (workArea.x + 160);
+          flyX = Math.max(workArea.x + 8, Math.min(rightDip + 8, workArea.x + workArea.width - flyoutWidth - 8));
+        } else {
+          const leftDip = (stripScreenBounds && stripScreenBounds.left > 0) ? Math.round(stripScreenBounds.left / scale) : (workArea.x + workArea.width - 160);
+          flyX = Math.max(workArea.x + 8, Math.min(leftDip - 8 - flyoutWidth, workArea.x + workArea.width - flyoutWidth - 8));
+        }
+        const widgetMidY = (stripScreenBounds && stripScreenBounds.bottom > stripScreenBounds.top)
+          ? Math.round(((stripScreenBounds.top + stripScreenBounds.bottom) / 2) / scale)
+          : (workArea.y + Math.floor(workArea.height / 2));
+        const flyY = Math.max(workArea.y + 8, Math.min(widgetMidY - Math.floor(flyoutHeight / 2), workArea.y + workArea.height - flyoutHeight - 8));
+        return { x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight };
+      }
       let flyX = Math.max(workArea.x + 8, Math.min(x, workArea.x + workArea.width - flyoutWidth - 8));
       if (stripScreenBounds && stripScreenBounds.right > 0) {
         const rightDip = Math.round(stripScreenBounds.right / scale);
@@ -864,7 +879,7 @@ function startFullscreenWatcher() {
     }
     sendDockHwnd();
     if (config.taskbarStrip) {
-      const initPos = ['auto', 'left', 'right'].includes(config.stripPosition) ? config.stripPosition : 'auto';
+      const initPos = ['auto', 'left', 'right', 'desktop-left', 'desktop-right'].includes(config.stripPosition) ? config.stripPosition : 'auto';
       sendWatcherCommand(`STRIP_POS:${initPos}`);
       sendWatcherCommand('STRIP_ON');
       sendStripMetrics();
@@ -1561,7 +1576,7 @@ function sendStripMetrics() {
   const txNum = Number(lastStripMetrics.tx) || 0;
   const netActive = (rxNum > 50 * 1024 || txNum > 20 * 1024) ? 1 : 0;
   const theme = config.theme || 'cyber-neon';
-  const pos = ['auto', 'left', 'right'].includes(config.stripPosition) ? config.stripPosition : 'auto';
+  const pos = ['auto', 'left', 'right', 'desktop-left', 'desktop-right'].includes(config.stripPosition) ? config.stripPosition : 'auto';
   const gpuTempEffective = (process.env.PULSEDOCK_TEST_GPU_TEMP !== undefined && process.env.PULSEDOCK_TEST_GPU_TEMP !== '')
     ? parseInt(process.env.PULSEDOCK_TEST_GPU_TEMP, 10)
     : ((cachedGpu && typeof cachedGpu.temp === 'number') ? Math.round(cachedGpu.temp) : -1);
@@ -1701,7 +1716,7 @@ ipcMain.on('set-strip-size', (event, size) => {
 });
 
 ipcMain.on('set-strip-position', (event, pos) => {
-  if (pos === 'auto' || pos === 'left' || pos === 'right') {
+  if (['auto', 'left', 'right', 'desktop-left', 'desktop-right'].includes(pos)) {
     config.stripPosition = pos;
     saveConfig();
     sendWatcherCommand(`STRIP_POS:${pos}`);
