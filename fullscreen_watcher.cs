@@ -1763,6 +1763,8 @@ class FullscreenWatcher
     static volatile bool stripDiskOk = false;
     static volatile bool stripHasStructuredData = false;
     static volatile bool stripLayoutDirty = false;
+    static string stripSizeMode = "normal";
+    static bool stripCacheCompact = false;
     static int stripCompactTier = 0;
     static int stripFixedW = 260;
     static int stripLastMeasuredW = 0;
@@ -2204,30 +2206,39 @@ class FullscreenWatcher
 
     static float stripNetArrowW = 10f;
 
+    static double GetStripVisualScale(double baseScale)
+    {
+        return string.Equals(stripSizeMode, "compact", StringComparison.Ordinal) ? (baseScale * 0.85) : baseScale;
+    }
+
     static void EnsureStripThemeResources(double scale)
     {
+        double vScale = GetStripVisualScale(scale);
+        bool isCompact = string.Equals(stripSizeMode, "compact", StringComparison.Ordinal);
         string themeNow = stripThemeName ?? "cyber-neon";
-        if (stripThemeResourcesValid && Math.Abs(stripCacheScale - scale) < 0.01 &&
+        if (stripThemeResourcesValid && Math.Abs(stripCacheScale - vScale) < 0.01 &&
+            stripCacheCompact == isCompact &&
             stripCacheLight == stripLightTheme && string.Equals(stripCacheTheme, themeNow, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
         DisposeStripThemeResources();
-        stripCacheScale = scale;
+        stripCacheScale = vScale;
+        stripCacheCompact = isCompact;
         stripCacheLight = stripLightTheme;
         stripCacheTheme = themeNow;
         stripForceFullRedraw = true;
 
-        stripRingBoxSize = Math.Max(20, (int)Math.Round(24.0 * scale));
-        stripNetDotSize = Math.Max(14, (int)Math.Round(18.0 * scale));
-        stripWeatherIconSize = Math.Max(14, (int)Math.Round(18.0 * scale));
-        stripInnerGap = Math.Max(3, (int)Math.Round(4.0 * scale));
-        stripOuterPad = Math.Max(4, (int)Math.Round(4.0 * scale));
+        stripRingBoxSize = Math.Max(18, (int)Math.Round(24.0 * vScale));
+        stripNetDotSize = Math.Max(12, (int)Math.Round(18.0 * vScale));
+        stripWeatherIconSize = Math.Max(12, (int)Math.Round(18.0 * vScale));
+        stripInnerGap = Math.Max(2, (int)Math.Round(4.0 * vScale));
+        stripOuterPad = Math.Max(3, (int)Math.Round(4.0 * vScale));
 
-        stripFontLabel = new System.Drawing.Font("Segoe UI", (float)(8.2 * scale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
-        stripFontVal = new System.Drawing.Font("Segoe UI", (float)(11.0 * scale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
-        stripFontNet = new System.Drawing.Font("Segoe UI", (float)(9.5 * scale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
-        stripFontBadge = new System.Drawing.Font("Segoe UI", (float)(8.0 * scale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        stripFontLabel = new System.Drawing.Font("Segoe UI", (float)(8.2 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        stripFontVal = new System.Drawing.Font("Segoe UI", (float)(11.0 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        stripFontNet = new System.Drawing.Font("Segoe UI", (float)(9.5 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        stripFontBadge = new System.Drawing.Font("Segoe UI", (float)(8.0 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFmt = new System.Drawing.StringFormat(System.Drawing.StringFormat.GenericTypographic);
         stripFmt.FormatFlags |= System.Drawing.StringFormatFlags.NoWrap | System.Drawing.StringFormatFlags.MeasureTrailingSpaces;
         stripFmt.Trimming = System.Drawing.StringTrimming.None;
@@ -2282,12 +2293,12 @@ class FullscreenWatcher
         stripPenRam.StartCap = stripPenRam.EndCap = System.Drawing.Drawing2D.LineCap.Round;
         stripPenDisk.StartCap = stripPenDisk.EndCap = System.Drawing.Drawing2D.LineCap.Round;
 
-        stripTrackCpuBmp = CreateRingTrackBitmap(stripRingBoxSize, scale, lt, "C");
-        stripTrackGpuBmp = CreateRingTrackBitmap(stripRingBoxSize, scale, lt, "G");
-        stripTrackRamBmp = CreateRingTrackBitmap(stripRingBoxSize, scale, lt, "M");
+        stripTrackCpuBmp = CreateRingTrackBitmap(stripRingBoxSize, vScale, lt, "C");
+        stripTrackGpuBmp = CreateRingTrackBitmap(stripRingBoxSize, vScale, lt, "G");
+        stripTrackRamBmp = CreateRingTrackBitmap(stripRingBoxSize, vScale, lt, "M");
         string dkChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
         stripCacheDiskBadge = dkChar;
-        stripTrackDiskBmp = CreateRingTrackBitmap(stripRingBoxSize, scale, lt, dkChar);
+        stripTrackDiskBmp = CreateRingTrackBitmap(stripRingBoxSize, vScale, lt, dkChar);
 
         stripWeatherSunnyBmp = CreateWeatherSvgBitmap("sunny", stripWeatherIconSize, lt);
         stripWeatherRainBmp = CreateWeatherSvgBitmap("rain", stripWeatherIconSize, lt);
@@ -2548,7 +2559,8 @@ class FullscreenWatcher
     static int BuildTemplateFromOrder(int tier, double scale, List<string> order, bool worstCase, bool commitSlotState, out List<StripSlotLayout> slots)
     {
         EnsureStripThemeResources(scale);
-        int gap = (tier >= 2) ? Math.Max(3, (int)Math.Round(5.0 * scale)) : Math.Max(5, (int)Math.Round(8.0 * scale));
+        double vScale = GetStripVisualScale(scale);
+        int gap = (tier >= 2) ? Math.Max(3, (int)Math.Round(5.0 * vScale)) : Math.Max(4, (int)Math.Round(8.0 * vScale));
         DateTime nowUtc = DateTime.UtcNow;
 
         List<string> activeKinds = new List<string>();
@@ -2562,12 +2574,12 @@ class FullscreenWatcher
             {
                 string kind = rawKind.ToLowerInvariant();
                 int sw;
-                if (TryMeasureSlotRawWidth(mg, kind, tier, scale, !worstCase, out sw))
+                if (TryMeasureSlotRawWidth(mg, kind, tier, vScale, !worstCase, out sw))
                 {
                     int rawSw = sw;
                     if (commitSlotState)
                     {
-                        sw = ResolveSlotReservedWidth(kind, sw, tier, scale, nowUtc);
+                        sw = ResolveSlotReservedWidth(kind, sw, tier, vScale, nowUtc);
                     }
                     activeKinds.Add(kind);
                     rawWidths.Add(rawSw);
@@ -3110,6 +3122,7 @@ class FullscreenWatcher
 
         double scale = stripCurrentScale > 0 ? stripCurrentScale : Math.Max(1.0, (h + 4) / 48.0);
         EnsureStripThemeResources(scale);
+        double vScale = GetStripVisualScale(scale);
         if (!EnsureStripDibSurface(w, h)) return;
 
         bool doFull = forceAll || stripForceFullRedraw;
@@ -3159,32 +3172,32 @@ class FullscreenWatcher
 
             if (slot.Kind == "cpu")
             {
-                DrawGaugeChip(g, slot, h, scale, stripTrackCpuBmp, stripPenCpu, shortLbl ? "C" : "CPU", stripCpuVal, true, -1);
+                DrawGaugeChip(g, slot, h, vScale, stripTrackCpuBmp, stripPenCpu, shortLbl ? "C" : "CPU", stripCpuVal, true, -1);
                 prevCpuSig = curCpuSig;
             }
             else if (slot.Kind == "gpu")
             {
-                DrawGaugeChip(g, slot, h, scale, stripTrackGpuBmp, stripPenGpu, shortLbl ? "G" : "GPU", stripGpuVal, false, stripGpuTempVal);
+                DrawGaugeChip(g, slot, h, vScale, stripTrackGpuBmp, stripPenGpu, shortLbl ? "G" : "GPU", stripGpuVal, false, stripGpuTempVal);
                 prevGpuSig = curGpuSig;
             }
             else if (slot.Kind == "ram")
             {
-                DrawGaugeChip(g, slot, h, scale, stripTrackRamBmp, stripPenRam, shortLbl ? "R" : "RAM", stripRamVal, true, -1);
+                DrawGaugeChip(g, slot, h, vScale, stripTrackRamBmp, stripPenRam, shortLbl ? "R" : "RAM", stripRamVal, true, -1);
                 prevRamSig = curRamSig;
             }
             else if (slot.Kind == "net")
             {
-                DrawNetChip(g, slot, h, scale);
+                DrawNetChip(g, slot, h, vScale);
                 prevNetSig = curNetSig;
             }
             else if (slot.Kind == "weather")
             {
-                DrawWeatherChip(g, slot, h, scale);
+                DrawWeatherChip(g, slot, h, vScale);
                 prevWeatherSig = curWthSig;
             }
             else if (slot.Kind == "disk")
             {
-                DrawDiskChip(g, slot, h, scale);
+                DrawDiskChip(g, slot, h, vScale);
                 prevDiskSig = curDiskSig;
             }
             anyDrawn = true;
@@ -3856,6 +3869,15 @@ class FullscreenWatcher
                                 if (!string.Equals(stripPositionMode, normPos, StringComparison.Ordinal))
                                 {
                                     stripPositionMode = normPos;
+                                    stripLayoutDirty = true;
+                                }
+                            }
+                            else if (k == "size")
+                            {
+                                string normSize = (v == "compact") ? "compact" : "normal";
+                                if (!string.Equals(stripSizeMode, normSize, StringComparison.Ordinal))
+                                {
+                                    stripSizeMode = normSize;
                                     stripLayoutDirty = true;
                                 }
                             }

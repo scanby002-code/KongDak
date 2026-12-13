@@ -248,7 +248,8 @@ let config = {
   refreshRate: 1000,
   modules: { cpu: true, gpu: true, ram: true, net: true, weather: true, disk: false },
   moduleOrder: [...DEFAULT_MODULE_ORDER],
-  showTemperature: false
+  showTemperature: false,
+  stripSize: 'normal'
 };
 
 // Load config
@@ -273,6 +274,9 @@ try {
     }
     if (typeof config.showTemperature !== 'boolean') {
       config.showTemperature = false;
+    }
+    if (!['normal', 'compact'].includes(config.stripSize)) {
+      config.stripSize = 'normal';
     }
     if (!['auto', 'left', 'right'].includes(config.stripPosition)) {
       config.stripPosition = 'auto';
@@ -1562,7 +1566,8 @@ function sendStripMetrics() {
     ? parseInt(process.env.PULSEDOCK_TEST_GPU_TEMP, 10)
     : ((cachedGpu && typeof cachedGpu.temp === 'number') ? Math.round(cachedGpu.temp) : -1);
   const stripGpuTemp = (config.showTemperature === true && !isNaN(gpuTempEffective) && gpuTempEffective >= 0) ? gpuTempEffective : -1;
-  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}`;
+  const stripSize = config.stripSize === 'compact' ? 'compact' : 'normal';
+  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}`;
   if (diskModOn) {
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     const dc = diskCache.get(selMount);
@@ -1682,6 +1687,16 @@ ipcMain.on('set-bg-mode', (event, mode) => {
   if (['dark', 'light', 'system'].includes(mode)) {
     config.bgMode = mode;
     saveConfig();
+  }
+});
+
+ipcMain.on('set-strip-size', (event, size) => {
+  if (size === 'normal' || size === 'compact') {
+    config.stripSize = size;
+    saveConfig();
+    if (config.taskbarStrip) {
+      sendStripMetrics();
+    }
   }
 });
 
