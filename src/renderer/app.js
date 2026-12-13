@@ -2096,6 +2096,7 @@ document.querySelectorAll('.metric-chip').forEach(chip => {
 const btnGear = document.getElementById('btn-gear');
 const gearPopover = document.getElementById('gear-popover');
 const stripPresetBtns = document.querySelectorAll('#strip-preset-switcher .gear-preset-btn');
+const desktopVerticalBtns = document.querySelectorAll('#desktop-vertical-switcher .gear-preset-btn');
 const chkKeepStart = document.getElementById('chk-keep-start');
 const chkShowTemp = document.getElementById('chk-show-temp');
 const stripSizeBtns = document.querySelectorAll('#strip-size-switcher .gear-preset-btn');
@@ -2110,6 +2111,12 @@ function updateStripSizeUI() {
 }
 
 function updatePresetUI() {
+  if (currentStripPos === 'desktop-left' || currentStripPos === 'desktop-right') {
+    stripPresetBtns.forEach(b => b.classList.remove('active'));
+    desktopVerticalBtns.forEach(b => b.classList.toggle('active', b.dataset.desktopPos === currentStripPos));
+    return;
+  }
+  desktopVerticalBtns.forEach(b => b.classList.remove('active'));
   const effectivePos = (currentStripPos === 'auto')
     ? (currentTaskbarAlign === 'left' ? 'right' : 'left')
     : currentStripPos;
@@ -2154,6 +2161,18 @@ stripPresetBtns.forEach(btn => {
     if (window.api) {
       if (window.api.setStripPosition) window.api.setStripPosition(nextPos);
       if (!keepStart && window.api.setTaskbarAlign) window.api.setTaskbarAlign(nextAlign);
+    }
+  });
+});
+
+desktopVerticalBtns.forEach(btn => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const nextPos = btn.dataset.desktopPos === 'desktop-right' ? 'desktop-right' : 'desktop-left';
+    currentStripPos = nextPos;
+    updatePresetUI();
+    if (window.api && window.api.setStripPosition) {
+      window.api.setStripPosition(nextPos);
     }
   });
 });
