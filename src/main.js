@@ -1,7 +1,9 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, clipboard, powerMonitor, net: electronNet, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, clipboard, powerMonitor, net: electronNet, shell, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const osBuildNum = (() => { const m = os.release().split('.'); return parseInt(m[2], 10) || 0; })();
+const isWin10 = (process.platform === 'win32' && osBuildNum > 0 && osBuildNum < 22000);
 const net = require('net');
 const { spawn } = require('child_process');
 
@@ -1307,6 +1309,10 @@ function createWindow() {
               await mainWindow.webContents.executeJavaScript(`document.getElementById('card-storage')?.click();`);
               await new Promise(r => setTimeout(r, 400));
             }
+            const b = getTargetBounds(true);
+            mainWindow.setBounds(b);
+            const disp = screen.getDisplayNearestPoint({ x: b.x, y: b.y }) || screen.getPrimaryDisplay();
+            logDebug(`POPUP_DUMP_BOUNDS:${b.x},${b.y},${b.width},${b.height}|edge=${currentTrayEdge || 'bottom'}|wa=${disp.workArea.x},${disp.workArea.y},${disp.workArea.width},${disp.workArea.height}`);
             const img = await mainWindow.webContents.capturePage();
             fs.mkdirSync(popupDumpDir, { recursive: true });
             const effectiveLang = testLang || config.lang || 'ko';
@@ -1952,7 +1958,32 @@ ipcMain.on('request-browser-tabs', () => {
 });
 
 ipcMain.handle('get-config', () => {
-  return config;
+  return { ...config, isWin10 };
+});
+
+ipcMain.handle('move-win10-taskbar-edge', async (event, edge) => {
+  if (!isWin10) return { ok: false, reason: 'not_win10' };
+  const targetEdge = String(edge || '').toLowerCase();
+  if (!['top', 'bottom', 'left', 'right'].includes(targetEdge)) {
+    return { ok: false, reason: 'invalid_edge' };
+  }
+  const isEn = config.lang === 'en' || (config.lang === 'auto' && !(app.getLocale() || '').toLowerCase().startsWith('ko'));
+  const res = await dialog.showMessageBox(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, {
+    type: 'warning',
+    buttons: isEn ? ['OK', 'Cancel'] : ['확인', '취소'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    title: 'KongDak',
+    message: isEn
+      ? 'Moving the taskbar position will briefly refresh Windows Explorer, which may close open File Explorer windows. Continue?'
+      : '작업표시줄 위치를 이동하면 Windows 탐색기가 잠시 새로고침되며, 열려 있는 폴더 창이 닫힐 수 있습니다. 계속하시겠습니까?'
+  });
+  if (res.response === 0 && isWin10) {
+    sendWatcherCommand(`MOVE_TASKBAR_WIN10:${targetEdge}`);
+    return { ok: true };
+  }
+  return { ok: false, reason: 'cancelled' };
 });
 
 let saveConfigTimer = null;

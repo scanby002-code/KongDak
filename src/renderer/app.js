@@ -2100,6 +2100,9 @@ const desktopVerticalBtns = document.querySelectorAll('#desktop-vertical-switche
 const chkKeepStart = document.getElementById('chk-keep-start');
 const chkShowTemp = document.getElementById('chk-show-temp');
 const stripSizeBtns = document.querySelectorAll('#strip-size-switcher .gear-preset-btn');
+const win10TraySection = document.getElementById('win10-tray-section');
+const win10TrayDivider = document.getElementById('win10-tray-divider');
+const win10TrayEdgeBtns = document.querySelectorAll('#win10-tray-edge-switcher .gear-preset-btn');
 
 let currentStripPos = 'auto';
 let currentTaskbarAlign = 'center';
@@ -2188,8 +2191,21 @@ if (window.api) {
       if (chkShowTemp) chkShowTemp.checked = showTemperatureEnabled;
       currentStripSize = (cfg && cfg.stripSize === 'compact') ? 'compact' : 'normal';
       updateStripSizeUI();
+      if (cfg && cfg.isWin10 === true) {
+        if (win10TraySection) win10TraySection.style.display = '';
+        if (win10TrayDivider) win10TrayDivider.style.display = '';
+      }
     }).catch(() => {});
   }
+  win10TrayEdgeBtns.forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const targetEdge = btn.dataset.trayEdge;
+      if (window.api && window.api.moveWin10TaskbarEdge && targetEdge) {
+        window.api.moveWin10TaskbarEdge(targetEdge).catch(() => {});
+      }
+    });
+  });
   stripSizeBtns.forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();

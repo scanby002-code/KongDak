@@ -1262,6 +1262,17 @@ body.bg-light .gear-preset-btn.active {
   text-align: center;
 }
 
+.gear-edge-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.gear-edge-row .gear-preset-btn {
+  text-align: center;
+  padding: 5px 4px;
+}
+
 .gear-divider {
   height: 1px;
   background: rgba(255, 255, 255, 0.1);

@@ -3765,6 +3765,52 @@ class FullscreenWatcher
         }
     }
 
+    static void MoveTaskbarWin10(string edge)
+    {
+        try
+        {
+            if (Environment.OSVersion.Version.Build >= 22000 || Environment.OSVersion.Version.Build <= 0)
+            {
+                return;
+            }
+            byte edgeVal;
+            if (edge == "left") edgeVal = 0;
+            else if (edge == "top") edgeVal = 1;
+            else if (edge == "right") edgeVal = 2;
+            else if (edge == "bottom") edgeVal = 3;
+            else return;
+
+            bool updated = false;
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3", true))
+            {
+                if (key != null)
+                {
+                    byte[] settings = key.GetValue("Settings") as byte[];
+                    if (settings != null && settings.Length >= 40)
+                    {
+                        settings[12] = edgeVal;
+                        key.SetValue("Settings", settings, RegistryValueKind.Binary);
+                        key.Flush();
+                        updated = true;
+                    }
+                }
+            }
+            if (!updated) return;
+
+            foreach (Process p in Process.GetProcessesByName("explorer"))
+            {
+                try { p.Kill(); } catch { }
+            }
+            Thread.Sleep(500);
+            string explorerPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+            if (File.Exists(explorerPath))
+            {
+                Process.Start(new ProcessStartInfo(explorerPath) { UseShellExecute = false });
+            }
+        }
+        catch { }
+    }
+
     static IntPtr StripChildWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         switch (msg)
@@ -4242,6 +4288,11 @@ class FullscreenWatcher
                         {
                             PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
                         }
+                    }
+                    else if (line.StartsWith("MOVE_TASKBAR_WIN10:"))
+                    {
+                        string targetEdge = line.Substring("MOVE_TASKBAR_WIN10:".Length).Trim().ToLowerInvariant();
+                        MoveTaskbarWin10(targetEdge);
                     }
                     else if (line.StartsWith("STRIP_DATA:"))
                     {
