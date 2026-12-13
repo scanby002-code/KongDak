@@ -238,6 +238,7 @@ let config = {
   alwaysOnTop: true,
   autoStart: false, // Windows startup auto-run
   taskbarStrip: true, // Runtime-only state (always starts true; never persisted; false only on emergency fallback)
+  stripPosition: 'left', // 'left' | 'right'
   selectedDrive: 'C:',
   excludedDrives: [],
   floatingPos: null,
@@ -261,6 +262,9 @@ try {
     config.moduleOrder = normalizeModuleOrder(data.moduleOrder);
     if (!Array.isArray(config.excludedDrives)) {
       config.excludedDrives = [];
+    }
+    if (config.stripPosition !== 'left' && config.stripPosition !== 'right') {
+      config.stripPosition = 'left';
     }
     // M4 Section 2: Always start in native taskbar strip mode regardless of any legacy saved value
     config.taskbarStrip = true;
@@ -820,6 +824,7 @@ function startFullscreenWatcher() {
     }
     sendDockHwnd();
     if (config.taskbarStrip) {
+      sendWatcherCommand(`STRIP_POS:${config.stripPosition === 'right' ? 'right' : 'left'}`);
       sendWatcherCommand('STRIP_ON');
       sendStripMetrics();
     }
@@ -1486,7 +1491,8 @@ function sendStripMetrics() {
   const txNum = Number(lastStripMetrics.tx) || 0;
   const netActive = (rxNum > 50 * 1024 || txNum > 20 * 1024) ? 1 : 0;
   const theme = config.theme || 'cyber-neon';
-  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}`;
+  const pos = config.stripPosition === 'right' ? 'right' : 'left';
+  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}`;
   if (diskModOn) {
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     const dc = diskCache.get(selMount);
