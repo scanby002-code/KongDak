@@ -913,6 +913,11 @@ function startFullscreenWatcher() {
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('taskbar-align-changed', alVal);
           }
+        } else if (line.startsWith('NPP_MB:')) {
+          const v = parseInt(line.substring(7).trim(), 10);
+          if (!isNaN(v) && v >= 0) {
+            cachedNonPagedPoolMB = v;
+          }
         } else if (line.startsWith('DISK_PDH_')) {
           logDebug(line.trim());
         } else if (line.startsWith('DRIVES:')) {
@@ -2000,6 +2005,7 @@ function resolveProcessRole(name, cmd = '', pPath = '') {
 
 let isCollectingMetrics = false;
 let cachedTaskbarAlign = 'center';
+let cachedNonPagedPoolMB = null;
 
 // GitHub Release Update Checker (zero-spawn via Electron net.fetch)
 const GITHUB_REPO = 'scanby002-code/KongDak';
@@ -2150,7 +2156,10 @@ async function collectMetrics() {
         totalGB: (totalBytes / (1024 * 1024 * 1024)).toFixed(1),
         usedGB: (usedBytes / (1024 * 1024 * 1024)).toFixed(1),
         freeGB: (freeBytes / (1024 * 1024 * 1024)).toFixed(1),
-        percent: memPercent
+        percent: memPercent,
+        nonPagedMB: (process.env.PULSEDOCK_TEST_NPP_MB !== undefined && !isNaN(parseInt(process.env.PULSEDOCK_TEST_NPP_MB, 10)))
+          ? parseInt(process.env.PULSEDOCK_TEST_NPP_MB, 10)
+          : cachedNonPagedPoolMB
       },
       net: {
         rx_sec: Math.round(rx_sec),

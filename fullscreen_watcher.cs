@@ -983,6 +983,50 @@ class FullscreenWatcher
         }
     }
 
+    [DllImport("psapi.dll", SetLastError = true)]
+    public static extern bool GetPerformanceInfo(out PERFORMANCE_INFORMATION pPerformanceInformation, uint cb);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PERFORMANCE_INFORMATION
+    {
+        public uint cb;
+        public UIntPtr CommitTotal;
+        public UIntPtr CommitLimit;
+        public UIntPtr CommitPeak;
+        public UIntPtr PhysicalTotal;
+        public UIntPtr PhysicalAvailable;
+        public UIntPtr SystemCache;
+        public UIntPtr KernelTotal;
+        public UIntPtr KernelPaged;
+        public UIntPtr KernelNonpaged;
+        public UIntPtr PageSize;
+        public uint HandleCount;
+        public uint ProcessCount;
+        public uint ThreadCount;
+    }
+
+    static long lastNonPagedPoolMB = -1;
+
+    static void ReadNonPagedPool()
+    {
+        try
+        {
+            PERFORMANCE_INFORMATION pi = new PERFORMANCE_INFORMATION();
+            pi.cb = (uint)Marshal.SizeOf(typeof(PERFORMANCE_INFORMATION));
+            if (GetPerformanceInfo(out pi, pi.cb))
+            {
+                ulong nppBytes = pi.KernelNonpaged.ToUInt64() * pi.PageSize.ToUInt64();
+                long nppMB = (long)(nppBytes / (1024UL * 1024UL));
+                if (nppMB != lastNonPagedPoolMB)
+                {
+                    lastNonPagedPoolMB = nppMB;
+                    WriteStdoutLine("NPP_MB:" + nppMB.ToString(CultureInfo.InvariantCulture));
+                }
+            }
+        }
+        catch { }
+    }
+
     static void ReadGpuStats()
     {
         if (!nvmlLoaded || nvmlDeviceHandle == IntPtr.Zero) return;
@@ -3484,6 +3528,8 @@ class FullscreenWatcher
                         procsResetRequested = true;
                         procsEnabled = true;
                         procsKick = true;
+                        lastNonPagedPoolMB = -1;
+                        ReadNonPagedPool();
                     }
                     else if (line == "PROCS_OFF")
                     {
@@ -3815,6 +3861,7 @@ class FullscreenWatcher
                 if (tickCounter % 8 == 0)
                 {
                     ReadGpuStats();
+                    if (procsEnabled) ReadNonPagedPool();
                 }
 
                 // 6. Native Process List snapshot (immediate on PROCS_ON, or every 2s while flyout open)
