@@ -261,6 +261,11 @@ class FullscreenWatcher
         IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam,
         uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
 
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeoutStr(
+        IntPtr hWnd, uint Msg, IntPtr wParam, string lParam,
+        uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
     [DllImport("user32.dll")]
     public static extern bool IsWindow(IntPtr hWnd);
 
@@ -1494,6 +1499,7 @@ class FullscreenWatcher
     static volatile string stripWeatherIconKind = "cloudy";
     static volatile string stripWeatherCondStr = "\uD750\uB9BC";
     static volatile string stripThemeName = "cyber-neon";
+    static volatile string stripPositionMode = "left";
     static volatile bool stripModCpu = true;
     static volatile bool stripModGpu = true;
     static volatile bool stripModRam = true;
@@ -2380,6 +2386,26 @@ class FullscreenWatcher
         return true;
     }
 
+    static void ReadTaskbarAlignmentAndWidgets(out int taskbarAl, out int taskbarDa)
+    {
+        taskbarAl = 1;
+        taskbarDa = 0;
+        try
+        {
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", false))
+            {
+                if (key != null)
+                {
+                    object al = key.GetValue("TaskbarAl");
+                    if (al != null) taskbarAl = Convert.ToInt32(al);
+                    object da = key.GetValue("TaskbarDa");
+                    if (da != null) taskbarDa = Convert.ToInt32(da);
+                }
+            }
+        }
+        catch { }
+    }
+
     static bool ComputeStripRect(IntPtr hTray, out int x, out int y, out int w, out int h)
     {
         x = 0; y = 2; w = 260; h = 40;
@@ -2460,8 +2486,8 @@ class FullscreenWatcher
         }
 
         int targetW = Math.Max(minW, Math.Min(Math.Min(maxW, worstCapW), candTotalW));
-        string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}",
-            trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey);
+        string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}",
+            trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey, stripPositionMode);
 
         bool structuralChange = (layoutKey != stripLayoutKey) || stripLayoutDirty || stripHeldW <= 0;
         bool slotsChanged = !SlotsLayoutEquals(stripSlots, candSlots);
@@ -2485,9 +2511,49 @@ class FullscreenWatcher
         }
 
         w = stripFixedW;
-        x = Math.Max(rebarGuardX, anchorX - w - rightMargin);
-        stripLastAnchorX = anchorX;
-        stripLastGapPx = anchorX - (x + w);
+        if (string.Equals(stripPositionMode, "left", StringComparison.OrdinalIgnoreCase))
+        {
+            int taskbarAl, taskbarDa;
+            ReadTaskbarAlignmentAndWidgets(out taskbarAl, out taskbarDa);
+            int padLeft = Math.Max(6, (int)Math.Round(6.0 * scale));
+            int startRight = 0;
+            IntPtr hStart = FindWindowEx(hTray, IntPtr.Zero, "Start", null);
+            if (hStart != IntPtr.Zero)
+            {
+                RECT rStart;
+                if (GetWindowRect(hStart, out rStart))
+                {
+                    POINT ptStart = new POINT { X = rStart.Right, Y = rStart.Top };
+                    MapWindowPoints(IntPtr.Zero, hTray, ref ptStart, 1);
+                    if (ptStart.X > 0 && ptStart.X < trayW / 2) startRight = ptStart.X;
+                }
+            }
+
+            int desiredX;
+            if (taskbarAl == 1)
+            {
+                // Centered Start button: left side of taskbar is open; leave room for Widgets if enabled
+                int widgetReserve = (taskbarDa == 1) ? (int)Math.Round(160.0 * scale) : 0;
+                desiredX = widgetReserve + padLeft;
+            }
+            else
+            {
+                // Left-aligned Start button: start after Start + Search/ReBar icons
+                desiredX = Math.Max(startRight + padLeft, rebarGuardX);
+            }
+
+            int maxAllowedX = Math.Max(padLeft, anchorX - w - rightMargin);
+            x = Math.Min(desiredX, maxAllowedX);
+            if (x < padLeft) x = padLeft;
+            stripLastAnchorX = x;
+            stripLastGapPx = Math.Max(0, x - rebarGuardX);
+        }
+        else
+        {
+            x = Math.Max(rebarGuardX, anchorX - w - rightMargin);
+            stripLastAnchorX = anchorX;
+            stripLastGapPx = anchorX - (x + w);
+        }
         return true;
     }
 
@@ -3358,6 +3424,42 @@ class FullscreenWatcher
                             diskPollTicks = (ms >= 1500) ? 8 : 4;
                         }
                     }
+                    else if (line == "GET_TASKBAR_AL")
+                    {
+                        int al, da;
+                        ReadTaskbarAlignmentAndWidgets(out al, out da);
+                        WriteStdoutLine("TASKBAR_AL:" + (al == 0 ? "0" : "1"));
+                    }
+                    else if (line.StartsWith("SET_TASKBAR_AL:"))
+                    {
+                        string v = line.Substring("SET_TASKBAR_AL:".Length).Trim();
+                        if (v == "0" || v == "1")
+                        {
+                            int nextAl = (v == "0") ? 0 : 1;
+                            try
+                            {
+                                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", true))
+                                {
+                                    if (key != null)
+                                    {
+                                        key.SetValue("TaskbarAl", nextAl, RegistryValueKind.DWord);
+                                    }
+                                }
+                                IntPtr smRes;
+                                SendMessageTimeoutStr(new IntPtr(0xFFFF), WM_SETTINGCHANGE, IntPtr.Zero, "TraySettings", SMTO_ABORTIFHUNG, 1000, out smRes);
+                            }
+                            catch { }
+                            WriteStdoutLine("TASKBAR_AL:" + nextAl);
+                            if (string.Equals(stripPositionMode, "left", StringComparison.OrdinalIgnoreCase))
+                            {
+                                stripLayoutDirty = true;
+                                if (stripEnabled && stripHostHwnd != IntPtr.Zero)
+                                {
+                                    PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
+                                }
+                            }
+                        }
+                    }
                     else if (line.StartsWith("RUNKEY_CLEAN:"))
                     {
                         string mode = line.Substring("RUNKEY_CLEAN:".Length).Trim();
@@ -3412,6 +3514,20 @@ class FullscreenWatcher
                             PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
                         }
                     }
+                    else if (line.StartsWith("STRIP_POS:"))
+                    {
+                        string nextPos = line.Substring("STRIP_POS:".Length).Trim().ToLowerInvariant();
+                        string normPos = (nextPos == "right") ? "right" : "left";
+                        if (!string.Equals(stripPositionMode, normPos, StringComparison.Ordinal))
+                        {
+                            stripPositionMode = normPos;
+                            stripLayoutDirty = true;
+                        }
+                        if (stripEnabled && stripHostHwnd != IntPtr.Zero)
+                        {
+                            PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
+                        }
+                    }
                     else if (line.StartsWith("STRIP_DATA:"))
                     {
                         string payloadStr = line.Substring("STRIP_DATA:".Length);
@@ -3434,6 +3550,15 @@ class FullscreenWatcher
                             else if (k == "wico") { stripWeatherIconKind = string.IsNullOrEmpty(v) ? "cloudy" : v; }
                             else if (k == "wcond") { stripWeatherCondStr = string.IsNullOrEmpty(v) ? "\uD750\uB9BC" : v; }
                             else if (k == "theme") { stripThemeName = string.IsNullOrEmpty(v) ? "cyber-neon" : v; }
+                            else if (k == "pos")
+                            {
+                                string normPos = (v == "right") ? "right" : "left";
+                                if (!string.Equals(stripPositionMode, normPos, StringComparison.Ordinal))
+                                {
+                                    stripPositionMode = normPos;
+                                    stripLayoutDirty = true;
+                                }
+                            }
                             else if (k == "na") { stripPendingNetActive = (v == "1"); }
                             else if (k == "dk") { stripDiskMount = string.IsNullOrEmpty(v) ? "C:" : v; }
                             else if (k == "dtot") { stripDiskTotGB = int.TryParse(v, out iv) ? iv : 0; }

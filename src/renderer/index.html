@@ -114,6 +114,7 @@
           <img src="./assets/logo.png" width="20" height="20" class="brand-gauge-icon" alt="KongDak Logo" style="border-radius: 50%; box-shadow: 0 0 10px rgba(0, 242, 254, 0.45); flex-shrink: 0;">
           <span class="brand-name">KongDak</span>
           <span class="brand-tag">PRO</span>
+          <button type="button" class="update-badge-btn" id="btn-update" style="display:none;" data-i18n-title="updateBadgeTitle" title="새 버전이 있습니다 (클릭하여 다운로드)">v1.1.0</button>
         </div>
 
         <!-- Window Actions -->
@@ -168,6 +169,38 @@
                 <line x1="12" y1="17" x2="12" y2="21"></line>
               </svg>
             </button>
+          </div>
+
+          <!-- Quick Settings Gear Menu -->
+          <div class="gear-menu-wrapper" id="gear-menu-wrapper">
+            <button type="button" class="icon-btn" id="btn-gear" data-i18n-title="gearTitle" title="표시창 및 작업표시줄 설정">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              </svg>
+            </button>
+            <div class="gear-popover" id="gear-popover">
+              <div class="gear-section">
+                <div class="gear-section-label" data-i18n="gearStripPosLabel">표시창 위치</div>
+                <div class="gear-seg-group" id="strip-pos-switcher">
+                  <button type="button" class="gear-seg-btn active" data-pos="left" data-i18n="gearPosLeft">왼쪽</button>
+                  <button type="button" class="gear-seg-btn" data-pos="right" data-i18n="gearPosRight">오른쪽</button>
+                </div>
+              </div>
+              <div class="gear-divider"></div>
+              <div class="gear-section">
+                <div class="gear-section-label" data-i18n="gearStartAlignLabel">Windows 시작 버튼</div>
+                <div class="gear-seg-group" id="taskbar-align-switcher">
+                  <button type="button" class="gear-seg-btn" data-align="left" data-i18n="gearStartLeft">왼쪽 정렬</button>
+                  <button type="button" class="gear-seg-btn" data-align="center" data-i18n="gearStartCenter">가운데 정렬</button>
+                </div>
+              </div>
+              <div class="gear-divider"></div>
+              <div class="gear-section">
+                <button type="button" class="gear-update-btn" id="btn-check-update" data-i18n="gearCheckUpdate">업데이트 확인</button>
+                <div class="gear-update-status" id="update-status-text"></div>
+              </div>
+            </div>
           </div>
 
           <button class="icon-btn close-btn" id="btn-close" data-i18n-title="closeTitle" title="상세 정보 창 닫기">

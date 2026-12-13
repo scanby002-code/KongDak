@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, clipboard, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, clipboard, powerMonitor, net: electronNet, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -238,6 +238,7 @@ let config = {
   alwaysOnTop: true,
   autoStart: false, // Windows startup auto-run
   taskbarStrip: true, // Runtime-only state (always starts true; never persisted; false only on emergency fallback)
+  stripPosition: 'left', // 'left' | 'right'
   selectedDrive: 'C:',
   excludedDrives: [],
   floatingPos: null,
@@ -261,6 +262,9 @@ try {
     config.moduleOrder = normalizeModuleOrder(data.moduleOrder);
     if (!Array.isArray(config.excludedDrives)) {
       config.excludedDrives = [];
+    }
+    if (config.stripPosition !== 'left' && config.stripPosition !== 'right') {
+      config.stripPosition = 'left';
     }
     // M4 Section 2: Always start in native taskbar strip mode regardless of any legacy saved value
     config.taskbarStrip = true;
@@ -820,6 +824,7 @@ function startFullscreenWatcher() {
     }
     sendDockHwnd();
     if (config.taskbarStrip) {
+      sendWatcherCommand(`STRIP_POS:${config.stripPosition === 'right' ? 'right' : 'left'}`);
       sendWatcherCommand('STRIP_ON');
       sendStripMetrics();
     }
@@ -901,6 +906,12 @@ function startFullscreenWatcher() {
           logDebug(line.trim());
         } else if (line.startsWith('DOCK_RAISED:')) {
           logDebug(line.trim());
+        } else if (line.startsWith('TASKBAR_AL:')) {
+          const alVal = line.substring(11).trim() === '0' ? 'left' : 'center';
+          cachedTaskbarAlign = alVal;
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('taskbar-align-changed', alVal);
+          }
         } else if (line.startsWith('DISK_PDH_')) {
           logDebug(line.trim());
         } else if (line.startsWith('DRIVES:')) {
@@ -1189,10 +1200,15 @@ function createWindow() {
               await mainWindow.webContents.executeJavaScript(`document.querySelector('.font-size-btn[data-size="${testFs}"]')?.click();`);
               await new Promise(r => setTimeout(r, 500));
             }
+            if (process.env.PULSEDOCK_POPUP_GEAR === '1') {
+              await mainWindow.webContents.executeJavaScript(`document.getElementById('btn-gear')?.click();`);
+              await new Promise(r => setTimeout(r, 400));
+            }
             const img = await mainWindow.webContents.capturePage();
             fs.mkdirSync(popupDumpDir, { recursive: true });
             const effectiveLang = testLang || config.lang || 'ko';
-            const tag = `${effectiveLang}_${testFs || 'normal'}`;
+            const gearSuffix = process.env.PULSEDOCK_POPUP_GEAR === '1' ? '_gear' : '';
+            const tag = `${effectiveLang}_${testFs || 'normal'}${gearSuffix}`;
             fs.writeFileSync(path.join(popupDumpDir, `popup_${tag}.png`), img.toPNG());
             logDebug(`POPUP_DUMP_SAVED:${tag}`);
           } catch (e) {}
@@ -1486,7 +1502,8 @@ function sendStripMetrics() {
   const txNum = Number(lastStripMetrics.tx) || 0;
   const netActive = (rxNum > 50 * 1024 || txNum > 20 * 1024) ? 1 : 0;
   const theme = config.theme || 'cyber-neon';
-  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}`;
+  const pos = config.stripPosition === 'right' ? 'right' : 'left';
+  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}`;
   if (diskModOn) {
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     const dc = diskCache.get(selMount);
@@ -1607,6 +1624,51 @@ ipcMain.on('set-bg-mode', (event, mode) => {
     config.bgMode = mode;
     saveConfig();
   }
+});
+
+ipcMain.on('set-strip-position', (event, pos) => {
+  if (pos === 'left' || pos === 'right') {
+    config.stripPosition = pos;
+    saveConfig();
+    sendWatcherCommand(`STRIP_POS:${pos}`);
+    if (config.taskbarStrip) {
+      sendStripMetrics();
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('strip-position-changed', pos);
+    }
+  }
+});
+
+ipcMain.handle('get-taskbar-align', () => {
+  sendWatcherCommand('GET_TASKBAR_AL');
+  return cachedTaskbarAlign;
+});
+
+ipcMain.on('set-taskbar-align', (event, align) => {
+  if (align === 'left' || align === 'center') {
+    const val = align === 'left' ? '0' : '1';
+    cachedTaskbarAlign = align;
+    sendWatcherCommand(`SET_TASKBAR_AL:${val}`);
+  }
+});
+
+ipcMain.handle('get-update-info', async () => {
+  if (process.env.PULSEDOCK_TEST_LATEST_TAG) {
+    return checkForUpdates({ manual: false });
+  }
+  return latestUpdateInfo;
+});
+
+ipcMain.handle('check-for-updates', async () => {
+  return checkForUpdates({ manual: true });
+});
+
+ipcMain.on('open-release-page', () => {
+  const targetUrl = (latestUpdateInfo && typeof latestUpdateInfo.url === 'string' && latestUpdateInfo.url.startsWith(`https://github.com/${GITHUB_REPO}/`))
+    ? latestUpdateInfo.url
+    : GITHUB_RELEASES_PAGE;
+  try { shell.openExternal(targetUrl); } catch (_) {}
 });
 
 ipcMain.on('set-theme', (event, theme) => {
@@ -1936,6 +1998,83 @@ function resolveProcessRole(name, cmd = '', pPath = '') {
 }
 
 let isCollectingMetrics = false;
+let cachedTaskbarAlign = 'center';
+
+// GitHub Release Update Checker (zero-spawn via Electron net.fetch)
+const GITHUB_REPO = 'scanby002-code/KongDak';
+const GITHUB_RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases`;
+let latestUpdateInfo = { hasUpdate: false, currentVersion: app.getVersion(), latestTag: '', url: GITHUB_RELEASES_PAGE };
+let lastUpdateCheckAt = 0;
+let updateBalloonShown = false;
+
+function compareSemver(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
+async function checkForUpdates({ manual = false } = {}) {
+  const currentVersion = app.getVersion();
+  const testTag = process.env.PULSEDOCK_TEST_LATEST_TAG;
+  if (testTag && typeof testTag === 'string') {
+    const hasUpdate = compareSemver(testTag, currentVersion) > 0;
+    latestUpdateInfo = { hasUpdate, currentVersion, latestTag: testTag, url: `${GITHUB_RELEASES_PAGE}/tag/${encodeURIComponent(testTag)}` };
+    if (hasUpdate && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('update-available', latestUpdateInfo);
+    }
+    return latestUpdateInfo;
+  }
+
+  const now = Date.now();
+  if (!manual && lastUpdateCheckAt > 0 && (now - lastUpdateCheckAt) < 24 * 60 * 60 * 1000) {
+    return latestUpdateInfo;
+  }
+  lastUpdateCheckAt = now;
+
+  try {
+    const res = await electronNet.fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+      headers: {
+        'User-Agent': 'KongDak-Updater',
+        'Accept': 'application/vnd.github+json'
+      }
+    });
+    if (!res || !res.ok) return latestUpdateInfo;
+    const data = await res.json();
+    const tag = data && data.tag_name ? String(data.tag_name).trim() : '';
+    const htmlUrl = (data && typeof data.html_url === 'string' && data.html_url.startsWith(`https://github.com/${GITHUB_REPO}/`))
+      ? data.html_url
+      : GITHUB_RELEASES_PAGE;
+    const hasUpdate = tag ? compareSemver(tag, currentVersion) > 0 : false;
+    latestUpdateInfo = { hasUpdate, currentVersion, latestTag: tag, url: htmlUrl };
+    if (hasUpdate) {
+      logDebug(`UPDATE_AVAILABLE:${tag} (current=${currentVersion})`);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('update-available', latestUpdateInfo);
+      }
+      if (!updateBalloonShown && tray && !tray.isDestroyed()) {
+        updateBalloonShown = true;
+        try {
+          const isEn = config.lang === 'en';
+          tray.displayBalloon({
+            title: isEn ? `KongDak ${tag} Available` : `콩닥 (KongDak) ${tag} 출시`,
+            content: isEn
+              ? 'A new version is available on GitHub Releases.'
+              : 'GitHub Releases에 새 버전이 등록되었습니다.'
+          });
+        } catch (_) {}
+      }
+    }
+  } catch (_) {
+    // Offline or network error: ignore silently
+  }
+  return latestUpdateInfo;
+}
 let metricsInterval = null;
 let currentMetricsIntervalMs = 1000;
 
@@ -2051,6 +2190,14 @@ async function collectMetrics() {
 
 app.whenReady().then(() => {
   createWindow();
+
+  // Check GitHub releases silently 10s after startup (once per 24h)
+  setTimeout(() => {
+    checkForUpdates({ manual: false });
+  }, 10000);
+  setInterval(() => {
+    checkForUpdates({ manual: false });
+  }, 24 * 60 * 60 * 1000);
 
   // [TEST-ONLY HOOK] PULSEDOCK_STRIP_TEST=1: 시뮬레이션 전용(평소 동작 무영향)
   if (process.env.PULSEDOCK_STRIP_TEST === '1' && process.env.PULSEDOCK_STRIP_TEST_MODE === 'click3') {

@@ -22,6 +22,21 @@ contextBridge.exposeInMainWorld('api', {
   updateFlyoutHeight: (height) => ipcRenderer.send('update-flyout-height', height),
   updateFlyoutWidth: (width) => ipcRenderer.send('update-flyout-width', width),
   setBgMode: (mode) => ipcRenderer.send('set-bg-mode', mode),
+  setStripPosition: (pos) => ipcRenderer.send('set-strip-position', pos),
+  getTaskbarAlign: () => ipcRenderer.invoke('get-taskbar-align'),
+  setTaskbarAlign: (align) => ipcRenderer.send('set-taskbar-align', align),
+  onStripPositionChanged: (callback) => {
+    ipcRenderer.on('strip-position-changed', (event, pos) => callback(pos));
+  },
+  onTaskbarAlignChanged: (callback) => {
+    ipcRenderer.on('taskbar-align-changed', (event, align) => callback(align));
+  },
+  getUpdateInfo: () => ipcRenderer.invoke('get-update-info'),
+  checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
+  openReleasePage: () => ipcRenderer.send('open-release-page'),
+  onUpdateAvailable: (callback) => {
+    ipcRenderer.on('update-available', (event, info) => callback(info));
+  },
   setTheme: (theme) => ipcRenderer.send('set-theme', theme),
   setSelectedDrive: (drive) => ipcRenderer.send('set-selected-drive', drive),
   refreshDriveList: () => ipcRenderer.send('refresh-drive-list'),
