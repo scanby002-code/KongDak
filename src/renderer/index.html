@@ -317,12 +317,12 @@
               <span class="card-icon">🧠</span>
               <span class="card-name" id="card-ram-name">시스템 메모리 (15.8 GB)</span>
             </div>
-            <div class="npp-inline" id="card-npp-wrap" style="display:none;">
-              <span class="npp-text" id="card-npp-val">비페이지 풀: --</span>
-              <span class="npp-badge" id="card-npp-badge" style="display:none;"></span>
-            </div>
+            <span class="npp-badge" id="card-npp-badge" style="display:none; margin-left:auto;"></span>
           </div>
-          <div class="card-main-val" id="card-ram-usage">0 GB / 15.8 GB</div>
+          <div class="card-main-row" style="display:flex; align-items:baseline; justify-content:space-between; gap:6px; min-width:0;">
+            <div class="card-main-val" id="card-ram-usage">0 GB / 15.8 GB</div>
+            <span class="npp-text" id="card-npp-val" style="display:none;">비페이지 풀: --</span>
+          </div>
           <div class="progress-bar-bg">
             <div class="progress-bar-fill fill-ram" id="bar-ram" style="width: 0%"></div>
           </div>

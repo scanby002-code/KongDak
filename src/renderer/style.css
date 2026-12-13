@@ -1329,20 +1329,17 @@ body.bg-light .gear-update-btn:hover {
 }
 
 /* Non-paged Pool Inline Metric & Leak Badge */
-.npp-inline {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  white-space: nowrap;
+.info-card {
+  min-width: 0;
 }
 
 .npp-text {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .npp-badge {

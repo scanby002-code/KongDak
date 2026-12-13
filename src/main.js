@@ -1202,7 +1202,9 @@ function createWindow() {
             if (!mainWindow || mainWindow.isDestroyed()) return;
             if (testLang === 'ko' || testLang === 'en') {
               await mainWindow.webContents.executeJavaScript(`document.querySelector('.lang-btn[data-lang="${testLang}"]')?.click();`);
-              await new Promise(r => setTimeout(r, 400));
+              await new Promise(r => setTimeout(r, 200));
+              try { collectMetrics(); } catch (_) {}
+              await new Promise(r => setTimeout(r, 300));
             }
             if (testFs === 'normal' || testFs === 'large') {
               await mainWindow.webContents.executeJavaScript(`document.querySelector('.font-size-btn[data-size="${testFs}"]')?.click();`);
