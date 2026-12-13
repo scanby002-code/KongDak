@@ -1737,6 +1737,10 @@ class FullscreenWatcher
     static IntPtr stripHwnd = IntPtr.Zero;
     static IntPtr stripTrayHwnd = IntPtr.Zero;
     static bool stripIsPopupMode = false;
+    static bool stripPaintCardBg = false;
+    static string stripCurrentTrayEdge = "";
+    static DateTime stripMissingTraySinceUtc = DateTime.MinValue;
+    static readonly string testTrayEdge = (Environment.GetEnvironmentVariable("PULSEDOCK_TEST_TRAY_EDGE") ?? "").Trim().ToLowerInvariant();
     static uint wmTaskbarCreated = 0;
     static volatile bool stripEnabled = false;
     static volatile bool stripFullscreen = false;
@@ -2705,32 +2709,9 @@ class FullscreenWatcher
         return (taskbarAl == 0) ? "right" : "left";
     }
 
-    static bool ComputeDesktopVerticalRect(IntPtr hTray, out int x, out int y, out int w, out int h)
+    static int BuildVerticalSlots(double scale, double vScale, int fixedRowWidth, int maxTotalH, out int cardW, out int cardH, out string orderKey, out List<StripSlotLayout> vertSlots)
     {
-        x = 12; y = 120; w = 160; h = 240;
-        RECT wa;
-        if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, out wa, 0))
-        {
-            wa = new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
-        }
-        int waW = Math.Max(320, wa.Right - wa.Left);
-        int waH = Math.Max(240, wa.Bottom - wa.Top);
-
-        int trayH = 48;
-        if (hTray != IntPtr.Zero && IsWindow(hTray))
-        {
-            RECT rcTray;
-            if (GetClientRect(hTray, out rcTray) && (rcTray.Bottom - rcTray.Top) > 16)
-            {
-                trayH = rcTray.Bottom - rcTray.Top;
-            }
-        }
-        double scale = Math.Max(1.0, trayH / 48.0);
-        stripCurrentScale = scale;
-        EnsureStripThemeResources(scale);
-        double vScale = GetStripVisualScale(scale);
-
-        string orderKey;
+        orderKey = "";
         List<string> orderList = GetStripOrderSnapshot(out orderKey);
         DateTime nowUtc = DateTime.UtcNow;
 
@@ -2765,22 +2746,32 @@ class FullscreenWatcher
             if (rawWidths[i] > maxSlotW) maxSlotW = rawWidths[i];
         }
         int quant = Math.Max(4, (int)Math.Round(4.0 * scale));
-        int padX = Math.Max(8, (int)Math.Round(10.0 * vScale));
-        int padY = Math.Max(8, (int)Math.Round(10.0 * vScale));
+        int padX = Math.Max(6, (int)Math.Round(10.0 * vScale));
+        int padY = Math.Max(6, (int)Math.Round(10.0 * vScale));
         int twoLineH = stripFontLabel.Height + Math.Max(1, (int)Math.Round(2.0 * vScale)) + stripFontVal.Height;
         int rowH = Math.Max(stripRingBoxSize + (int)Math.Round(10.0 * vScale), twoLineH + (int)Math.Round(10.0 * vScale));
         int rowGap = Math.Max(4, (int)Math.Round(6.0 * vScale));
 
-        w = RoundUpQuant(padX * 2 + maxSlotW, quant);
-        h = padY * 2 + activeKinds.Count * rowH + Math.Max(0, activeKinds.Count - 1) * rowGap;
-        if (h > waH - 16)
+        if (fixedRowWidth > 0)
         {
-            h = waH - 16;
-            rowH = Math.Max(22, (h - padY * 2 - Math.Max(0, activeKinds.Count - 1) * 2) / activeKinds.Count);
+            cardW = fixedRowWidth;
+            padX = Math.Max(4, Math.Min(padX, (cardW - 40) / 8));
+        }
+        else
+        {
+            cardW = RoundUpQuant(padX * 2 + maxSlotW, quant);
+        }
+        int slotW = Math.Max(32, cardW - padX * 2);
+
+        cardH = padY * 2 + activeKinds.Count * rowH + Math.Max(0, activeKinds.Count - 1) * rowGap;
+        if (maxTotalH > 0 && cardH > maxTotalH)
+        {
+            cardH = maxTotalH;
+            rowH = Math.Max(22, (cardH - padY * 2 - Math.Max(0, activeKinds.Count - 1) * 2) / activeKinds.Count);
             rowGap = 2;
         }
 
-        List<StripSlotLayout> vertSlots = new List<StripSlotLayout>(activeKinds.Count);
+        vertSlots = new List<StripSlotLayout>(activeKinds.Count);
         int curY = padY;
         for (int i = 0; i < activeKinds.Count; i++)
         {
@@ -2789,11 +2780,42 @@ class FullscreenWatcher
                 Kind = activeKinds[i],
                 X = padX,
                 Y = curY,
-                Width = maxSlotW,
+                Width = slotW,
                 RowH = rowH
             });
             curY += rowH + rowGap;
         }
+        return activeKinds.Count;
+    }
+
+    static bool ComputeDesktopVerticalRect(IntPtr hTray, out int x, out int y, out int w, out int h)
+    {
+        x = 12; y = 120; w = 160; h = 240;
+        RECT wa;
+        if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, out wa, 0))
+        {
+            wa = new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
+        }
+        int waW = Math.Max(320, wa.Right - wa.Left);
+        int waH = Math.Max(240, wa.Bottom - wa.Top);
+
+        int trayH = 48;
+        if (hTray != IntPtr.Zero && IsWindow(hTray))
+        {
+            RECT rcTray;
+            if (GetClientRect(hTray, out rcTray) && (rcTray.Bottom - rcTray.Top) > 16)
+            {
+                trayH = rcTray.Bottom - rcTray.Top;
+            }
+        }
+        double scale = Math.Max(1.0, Math.Min(trayH, 96) / 48.0);
+        stripCurrentScale = scale;
+        EnsureStripThemeResources(scale);
+        double vScale = GetStripVisualScale(scale);
+
+        string orderKey;
+        List<StripSlotLayout> vertSlots;
+        BuildVerticalSlots(scale, vScale, 0, waH - 16, out w, out h, out orderKey, out vertSlots);
 
         string layoutKey = string.Format("vert|{0}|{1}|{2}|{3}|{4}|{5}|{6}",
             waW, waH, stripLightTheme ? 1 : 0, orderKey, stripPositionMode, stripSizeMode, stripGpuTempVal >= 0 ? 1 : 0);
@@ -2834,19 +2856,158 @@ class FullscreenWatcher
         return true;
     }
 
-    static bool ComputeStripRect(IntPtr hTray, out int x, out int y, out int w, out int h)
+    static bool ComputeVerticalTrayRect(IntPtr hTray, RECT wa, int trayW, int trayH, string detectedEdge, out int x, out int y, out int w, out int h)
+    {
+        double vTrayScale = Math.Max(1.0, trayW / 120.0);
+        stripCurrentScale = vTrayScale;
+        EnsureStripThemeResources(vTrayScale);
+        double vScale = GetStripVisualScale(vTrayScale);
+
+        int fixedW = Math.Max(60, trayW - 4);
+        int maxAvailH = Math.Max(120, trayH - 12);
+        int notifyTop = trayH - (int)Math.Round(180.0 * vTrayScale);
+        int rebarBottom = (int)Math.Round(60.0 * vTrayScale);
+
+        if (string.IsNullOrEmpty(testTrayEdge) && hTray != IntPtr.Zero)
+        {
+            IntPtr hNotify = FindWindowEx(hTray, IntPtr.Zero, "TrayNotifyWnd", null);
+            if (hNotify != IntPtr.Zero)
+            {
+                RECT rNotify;
+                if (GetWindowRect(hNotify, out rNotify))
+                {
+                    POINT pt = new POINT { X = rNotify.Left, Y = rNotify.Top };
+                    MapWindowPoints(IntPtr.Zero, hTray, ref pt, 1);
+                    if (pt.Y > 60 && pt.Y <= trayH) notifyTop = pt.Y;
+                }
+            }
+            IntPtr hRebar = FindWindowEx(hTray, IntPtr.Zero, "ReBarWindow32", null);
+            if (hRebar != IntPtr.Zero && IsWindowVisible(hRebar))
+            {
+                RECT rRebar;
+                if (GetWindowRect(hRebar, out rRebar))
+                {
+                    POINT ptR = new POINT { X = rRebar.Left, Y = rRebar.Bottom };
+                    MapWindowPoints(IntPtr.Zero, hTray, ref ptR, 1);
+                    if (ptR.Y > 0 && ptR.Y < notifyTop - 60) rebarBottom = ptR.Y + 6;
+                }
+            }
+            maxAvailH = Math.Max(120, notifyTop - rebarBottom - 6);
+        }
+
+        string orderKey;
+        List<StripSlotLayout> vertSlots;
+        BuildVerticalSlots(vTrayScale, vScale, fixedW, maxAvailH, out w, out h, out orderKey, out vertSlots);
+
+        string layoutKey = string.Format("vtray|{0}|{1}|{2}|{3}|{4}|{5}|{6}",
+            trayW, trayH, stripLightTheme ? 1 : 0, orderKey, detectedEdge, stripSizeMode, stripGpuTempVal >= 0 ? 1 : 0);
+        bool structuralChange = (layoutKey != stripLayoutKey) || stripLayoutDirty || stripHeldW <= 0;
+        bool slotsChanged = !SlotsLayoutEquals(stripSlots, vertSlots);
+        if (structuralChange || slotsChanged || w != stripHeldW)
+        {
+            stripLayoutDirty = false;
+            stripLayoutKey = layoutKey;
+            stripCompactTier = 0;
+            stripHeldW = w;
+            stripFixedW = w;
+            stripLastMeasuredW = w;
+            stripLastWorstW = w;
+            stripLastMaxW = w;
+            stripSlots = vertSlots;
+            stripForceFullRedraw = true;
+            if (!string.Equals(orderKey, stripPrevLoggedOrder, StringComparison.Ordinal))
+            {
+                stripPrevLoggedOrder = orderKey;
+                StripLog("STRIP_ORDER:" + orderKey);
+            }
+        }
+
+        if (testTrayEdge == "left")
+        {
+            x = wa.Left + 2;
+            y = Math.Max(wa.Top + 8, wa.Bottom - h - (int)Math.Round(180.0 * vTrayScale));
+        }
+        else if (testTrayEdge == "right")
+        {
+            x = Math.Max(wa.Left + 2, wa.Right - w - 2);
+            y = Math.Max(wa.Top + 8, wa.Bottom - h - (int)Math.Round(180.0 * vTrayScale));
+        }
+        else
+        {
+            x = 2;
+            y = Math.Max(rebarBottom, Math.Min(trayH - h - 4, notifyTop - h - 4));
+        }
+        stripLastAnchorX = notifyTop;
+        stripLastGapPx = Math.Max(0, notifyTop - (y + h));
+        return true;
+    }
+
+    static string DetectTrayEdge(IntPtr hTray, int trayW, int trayH)
+    {
+        if (testTrayEdge == "top" || testTrayEdge == "left" || testTrayEdge == "right" || testTrayEdge == "bottom")
+        {
+            return testTrayEdge;
+        }
+        RECT rTray, wa;
+        if (hTray != IntPtr.Zero && GetWindowRect(hTray, out rTray) && SystemParametersInfoW(SPI_GETWORKAREA, 0, out wa, 0))
+        {
+            if (trayW < trayH)
+            {
+                int trayMidX = (rTray.Left + rTray.Right) / 2;
+                int waMidX = (wa.Left + wa.Right) / 2;
+                return (trayMidX < waMidX) ? "left" : "right";
+            }
+            int trayMidY = (rTray.Top + rTray.Bottom) / 2;
+            int waMidY = (wa.Top + wa.Bottom) / 2;
+            return (trayMidY < waMidY) ? "top" : "bottom";
+        }
+        return (trayW < trayH) ? "left" : "bottom";
+    }
+
+    static bool ComputeStripRect(IntPtr hTray, out int x, out int y, out int w, out int h, out string detectedEdge)
     {
         x = 0; y = 2; w = 260; h = 40;
+        detectedEdge = "bottom";
         RECT rcTray;
         if (!GetClientRect(hTray, out rcTray)) return false;
         int trayW = rcTray.Right - rcTray.Left;
         int trayH = rcTray.Bottom - rcTray.Top;
-        if (trayW <= 100 || trayH <= 16) return false;
+        if (trayW <= 16 || trayH <= 16) return false;
+
+        RECT wa;
+        if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, out wa, 0))
+        {
+            wa = new RECT { Left = 0, Top = 0, Right = Math.Max(1920, trayW), Bottom = 1040 };
+        }
+        RECT rTrayScreen;
+        if (!GetWindowRect(hTray, out rTrayScreen))
+        {
+            rTrayScreen = new RECT { Left = 0, Top = wa.Bottom, Right = trayW, Bottom = wa.Bottom + trayH };
+        }
+
+        double baseScale = Math.Max(1.0, (trayW >= trayH ? trayH : Math.Min(trayH, 72)) / 48.0);
+        if (testTrayEdge == "left" || testTrayEdge == "right")
+        {
+            trayW = Math.Max(120, (int)Math.Round(132.0 * baseScale));
+            trayH = Math.Max(400, (wa.Bottom - wa.Top));
+        }
+
+        detectedEdge = DetectTrayEdge(hTray, trayW, trayH);
+        if (!string.Equals(stripCurrentTrayEdge, detectedEdge, StringComparison.Ordinal))
+        {
+            stripCurrentTrayEdge = detectedEdge;
+            WriteStdoutLine("TRAY_EDGE:" + detectedEdge);
+        }
+
+        if (detectedEdge == "left" || detectedEdge == "right")
+        {
+            return ComputeVerticalTrayRect(hTray, wa, trayW, trayH, detectedEdge, out x, out y, out w, out h);
+        }
 
         double scale = Math.Max(1.0, trayH / 48.0);
         stripCurrentScale = scale;
         h = Math.Max(20, trayH - 4);
-        y = 2;
+        y = (testTrayEdge == "top") ? 2 : 2;
 
         EnsureStripThemeResources(scale);
 
@@ -3357,7 +3518,7 @@ class FullscreenWatcher
         }
         if (!anySlotDirty) return;
 
-        if (stripIsPopupMode)
+        if (stripPaintCardBg)
         {
             doFull = true;
             FillDesktopWidgetCard(g, w, h, vScale);
@@ -3457,17 +3618,25 @@ class FullscreenWatcher
     {
         if (!stripEnabled) return;
         bool isDesktop = IsDesktopVerticalMode();
+        bool hasTestEdge = !isDesktop && (testTrayEdge == "top" || testTrayEdge == "left" || testTrayEdge == "right");
         IntPtr hTray = FindWindow("Shell_TrayWnd", null);
-        if (!isDesktop && (hTray == IntPtr.Zero || !IsWindow(hTray)))
+        if (!isDesktop && !hasTestEdge && (hTray == IntPtr.Zero || !IsWindow(hTray)))
         {
-            LogStripError("STRIP_ERROR:no_Shell_TrayWnd");
+            DestroyStripWindowOnly();
+            if (stripMissingTraySinceUtc == DateTime.MinValue) stripMissingTraySinceUtc = DateTime.UtcNow;
+            if ((DateTime.UtcNow - stripMissingTraySinceUtc).TotalSeconds >= 6.0)
+            {
+                LogStripError("STRIP_ERROR:no_Shell_TrayWnd");
+            }
             return;
         }
+        stripMissingTraySinceUtc = DateTime.MinValue;
 
         int x, y, w, h;
+        string detectedEdge = isDesktop ? stripPositionMode : "bottom";
         bool rectOk = isDesktop
             ? ComputeDesktopVerticalRect(hTray, out x, out y, out w, out h)
-            : ComputeStripRect(hTray, out x, out y, out w, out h);
+            : ComputeStripRect(hTray, out x, out y, out w, out h, out detectedEdge);
         if (!rectOk)
         {
             LogStripError("STRIP_ERROR:ComputeStripRect_false");
@@ -3476,29 +3645,34 @@ class FullscreenWatcher
 
         ClearStripError();
 
-        bool needRecreate = (stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd) || stripIsPopupMode != isDesktop || (!isDesktop && stripTrayHwnd != hTray));
+        bool usePopup = isDesktop || hasTestEdge;
+        bool wantCardBg = isDesktop || (hasTestEdge && (detectedEdge == "left" || detectedEdge == "right" || detectedEdge == "top"));
+        stripPaintCardBg = wantCardBg;
+
+        bool needRecreate = (stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd) || stripIsPopupMode != usePopup || (!usePopup && stripTrayHwnd != hTray));
         if (needRecreate)
         {
             DestroyStripWindowOnly();
+            stripPaintCardBg = wantCardBg;
             IntPtr hInst = GetModuleHandleW(null);
-            uint exStyle = isDesktop ? (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST) : WS_EX_LAYERED;
-            uint style = isDesktop
+            uint exStyle = usePopup ? (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST) : WS_EX_LAYERED;
+            uint style = usePopup
                 ? (WS_POPUP | (stripFullscreen ? 0u : WS_VISIBLE))
                 : (WS_CHILD | WS_CLIPSIBLINGS | (stripFullscreen ? 0u : WS_VISIBLE));
-            IntPtr hParent = isDesktop ? IntPtr.Zero : hTray;
+            IntPtr hParent = usePopup ? IntPtr.Zero : hTray;
             stripHwnd = CreateWindowExW(exStyle, "PulseDockStrip", "", style, x, y, w, h, hParent, IntPtr.Zero, hInst, IntPtr.Zero);
             if (stripHwnd != IntPtr.Zero)
             {
-                stripTrayHwnd = isDesktop ? IntPtr.Zero : hTray;
-                stripIsPopupMode = isDesktop;
+                stripTrayHwnd = usePopup ? IntPtr.Zero : hTray;
+                stripIsPopupMode = usePopup;
                 lastStripX = x; lastStripY = y; lastStripW = w; lastStripH = h;
                 if (!stripFullscreen)
                 {
-                    SetWindowPos(stripHwnd, isDesktop ? HWND_TOPMOST : IntPtr.Zero, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    SetWindowPos(stripHwnd, usePopup ? HWND_TOPMOST : IntPtr.Zero, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
                     RenderStripAndPresent(true, x, y, w, h);
                 }
                 int twoLineH = stripFontLabel.Height + Math.Max(0, (int)Math.Round(1.0 * stripCurrentScale)) + stripFontVal.Height;
-                StripLog(string.Format("STRIP_{0}:{1}|hwnd=0x{2:X}|tray=0x{3:X}|rect={4},{5},{6},{7}|notifyL={8}|gap={9}|vis={10}|layered=ulw|tier={11}|light={12}|theme={13}|twoLineH={14}/{7}|slots={15}|mW={16}|wcW={17}|maxW={18}",
+                StripLog(string.Format("STRIP_{0}:{1}|hwnd=0x{2:X}|tray=0x{3:X}|rect={4},{5},{6},{7}|notifyL={8}|gap={9}|vis={10}|layered=ulw|tier={11}|light={12}|theme={13}|twoLineH={14}/{7}|slots={15}|mW={16}|wcW={17}|maxW={18}|edge={19}",
                     reason == "create" ? "READY" : "RECREATED",
                     reason,
                     stripHwnd.ToInt64(),
@@ -3514,10 +3688,11 @@ class FullscreenWatcher
                     stripSlots.Count,
                     stripLastMeasuredW,
                     stripLastWorstW,
-                    stripLastMaxW));
+                    stripLastMaxW,
+                    detectedEdge));
                 EmitStripScreenBounds();
 
-                if (!isDesktop && hTray != IntPtr.Zero)
+                if (!usePopup && hTray != IntPtr.Zero)
                 {
                     // Log top direct children of Shell_TrayWnd to diagnose sibling z-order / XAML bridges
                     StringBuilder sibSb = new StringBuilder();
@@ -3549,12 +3724,12 @@ class FullscreenWatcher
         }
 
         bool moved = (x != lastStripX) || (y != lastStripY) || (w != lastStripW) || (h != lastStripH);
-        IntPtr topChild = (!isDesktop && hTray != IntPtr.Zero) ? GetTopWindow(hTray) : IntPtr.Zero;
-        bool occludedChild = !isDesktop && !stripFullscreen && topChild != stripHwnd;
+        IntPtr topChild = (!usePopup && hTray != IntPtr.Zero) ? GetTopWindow(hTray) : IntPtr.Zero;
+        bool occludedChild = !usePopup && !stripFullscreen && topChild != stripHwnd;
         if (moved || occludedChild)
         {
             uint flags = SWP_NOACTIVATE | (moved ? 0u : (SWP_NOMOVE | SWP_NOSIZE));
-            SetWindowPos(stripHwnd, isDesktop ? HWND_TOPMOST : IntPtr.Zero, x, y, w, h, flags);
+            SetWindowPos(stripHwnd, usePopup ? HWND_TOPMOST : IntPtr.Zero, x, y, w, h, flags);
             if (occludedChild && topChild != IntPtr.Zero)
             {
                 StringBuilder topCls = new StringBuilder(128);

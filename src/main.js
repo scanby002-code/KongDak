@@ -665,6 +665,9 @@ let dynamicFlyoutHeight = DEFAULT_FLYOUT_HEIGHT;
 
 let dynamicTrayLeft = 0;
 let stripScreenBounds = null;
+let currentTrayEdge = ['top', 'left', 'right', 'bottom'].includes((process.env.PULSEDOCK_TEST_TRAY_EDGE || '').toLowerCase())
+  ? process.env.PULSEDOCK_TEST_TRAY_EDGE.toLowerCase()
+  : '';
 let stripFallbackReason = null;
 let pendingClassicBarHideAfterFallback = false;
 let lastStripReadyLine = '';
@@ -757,6 +760,23 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
         const flyY = Math.max(workArea.y + 8, Math.min(widgetMidY - Math.floor(flyoutHeight / 2), workArea.y + workArea.height - flyoutHeight - 8));
         return { x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight };
       }
+      const edge = currentTrayEdge || (isTopTaskbar ? 'top' : isLeftTaskbar ? 'left' : isRightTaskbar ? 'right' : 'bottom');
+      if (edge === 'left' || edge === 'right') {
+        let flyX;
+        if (edge === 'left') {
+          const rightDip = (stripScreenBounds && stripScreenBounds.right > 0) ? Math.round(stripScreenBounds.right / scale) : workArea.x;
+          flyX = Math.max(workArea.x + 8, Math.min(rightDip + 8, workArea.x + workArea.width - flyoutWidth - 8));
+        } else {
+          const leftDip = (stripScreenBounds && stripScreenBounds.left > 0) ? Math.round(stripScreenBounds.left / scale) : (workArea.x + workArea.width);
+          flyX = Math.max(workArea.x + 8, Math.min(leftDip - 8 - flyoutWidth, workArea.x + workArea.width - flyoutWidth - 8));
+        }
+        const botDip = (stripScreenBounds && stripScreenBounds.bottom > 0)
+          ? Math.round(stripScreenBounds.bottom / scale)
+          : (workArea.y + workArea.height - 8);
+        const flyY = Math.max(workArea.y + 8, Math.min(botDip - flyoutHeight, workArea.y + workArea.height - flyoutHeight - 8));
+        return { x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight };
+      }
+
       let flyX = Math.max(workArea.x + 8, Math.min(x, workArea.x + workArea.width - flyoutWidth - 8));
       if (stripScreenBounds && stripScreenBounds.right > 0) {
         const rightDip = Math.round(stripScreenBounds.right / scale);
@@ -765,8 +785,9 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
         flyX = Math.max(workArea.x + 8, Math.min(logicalTrayLeft - 8 - flyoutWidth, workArea.x + workArea.width - flyoutWidth - 8));
       }
       let flyY;
-      if (isTopTaskbar) {
-        flyY = workArea.y + 8;
+      if (edge === 'top') {
+        const topBot = (stripScreenBounds && stripScreenBounds.bottom > 0) ? Math.round(stripScreenBounds.bottom / scale) + 8 : (workArea.y + 8);
+        flyY = Math.max(workArea.y + 8, Math.min(topBot, workArea.y + workArea.height - flyoutHeight - 8));
       } else {
         flyY = Math.max(workArea.y + 8, (workArea.y + workArea.height - 8) - flyoutHeight);
       }
@@ -903,6 +924,15 @@ function startFullscreenWatcher() {
               return;
             }
             setFlyoutState(!isFlyoutOpen);
+          }
+        } else if (line.startsWith('TRAY_EDGE:')) {
+          const edge = line.substring(10).trim().toLowerCase();
+          if (['top', 'bottom', 'left', 'right'].includes(edge)) {
+            currentTrayEdge = edge;
+            logDebug(`TRAY_EDGE:${edge}`);
+            if (config.taskbarStrip && isFlyoutOpen && mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.setBounds(getTargetBounds(true));
+            }
           }
         } else if (line.startsWith('STRIP_BOUNDS:')) {
           const parts = line.substring(13).trim().split(',');
