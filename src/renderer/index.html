@@ -181,19 +181,15 @@
             </button>
             <div class="gear-popover" id="gear-popover">
               <div class="gear-section">
-                <div class="gear-section-label" data-i18n="gearStripPosLabel">표시창 위치</div>
-                <div class="gear-seg-group" id="strip-pos-switcher">
-                  <button type="button" class="gear-seg-btn active" data-pos="left" data-i18n="gearPosLeft">왼쪽</button>
-                  <button type="button" class="gear-seg-btn" data-pos="right" data-i18n="gearPosRight">오른쪽</button>
+                <div class="gear-section-label" data-i18n="gearPresetLabel">작업표시줄 배치 프리셋</div>
+                <div class="gear-preset-list" id="strip-preset-switcher">
+                  <button type="button" class="gear-preset-btn" data-preset="left-center" data-i18n="gearPresetLeftCenter">콩닥 왼쪽 · 시작 가운데</button>
+                  <button type="button" class="gear-preset-btn" data-preset="right-left" data-i18n="gearPresetRightLeft">콩닥 오른쪽 · 시작 왼쪽</button>
                 </div>
-              </div>
-              <div class="gear-divider"></div>
-              <div class="gear-section">
-                <div class="gear-section-label" data-i18n="gearStartAlignLabel">Windows 시작 버튼</div>
-                <div class="gear-seg-group" id="taskbar-align-switcher">
-                  <button type="button" class="gear-seg-btn" data-align="left" data-i18n="gearStartLeft">왼쪽 정렬</button>
-                  <button type="button" class="gear-seg-btn" data-align="center" data-i18n="gearStartCenter">가운데 정렬</button>
-                </div>
+                <label class="gear-keep-label">
+                  <input type="checkbox" id="chk-keep-start">
+                  <span data-i18n="gearKeepStart">시작 버튼은 그대로 두기</span>
+                </label>
               </div>
               <div class="gear-divider"></div>
               <div class="gear-section">

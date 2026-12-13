@@ -1187,49 +1187,69 @@ body.bg-light .gear-popover {
   white-space: nowrap;
 }
 
-.gear-seg-group {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+.gear-preset-list {
+  display: flex;
+  flex-direction: column;
   gap: 5px;
 }
 
-.gear-seg-btn {
-  padding: 5px 8px;
+.gear-preset-btn {
+  width: 100%;
+  padding: 6px 10px;
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.05);
   color: var(--text-main);
   font-size: var(--fs-sm);
   font-weight: 600;
+  text-align: left;
   cursor: pointer;
   white-space: nowrap;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.gear-seg-btn:hover {
+.gear-preset-btn:hover {
   background: rgba(255, 255, 255, 0.12);
 }
 
-.gear-seg-btn.active {
+.gear-preset-btn.active {
   background: var(--accent-primary);
   border-color: var(--accent-primary);
   color: #09111e;
 }
 
-body.bg-light .gear-seg-btn {
+body.bg-light .gear-preset-btn {
   border-color: rgba(15, 23, 42, 0.12);
   background: rgba(15, 23, 42, 0.04);
   color: #1e293b;
 }
 
-body.bg-light .gear-seg-btn:hover {
+body.bg-light .gear-preset-btn:hover {
   background: rgba(15, 23, 42, 0.09);
 }
 
-body.bg-light .gear-seg-btn.active {
+body.bg-light .gear-preset-btn.active {
   background: #0284c7;
   border-color: #0284c7;
   color: #ffffff;
+}
+
+.gear-keep-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.gear-keep-label input[type="checkbox"] {
+  accent-color: #0284c7;
+  margin: 0;
+  cursor: pointer;
 }
 
 .gear-divider {
