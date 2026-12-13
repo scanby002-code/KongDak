@@ -2001,20 +2001,21 @@ document.querySelectorAll('.metric-chip').forEach(chip => {
   });
 });
 
-// Header Quick Settings Gear Menu (Strip Position & Windows Start Button Alignment)
+// Header Quick Settings Gear Menu (1-Click Paired Presets & Optional Start Keep)
 const btnGear = document.getElementById('btn-gear');
 const gearPopover = document.getElementById('gear-popover');
-const stripPosBtns = document.querySelectorAll('#strip-pos-switcher .gear-seg-btn');
-const taskbarAlignBtns = document.querySelectorAll('#taskbar-align-switcher .gear-seg-btn');
+const stripPresetBtns = document.querySelectorAll('#strip-preset-switcher .gear-preset-btn');
+const chkKeepStart = document.getElementById('chk-keep-start');
 
-function updateStripPosUI(pos) {
-  const norm = (pos === 'right') ? 'right' : 'left';
-  stripPosBtns.forEach(b => b.classList.toggle('active', b.dataset.pos === norm));
-}
+let currentStripPos = 'auto';
+let currentTaskbarAlign = 'center';
 
-function updateTaskbarAlignUI(align) {
-  const norm = (align === 'left') ? 'left' : 'center';
-  taskbarAlignBtns.forEach(b => b.classList.toggle('active', b.dataset.align === norm));
+function updatePresetUI() {
+  const effectivePos = (currentStripPos === 'auto')
+    ? (currentTaskbarAlign === 'left' ? 'right' : 'left')
+    : currentStripPos;
+  const activePreset = (effectivePos === 'right') ? 'right-left' : 'left-center';
+  stripPresetBtns.forEach(b => b.classList.toggle('active', b.dataset.preset === activePreset));
 }
 
 if (btnGear && gearPopover) {
@@ -2025,8 +2026,8 @@ if (btnGear && gearPopover) {
     btnGear.classList.toggle('active', willOpen);
     if (willOpen && window.api && window.api.getTaskbarAlign) {
       try {
-        const curAl = await window.api.getTaskbarAlign();
-        updateTaskbarAlignUI(curAl);
+        currentTaskbarAlign = await window.api.getTaskbarAlign();
+        updatePresetUI();
       } catch (_) {}
     }
   });
@@ -2039,24 +2040,21 @@ if (btnGear && gearPopover) {
   });
 }
 
-stripPosBtns.forEach(btn => {
+stripPresetBtns.forEach(btn => {
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
-    const pos = btn.dataset.pos === 'right' ? 'right' : 'left';
-    updateStripPosUI(pos);
-    if (window.api && window.api.setStripPosition) {
-      window.api.setStripPosition(pos);
+    const preset = btn.dataset.preset;
+    const nextPos = (preset === 'right-left') ? 'right' : 'left';
+    const nextAlign = (preset === 'right-left') ? 'left' : 'center';
+    currentStripPos = nextPos;
+    const keepStart = chkKeepStart && chkKeepStart.checked;
+    if (!keepStart) {
+      currentTaskbarAlign = nextAlign;
     }
-  });
-});
-
-taskbarAlignBtns.forEach(btn => {
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const align = btn.dataset.align === 'left' ? 'left' : 'center';
-    updateTaskbarAlignUI(align);
-    if (window.api && window.api.setTaskbarAlign) {
-      window.api.setTaskbarAlign(align);
+    updatePresetUI();
+    if (window.api) {
+      if (window.api.setStripPosition) window.api.setStripPosition(nextPos);
+      if (!keepStart && window.api.setTaskbarAlign) window.api.setTaskbarAlign(nextAlign);
     }
   });
 });
@@ -2064,14 +2062,23 @@ taskbarAlignBtns.forEach(btn => {
 if (window.api) {
   if (window.api.getConfig) {
     window.api.getConfig().then(cfg => {
-      if (cfg && cfg.stripPosition) updateStripPosUI(cfg.stripPosition);
+      if (cfg && cfg.stripPosition) {
+        currentStripPos = cfg.stripPosition;
+        updatePresetUI();
+      }
     }).catch(() => {});
   }
   if (window.api.onStripPositionChanged) {
-    window.api.onStripPositionChanged((pos) => updateStripPosUI(pos));
+    window.api.onStripPositionChanged((pos) => {
+      currentStripPos = pos;
+      updatePresetUI();
+    });
   }
   if (window.api.onTaskbarAlignChanged) {
-    window.api.onTaskbarAlignChanged((align) => updateTaskbarAlignUI(align));
+    window.api.onTaskbarAlignChanged((align) => {
+      currentTaskbarAlign = align;
+      updatePresetUI();
+    });
   }
 }
 

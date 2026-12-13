@@ -1499,7 +1499,7 @@ class FullscreenWatcher
     static volatile string stripWeatherIconKind = "cloudy";
     static volatile string stripWeatherCondStr = "\uD750\uB9BC";
     static volatile string stripThemeName = "cyber-neon";
-    static volatile string stripPositionMode = "left";
+    static volatile string stripPositionMode = "auto";
     static volatile bool stripModCpu = true;
     static volatile bool stripModGpu = true;
     static volatile bool stripModRam = true;
@@ -2406,6 +2406,14 @@ class FullscreenWatcher
         catch { }
     }
 
+    static string ResolveEffectiveStripPosition(int taskbarAl)
+    {
+        if (string.Equals(stripPositionMode, "left", StringComparison.OrdinalIgnoreCase)) return "left";
+        if (string.Equals(stripPositionMode, "right", StringComparison.OrdinalIgnoreCase)) return "right";
+        // auto: TaskbarAl==1 (center Start) -> left, TaskbarAl==0 (left Start) -> right
+        return (taskbarAl == 0) ? "right" : "left";
+    }
+
     static bool ComputeStripRect(IntPtr hTray, out int x, out int y, out int w, out int h)
     {
         x = 0; y = 2; w = 260; h = 40;
@@ -2486,8 +2494,12 @@ class FullscreenWatcher
         }
 
         int targetW = Math.Max(minW, Math.Min(Math.Min(maxW, worstCapW), candTotalW));
+        int taskbarAlNow, taskbarDaNow;
+        ReadTaskbarAlignmentAndWidgets(out taskbarAlNow, out taskbarDaNow);
+        string effPos = ResolveEffectiveStripPosition(taskbarAlNow);
+
         string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}",
-            trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey, stripPositionMode);
+            trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey, effPos);
 
         bool structuralChange = (layoutKey != stripLayoutKey) || stripLayoutDirty || stripHeldW <= 0;
         bool slotsChanged = !SlotsLayoutEquals(stripSlots, candSlots);
@@ -2511,10 +2523,8 @@ class FullscreenWatcher
         }
 
         w = stripFixedW;
-        if (string.Equals(stripPositionMode, "left", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(effPos, "left", StringComparison.OrdinalIgnoreCase))
         {
-            int taskbarAl, taskbarDa;
-            ReadTaskbarAlignmentAndWidgets(out taskbarAl, out taskbarDa);
             int padLeft = Math.Max(6, (int)Math.Round(6.0 * scale));
             int startRight = 0;
             IntPtr hStart = FindWindowEx(hTray, IntPtr.Zero, "Start", null);
@@ -2530,10 +2540,10 @@ class FullscreenWatcher
             }
 
             int desiredX;
-            if (taskbarAl == 1)
+            if (taskbarAlNow == 1)
             {
                 // Centered Start button: left side of taskbar is open; leave room for Widgets if enabled
-                int widgetReserve = (taskbarDa == 1) ? (int)Math.Round(160.0 * scale) : 0;
+                int widgetReserve = (taskbarDaNow == 1) ? (int)Math.Round(160.0 * scale) : 0;
                 desiredX = widgetReserve + padLeft;
             }
             else
@@ -3450,7 +3460,7 @@ class FullscreenWatcher
                             }
                             catch { }
                             WriteStdoutLine("TASKBAR_AL:" + nextAl);
-                            if (string.Equals(stripPositionMode, "left", StringComparison.OrdinalIgnoreCase))
+                            if (string.Equals(ResolveEffectiveStripPosition(nextAl), "left", StringComparison.OrdinalIgnoreCase) || string.Equals(stripPositionMode, "auto", StringComparison.OrdinalIgnoreCase))
                             {
                                 stripLayoutDirty = true;
                                 if (stripEnabled && stripHostHwnd != IntPtr.Zero)
@@ -3517,7 +3527,7 @@ class FullscreenWatcher
                     else if (line.StartsWith("STRIP_POS:"))
                     {
                         string nextPos = line.Substring("STRIP_POS:".Length).Trim().ToLowerInvariant();
-                        string normPos = (nextPos == "right") ? "right" : "left";
+                        string normPos = (nextPos == "right") ? "right" : ((nextPos == "left") ? "left" : "auto");
                         if (!string.Equals(stripPositionMode, normPos, StringComparison.Ordinal))
                         {
                             stripPositionMode = normPos;
@@ -3552,7 +3562,7 @@ class FullscreenWatcher
                             else if (k == "theme") { stripThemeName = string.IsNullOrEmpty(v) ? "cyber-neon" : v; }
                             else if (k == "pos")
                             {
-                                string normPos = (v == "right") ? "right" : "left";
+                                string normPos = (v == "right") ? "right" : ((v == "left") ? "left" : "auto");
                                 if (!string.Equals(stripPositionMode, normPos, StringComparison.Ordinal))
                                 {
                                     stripPositionMode = normPos;

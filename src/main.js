@@ -238,7 +238,7 @@ let config = {
   alwaysOnTop: true,
   autoStart: false, // Windows startup auto-run
   taskbarStrip: true, // Runtime-only state (always starts true; never persisted; false only on emergency fallback)
-  stripPosition: 'left', // 'left' | 'right'
+  stripPosition: 'auto', // 'auto' | 'left' | 'right'
   selectedDrive: 'C:',
   excludedDrives: [],
   floatingPos: null,
@@ -263,8 +263,8 @@ try {
     if (!Array.isArray(config.excludedDrives)) {
       config.excludedDrives = [];
     }
-    if (config.stripPosition !== 'left' && config.stripPosition !== 'right') {
-      config.stripPosition = 'left';
+    if (!['auto', 'left', 'right'].includes(config.stripPosition)) {
+      config.stripPosition = 'auto';
     }
     // M4 Section 2: Always start in native taskbar strip mode regardless of any legacy saved value
     config.taskbarStrip = true;
@@ -824,7 +824,8 @@ function startFullscreenWatcher() {
     }
     sendDockHwnd();
     if (config.taskbarStrip) {
-      sendWatcherCommand(`STRIP_POS:${config.stripPosition === 'right' ? 'right' : 'left'}`);
+      const initPos = ['auto', 'left', 'right'].includes(config.stripPosition) ? config.stripPosition : 'auto';
+      sendWatcherCommand(`STRIP_POS:${initPos}`);
       sendWatcherCommand('STRIP_ON');
       sendStripMetrics();
     }
@@ -1502,7 +1503,7 @@ function sendStripMetrics() {
   const txNum = Number(lastStripMetrics.tx) || 0;
   const netActive = (rxNum > 50 * 1024 || txNum > 20 * 1024) ? 1 : 0;
   const theme = config.theme || 'cyber-neon';
-  const pos = config.stripPosition === 'right' ? 'right' : 'left';
+  const pos = ['auto', 'left', 'right'].includes(config.stripPosition) ? config.stripPosition : 'auto';
   let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}`;
   if (diskModOn) {
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
@@ -1627,7 +1628,7 @@ ipcMain.on('set-bg-mode', (event, mode) => {
 });
 
 ipcMain.on('set-strip-position', (event, pos) => {
-  if (pos === 'left' || pos === 'right') {
+  if (pos === 'auto' || pos === 'left' || pos === 'right') {
     config.stripPosition = pos;
     saveConfig();
     sendWatcherCommand(`STRIP_POS:${pos}`);
