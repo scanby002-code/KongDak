@@ -92,6 +92,7 @@ const cardStorageName = document.getElementById('card-storage-name');
 const drivePicker = document.getElementById('drive-picker');
 const drivePickerList = document.getElementById('drive-picker-list');
 let availableDisks = [];
+let candidateDrivesList = [];
 let currentSelectedDrive = 'C:';
 let latestOpenTabs = [];
 
@@ -113,10 +114,23 @@ function renderDrivePicker() {
       const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
       detailHtml = `<span>${d.usedGB} / ${d.sizeGB} GB <span style="font-size:var(--fs-sm); opacity:0.8;">(${freePct}% ${isEn ? 'free' : '여유'})</span></span>`;
     }
+    const removeTitle = typeof window.t === 'function' ? window.t('driveRemoveTitle') : '모니터링에서 제거';
+    const removeBtnHtml = d.mount.toUpperCase() !== 'C:'
+      ? `<button type="button" class="drive-remove-btn" data-remove-drive="${d.mount}" title="${removeTitle}">×</button>`
+      : '';
     item.innerHTML = `
       <span><strong>${d.mount}</strong> (${d.type || 'NTFS'})</span>
-      ${detailHtml}
+      <span style="display:flex; align-items:center;">${detailHtml}${removeBtnHtml}</span>
     `;
+    const rmBtn = item.querySelector('.drive-remove-btn');
+    if (rmBtn) {
+      rmBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (window.api && window.api.removeDrive) {
+          window.api.removeDrive(d.mount);
+        }
+      });
+    }
     item.addEventListener('click', (e) => {
       e.stopPropagation();
       currentSelectedDrive = d.mount;
@@ -133,6 +147,38 @@ function renderDrivePicker() {
     });
     drivePickerList.appendChild(item);
   });
+
+  const divider = document.createElement('div');
+  divider.className = 'drive-picker-divider';
+  divider.textContent = typeof window.t === 'function' ? window.t('driveAddSection') : '추가 가능한 로컬 드라이브';
+  drivePickerList.appendChild(divider);
+
+  if (candidateDrivesList.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'drive-empty-hint';
+    empty.textContent = typeof window.t === 'function' ? window.t('driveNoCandidates') : '추가 가능한 로컬 드라이브 없음';
+    drivePickerList.appendChild(empty);
+  } else {
+    const addLabel = typeof window.t === 'function' ? window.t('driveAddBtn') : '+ 추가';
+    candidateDrivesList.forEach(mount => {
+      const row = document.createElement('div');
+      row.className = 'drive-candidate-item';
+      row.innerHTML = `
+        <span><strong>${mount}</strong></span>
+        <button type="button" class="drive-add-btn">${addLabel}</button>
+      `;
+      const btn = row.querySelector('.drive-add-btn');
+      if (btn) {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (window.api && window.api.addDrive) {
+            window.api.addDrive(mount);
+          }
+        });
+      }
+      drivePickerList.appendChild(row);
+    });
+  }
 }
 
 if (cardStorage && drivePicker) {
@@ -1196,6 +1242,9 @@ if (window.api) {
       }
     }
 
+    if (Array.isArray(data.candidateDrives)) {
+      candidateDrivesList = data.candidateDrives;
+    }
     if (data.allDisks && Array.isArray(data.allDisks)) {
       availableDisks = data.allDisks;
       renderDrivePicker();

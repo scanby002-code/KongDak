@@ -1815,6 +1815,42 @@ ipcMain.on('set-selected-drive', (event, drive) => {
   }
 });
 
+ipcMain.on('add-drive', (event, drive) => {
+  if (!drive || typeof drive !== 'string') return;
+  const normDrive = normalizeDriveMount(drive);
+  if (!normDrive || normDrive === 'C:' || isDriveExcluded(normDrive)) return;
+  if (!detectedDrives.includes(normDrive)) return;
+  if (!Array.isArray(config.addedDrives)) config.addedDrives = [];
+  if (!config.addedDrives.includes(normDrive)) {
+    config.addedDrives.push(normDrive);
+  }
+  config.selectedDrive = normDrive;
+  hadDiskWriteSinceRefresh = false;
+  saveConfig();
+  sendWatcherCommand(`SET_DISK:${normDrive}`);
+  refreshDiskAsync(normDrive, { reason: 'add', allowNetwork: false });
+  collectMetrics();
+});
+
+ipcMain.on('remove-drive', (event, drive) => {
+  if (!drive || typeof drive !== 'string') return;
+  const normDrive = normalizeDriveMount(drive);
+  if (!normDrive || normDrive === 'C:') return;
+  if (Array.isArray(config.addedDrives)) {
+    config.addedDrives = config.addedDrives.filter(d => normalizeDriveMount(d) !== normDrive);
+  }
+  diskCache.delete(normDrive);
+  if (normalizeDriveMount(config.selectedDrive) === normDrive) {
+    const fallback = !isDriveExcluded('C:') ? 'C:' : (getActiveDrives()[0] || 'C:');
+    config.selectedDrive = fallback;
+    hadDiskWriteSinceRefresh = false;
+    sendWatcherCommand(`SET_DISK:${fallback}`);
+    refreshDiskAsync(fallback, { reason: 'select', allowNetwork: false });
+  }
+  saveConfig();
+  collectMetrics();
+});
+
 ipcMain.on('refresh-drive-list', () => {
   if (driveTypes.size === 0 || (!isFlyoutOpen && !isStripDiskEnabled())) return;
   for (const m of getActiveDrives()) {

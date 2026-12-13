@@ -39,6 +39,8 @@ contextBridge.exposeInMainWorld('api', {
   },
   setTheme: (theme) => ipcRenderer.send('set-theme', theme),
   setSelectedDrive: (drive) => ipcRenderer.send('set-selected-drive', drive),
+  addDrive: (drive) => ipcRenderer.send('add-drive', drive),
+  removeDrive: (drive) => ipcRenderer.send('remove-drive', drive),
   refreshDriveList: () => ipcRenderer.send('refresh-drive-list'),
   requestBrowserTabs: () => ipcRenderer.send('request-browser-tabs'),
   setLang: (lang) => ipcRenderer.send('set-lang', lang),
