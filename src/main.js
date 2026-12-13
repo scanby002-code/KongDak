@@ -1247,11 +1247,16 @@ function createWindow() {
               await mainWindow.webContents.executeJavaScript(`document.getElementById('btn-gear')?.click();`);
               await new Promise(r => setTimeout(r, 400));
             }
+            if (process.env.PULSEDOCK_POPUP_DRIVE === '1') {
+              await mainWindow.webContents.executeJavaScript(`document.getElementById('card-storage')?.click();`);
+              await new Promise(r => setTimeout(r, 400));
+            }
             const img = await mainWindow.webContents.capturePage();
             fs.mkdirSync(popupDumpDir, { recursive: true });
             const effectiveLang = testLang || config.lang || 'ko';
             const gearSuffix = process.env.PULSEDOCK_POPUP_GEAR === '1' ? '_gear' : '';
-            const tag = `${effectiveLang}_${testFs || 'normal'}${gearSuffix}`;
+            const driveSuffix = process.env.PULSEDOCK_POPUP_DRIVE === '1' ? '_drive' : '';
+            const tag = `${effectiveLang}_${testFs || 'normal'}${gearSuffix}${driveSuffix}`;
             fs.writeFileSync(path.join(popupDumpDir, `popup_${tag}.png`), img.toPNG());
             logDebug(`POPUP_DUMP_SAVED:${tag}`);
           } catch (e) {}
