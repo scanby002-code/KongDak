@@ -2077,6 +2077,7 @@ if (window.api) {
 
 // GitHub Release Update Badge & Manual Check
 const btnUpdate = document.getElementById('btn-update');
+const brandTagEl = document.querySelector('.brand-tag');
 const btnCheckUpdate = document.getElementById('btn-check-update');
 const updateStatusText = document.getElementById('update-status-text');
 
@@ -2085,11 +2086,13 @@ function applyUpdateInfoUI(info) {
   if (info.hasUpdate && info.latestTag) {
     btnUpdate.textContent = `↑ ${info.latestTag}`;
     btnUpdate.style.display = 'inline-flex';
+    if (brandTagEl) brandTagEl.style.display = 'none';
     if (updateStatusText && typeof window.t === 'function') {
       updateStatusText.textContent = window.t('gearUpdateFound', { tag: info.latestTag });
     }
   } else {
     btnUpdate.style.display = 'none';
+    if (brandTagEl) brandTagEl.style.display = '';
   }
 }
 

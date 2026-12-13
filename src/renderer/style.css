@@ -1089,7 +1089,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 .window-actions {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .action-pill-btn {
