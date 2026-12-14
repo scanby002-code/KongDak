@@ -1001,7 +1001,14 @@ function startFullscreenWatcher() {
         } else if (line.startsWith('STRIP_RECREATED:') || line.startsWith('STRIP_RECOVERED')) {
           logDebug(line.trim());
           stripNoTraySince = 0;
-        } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_THEME:') || line.startsWith('STRIP_ORDER:') || line.startsWith('STRIP_GAP:') || line.startsWith('STRIP_TRACE:') || line.startsWith('SLIDE_IN:') || line.startsWith('SLIDE_OUT:') || line.startsWith('APPBAR_')) {
+        } else if (line.startsWith('TRAY_THEME:light=')) {
+          const isLight = line.substring('TRAY_THEME:light='.length).trim() === '1';
+          updateTrayTheme(isLight);
+        } else if (line.startsWith('STRIP_THEME:light=')) {
+          logDebug(line.trim());
+          const isLight = line.substring('STRIP_THEME:light='.length).trim() === '1';
+          updateTrayTheme(isLight);
+        } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_ORDER:') || line.startsWith('STRIP_GAP:') || line.startsWith('STRIP_TRACE:') || line.startsWith('SLIDE_IN:') || line.startsWith('SLIDE_OUT:') || line.startsWith('APPBAR_')) {
           logDebug(line.trim());
         } else if (line.startsWith('FULLSCREEN_WHY:')) {
           logDebug(line.trim());
@@ -1402,34 +1409,62 @@ function getAssetPath(filename) {
   return path.join(__dirname, filename);
 }
 
+let currentTaskbarLight = (process.env.PULSEDOCK_TEST_TRAY_LIGHT === '1');
+
+function resolveTrayIconPath(isLight) {
+  const themedName = isLight ? 'tray-icon-light.ico' : 'tray-icon-dark.ico';
+  const themedPath = getAssetPath(themedName);
+  if (fs.existsSync(themedPath)) return themedPath;
+  const trayIcoPath = getAssetPath('tray-icon.ico');
+  if (fs.existsSync(trayIcoPath)) return trayIcoPath;
+  const trayPngPath = getAssetPath('tray-icon.png');
+  if (fs.existsSync(trayPngPath)) return trayPngPath;
+  const icoPath = getAssetPath('icon.ico');
+  if (fs.existsSync(icoPath)) return icoPath;
+  const pngPath = getAssetPath('icon.png');
+  if (fs.existsSync(pngPath)) return pngPath;
+  return null;
+}
+
+function loadTrayNativeIcon(targetPath) {
+  let icon = null;
+  if (targetPath) {
+    icon = nativeImage.createFromPath(targetPath);
+  }
+  if (!icon || icon.isEmpty()) {
+    const buf = createDefaultTrayIconBuffer();
+    icon = nativeImage.createFromBuffer(buf, { width: 16, height: 16 });
+  } else {
+    const size = icon.getSize();
+    if (size.width > 32 || size.height > 32) {
+      icon = icon.resize({ width: 32, height: 32, quality: 'best' });
+    }
+  }
+  return icon;
+}
+
+function updateTrayTheme(isLight) {
+  if (process.env.PULSEDOCK_TEST_TRAY_LIGHT === '1') isLight = true;
+  else if (process.env.PULSEDOCK_TEST_TRAY_LIGHT === '0') isLight = false;
+  currentTaskbarLight = !!isLight;
+  if (!tray || tray.isDestroyed()) return;
+  try {
+    const targetPath = resolveTrayIconPath(currentTaskbarLight);
+    if (targetPath) {
+      tray.setImage(loadTrayNativeIcon(targetPath));
+      logDebug(`TRAY_ICON_UPDATED:light=${currentTaskbarLight ? 1 : 0}|path=${targetPath}`);
+    }
+  } catch (err) {
+    logDebug('updateTrayTheme error: ' + (err ? err.message || err : ''));
+  }
+}
+
 function createTray() {
   if (tray) return;
   try {
-    const trayIcoPath = getAssetPath('tray-icon.ico');
-    const trayPngPath = getAssetPath('tray-icon.png');
-    const icoPath = getAssetPath('icon.ico');
-    const pngPath = getAssetPath('icon.png');
-    
-    let targetPath = null;
-    if (fs.existsSync(trayIcoPath)) targetPath = trayIcoPath;
-    else if (fs.existsSync(trayPngPath)) targetPath = trayPngPath;
-    else if (fs.existsSync(icoPath)) targetPath = icoPath;
-    else if (fs.existsSync(pngPath)) targetPath = pngPath;
-
-    logDebug(`createTray targetPath: ${targetPath}`);
-    let icon = null;
-    if (targetPath) {
-      icon = nativeImage.createFromPath(targetPath);
-    }
-    if (!icon || icon.isEmpty()) {
-      const buf = createDefaultTrayIconBuffer();
-      icon = nativeImage.createFromBuffer(buf, { width: 16, height: 16 });
-    } else {
-      const size = icon.getSize();
-      if (size.width > 32 || size.height > 32) {
-        icon = icon.resize({ width: 32, height: 32, quality: 'best' });
-      }
-    }
+    const targetPath = resolveTrayIconPath(currentTaskbarLight);
+    logDebug(`createTray targetPath: ${targetPath} (light=${currentTaskbarLight ? 1 : 0})`);
+    const icon = loadTrayNativeIcon(targetPath);
 
     tray = new Tray(icon);
     tray.setToolTip(config.lang === 'en' ? 'KongDak - Windows Hardware Monitor' : '콩닥 (KongDak) - 실시간 시스템 상태 툴바');

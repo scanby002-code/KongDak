@@ -111,7 +111,33 @@
       <!-- Drawer Header Bar -->
       <div class="drawer-header">
         <div class="brand">
-          <img src="./assets/logo.png" width="20" height="20" class="brand-gauge-icon" alt="KongDak Logo" style="border-radius: 50%; box-shadow: 0 0 10px rgba(0, 242, 254, 0.45); flex-shrink: 0;">
+          <svg class="brand-kongdak-svg" width="22" height="22" viewBox="0 0 64 64" aria-hidden="true">
+            <defs>
+              <linearGradient id="kdGoldRing" x1="12%" y1="12%" x2="88%" y2="88%">
+                <stop offset="0%" stop-color="#FDE06C"/>
+                <stop offset="48%" stop-color="#F5B942"/>
+                <stop offset="100%" stop-color="#D97706"/>
+              </linearGradient>
+              <linearGradient id="kdBeanBody" x1="20%" y1="15%" x2="80%" y2="88%">
+                <stop offset="0%" stop-color="#FFF2B4"/>
+                <stop offset="38%" stop-color="#F8C44C"/>
+                <stop offset="76%" stop-color="#E89820"/>
+                <stop offset="100%" stop-color="#BA660A"/>
+              </linearGradient>
+              <radialGradient id="kdBeanGloss" cx="38%" cy="30%" r="48%">
+                <stop offset="0%" stop-color="rgba(255,252,230,0.68)"/>
+                <stop offset="100%" stop-color="rgba(255,252,230,0)"/>
+              </radialGradient>
+            </defs>
+            <circle class="kd-bg" cx="32" cy="32" r="29.5"/>
+            <circle cx="32" cy="32" r="23.2" fill="none" stroke="rgba(245,185,66,0.22)" stroke-width="5"/>
+            <circle cx="32" cy="32" r="23.2" fill="none" stroke="url(#kdGoldRing)" stroke-width="3.2"/>
+            <path d="M 12.8 18.6 A 23.2 23.2 0 0 1 28.4 9.1" fill="none" stroke="#FFF8D4" stroke-opacity="0.72" stroke-width="1.8" stroke-linecap="round"/>
+            <g transform="translate(32 32) rotate(-24)">
+              <path d="M 0.9 -13.7 C 6.2 -13.3 10.6 -9.0 9.6 -1.5 C 9.2 4.6 7.8 10.4 2.8 13.0 C -1.4 15.1 -7.0 12.7 -8.2 7.2 C -9.0 3.7 -5.0 1.4 -4.3 -0.5 C -3.6 -2.6 -8.0 -5.6 -6.7 -9.2 C -5.5 -12.6 -2.0 -13.9 0.9 -13.7 Z" fill="url(#kdBeanBody)" stroke="#A85C0C" stroke-opacity="0.7" stroke-width="1.3"/>
+              <ellipse cx="-0.8" cy="-5.2" rx="4.4" ry="5.6" fill="url(#kdBeanGloss)"/>
+            </g>
+          </svg>
           <span class="brand-name">KongDak</span>
           <span class="brand-tag">PRO</span>
           <button type="button" class="update-badge-btn" id="btn-update" style="display:none;" data-i18n-title="updateBadgeTitle" title="새 버전이 있습니다 (클릭하여 다운로드)">v1.1.0</button>

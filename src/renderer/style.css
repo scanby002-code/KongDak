@@ -1023,6 +1023,28 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   color: var(--text-main);
 }
 
+.brand-kongdak-svg {
+  flex-shrink: 0;
+  border-radius: 50%;
+  filter: drop-shadow(0 0 5px rgba(245, 185, 66, 0.32));
+}
+
+.brand-kongdak-svg .kd-bg {
+  fill: #1F1B17;
+  stroke: #4E3E2A;
+  stroke-width: 1.5;
+  transition: fill 0.18s ease, stroke 0.18s ease;
+}
+
+body.bg-light .brand-kongdak-svg {
+  filter: drop-shadow(0 1px 3px rgba(180, 120, 24, 0.24));
+}
+
+body.bg-light .brand-kongdak-svg .kd-bg {
+  fill: #FFF6E3;
+  stroke: #E2C48A;
+}
+
 .brand-tag {
   font-size: var(--fs-sm);
   font-weight: 630;

@@ -2071,6 +2071,8 @@ class FullscreenWatcher
     static DateTime stripNetAnimStartUtc = DateTime.MinValue;
     static bool stripNetAnimRunning = false;
     static System.Drawing.Color stripNetColor = System.Drawing.Color.FromArgb(16, 185, 129);
+    static System.Drawing.Color stripNetDownColor = System.Drawing.Color.FromArgb(56, 189, 248);
+    static System.Drawing.Color stripNetUpColor = System.Drawing.Color.FromArgb(248, 113, 113);
 
     static WndProcDelegate stripHostWndProcDelegate;
     static WndProcDelegate stripChildWndProcDelegate;
@@ -2231,6 +2233,7 @@ class FullscreenWatcher
             {
                 RenderStripAndPresent(true, lastStripX, lastStripY, lastStripW, lastStripH);
             }
+            WriteStdoutLine("TRAY_THEME:light=" + (newLight ? "1" : "0"));
             if (logChange)
             {
                 StripLog("STRIP_THEME:light=" + (newLight ? "1" : "0"));
@@ -2414,7 +2417,7 @@ class FullscreenWatcher
         stripForceFullRedraw = true;
 
         stripRingBoxSize = Math.Max(18, (int)Math.Round(24.0 * vScale));
-        stripNetDotSize = Math.Max(12, (int)Math.Round(18.0 * vScale));
+        stripNetDotSize = Math.Max(9, (int)Math.Round(10.0 * vScale));
         stripWeatherIconSize = Math.Max(12, (int)Math.Round(18.0 * vScale));
         stripInnerGap = Math.Max(2, (int)Math.Round(4.0 * vScale));
         stripOuterPad = Math.Max(3, (int)Math.Round(4.0 * vScale));
@@ -2468,11 +2471,13 @@ class FullscreenWatcher
         System.Drawing.Color netUpCol = lt
             ? System.Drawing.Color.FromArgb(220, 38, 38)    // #DC2626
             : System.Drawing.Color.FromArgb(248, 113, 113); // #F87171
+        stripNetDownColor = netDownCol;
+        stripNetUpColor = netUpCol;
         stripBrushNetDownArrow = new System.Drawing.SolidBrush(netDownCol);
         stripBrushNetDownVal = new System.Drawing.SolidBrush(netDownCol);
         stripBrushNetUpArrow = new System.Drawing.SolidBrush(netUpCol);
         stripBrushNetUpVal = new System.Drawing.SolidBrush(netUpCol);
-        float sparkWDown = Math.Max(1.25f, (float)(1.45 * vScale));
+        float sparkWDown = Math.Max(1.2f, (float)(1.3 * vScale));
         float sparkWUp = Math.Max(1.1f, (float)(1.25 * vScale));
         stripPenNetDown = new System.Drawing.Pen(netDownCol, sparkWDown);
         stripPenNetUp = new System.Drawing.Pen(netUpCol, sparkWUp);
@@ -2482,8 +2487,8 @@ class FullscreenWatcher
         stripPenNetUp.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
         stripBrushNetDownFill = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(lt ? 42 : 48, netDownCol.R, netDownCol.G, netDownCol.B));
         stripBrushNetUpFill = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(lt ? 28 : 34, netUpCol.R, netUpCol.G, netUpCol.B));
-        stripBrushNetSparkBg = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(14, 15, 23, 42) : System.Drawing.Color.FromArgb(18, 255, 255, 255));
-        stripPenNetSparkBase = new System.Drawing.Pen(lt ? System.Drawing.Color.FromArgb(36, 15, 23, 42) : System.Drawing.Color.FromArgb(36, 255, 255, 255), 1.0f);
+        stripBrushNetSparkBg = new System.Drawing.SolidBrush(System.Drawing.Color.Transparent);
+        stripPenNetSparkBase = new System.Drawing.Pen(lt ? System.Drawing.Color.FromArgb(26, 15, 23, 42) : System.Drawing.Color.FromArgb(26, 255, 255, 255), 1.0f);
         stripBrushWeatherCond = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(51, 65, 85) : System.Drawing.Color.FromArgb(203, 213, 225));
         stripBrushWeatherTemp = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(37, 99, 235) : System.Drawing.Color.FromArgb(147, 197, 253));
         stripNetColor = cNet;
@@ -3691,15 +3696,39 @@ class FullscreenWatcher
         }
     }
 
+    static float CalcNetLedIntensity(long bps)
+    {
+        if (bps <= 512) return 0f;
+        return (float)Math.Min(1.0, Math.Max(0.22, Math.Log10(1.0 + bps / 512.0) / 3.4));
+    }
+
+    static void DrawMiniLed(System.Drawing.Graphics g, float cx, float cy, System.Drawing.Color col, float intensity, double scale)
+    {
+        float coreR = (intensity > 0.01f) ? ((2.0f + 0.55f * intensity) * (float)scale) : (1.8f * (float)scale);
+        if (intensity > 0.01f)
+        {
+            float maxGlowR = (3.4f + 3.0f * intensity) * (float)scale;
+            int glowPeak = (int)Math.Round(120.0f * intensity);
+            const int layers = 4;
+            for (int i = layers; i >= 1; i--)
+            {
+                float frac = i / (float)layers;
+                float r = coreR + (maxGlowR - coreR) * frac;
+                float falloff = 1.0f - frac * 0.85f;
+                int a = Math.Max(4, (int)Math.Round(glowPeak * falloff / layers * 1.55f));
+                stripBrushNetGlow.Color = System.Drawing.Color.FromArgb(a, col.R, col.G, col.B);
+                g.FillEllipse(stripBrushNetGlow, cx - r, cy - r, r * 2.0f, r * 2.0f);
+            }
+        }
+        int coreAlpha = (intensity > 0.01f) ? Math.Min(255, (int)Math.Round(190.0f + 65.0f * intensity)) : (stripLightTheme ? 95 : 85);
+        stripBrushNetCore.Color = System.Drawing.Color.FromArgb(coreAlpha, col.R, col.G, col.B);
+        g.FillEllipse(stripBrushNetCore, cx - coreR, cy - coreR, coreR * 2.0f, coreR * 2.0f);
+    }
+
     static void DrawNetSparkline(System.Drawing.Graphics g, float gx, float gy, float gw, float gh, double scale)
     {
         if (gw < 14f || gh < 8f || stripPenNetDown == null || stripPenNetUp == null) return;
         if (testNetWave && netRingCount == 0) SeedTestNetWaveIfEnabled();
-
-        if (stripBrushNetSparkBg != null)
-        {
-            g.FillRectangle(stripBrushNetSparkBg, gx, gy, gw, gh);
-        }
 
         float padTop = 1.5f;
         float padBot = 1.5f;
@@ -3746,23 +3775,35 @@ class FullscreenWatcher
         var prevSmooth = g.SmoothingMode;
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
 
-        if (stripBrushNetDownFill != null)
+        System.Drawing.RectangleF gradRc = new System.Drawing.RectangleF(gx, gy, Math.Max(1f, gw), Math.Max(2f, baseY - gy + 1f));
+        int topAlphaRx = stripLightTheme ? 76 : 84;
+        int topAlphaTx = stripLightTheme ? 48 : 56;
+
+        System.Drawing.PointF[] rxPoly = new System.Drawing.PointF[n + 2];
+        for (int i = 0; i < n; i++) rxPoly[i] = rxPts[i];
+        rxPoly[n] = new System.Drawing.PointF(gx + gw, baseY);
+        rxPoly[n + 1] = new System.Drawing.PointF(gx, baseY);
+        using (var rxGrad = new System.Drawing.Drawing2D.LinearGradientBrush(
+            gradRc,
+            System.Drawing.Color.FromArgb(topAlphaRx, stripNetDownColor.R, stripNetDownColor.G, stripNetDownColor.B),
+            System.Drawing.Color.FromArgb(4, stripNetDownColor.R, stripNetDownColor.G, stripNetDownColor.B),
+            90f))
         {
-            System.Drawing.PointF[] rxPoly = new System.Drawing.PointF[n + 2];
-            for (int i = 0; i < n; i++) rxPoly[i] = rxPts[i];
-            rxPoly[n] = new System.Drawing.PointF(gx + gw, baseY);
-            rxPoly[n + 1] = new System.Drawing.PointF(gx, baseY);
-            g.FillPolygon(stripBrushNetDownFill, rxPoly);
+            g.FillPolygon(rxGrad, rxPoly);
         }
         g.DrawLines(stripPenNetDown, rxPts);
 
-        if (stripBrushNetUpFill != null)
+        System.Drawing.PointF[] txPoly = new System.Drawing.PointF[n + 2];
+        for (int i = 0; i < n; i++) txPoly[i] = txPts[i];
+        txPoly[n] = new System.Drawing.PointF(gx + gw, baseY);
+        txPoly[n + 1] = new System.Drawing.PointF(gx, baseY);
+        using (var txGrad = new System.Drawing.Drawing2D.LinearGradientBrush(
+            gradRc,
+            System.Drawing.Color.FromArgb(topAlphaTx, stripNetUpColor.R, stripNetUpColor.G, stripNetUpColor.B),
+            System.Drawing.Color.FromArgb(3, stripNetUpColor.R, stripNetUpColor.G, stripNetUpColor.B),
+            90f))
         {
-            System.Drawing.PointF[] txPoly = new System.Drawing.PointF[n + 2];
-            for (int i = 0; i < n; i++) txPoly[i] = txPts[i];
-            txPoly[n] = new System.Drawing.PointF(gx + gw, baseY);
-            txPoly[n + 1] = new System.Drawing.PointF(gx, baseY);
-            g.FillPolygon(stripBrushNetUpFill, txPoly);
+            g.FillPolygon(txGrad, txPoly);
         }
         g.DrawLines(stripPenNetUp, txPts);
 
@@ -3775,28 +3816,9 @@ class FullscreenWatcher
 
         int slotY = slot.Y;
         int slotH = (slot.RowH > 0) ? slot.RowH : h;
-        float t = Math.Max(0f, Math.Min(1f, stripNetAnimT));
-        float dotCx = slot.X + stripNetDotSize / 2.0f;
-        float dotCy = slotY + slotH / 2.0f;
-        float coreR = (2.8f + 0.8f * t) * (float)scale;
-        float maxGlowR = (5.0f + 3.0f * t) * (float)scale;
-        float peakAlphaF = 0.70f + 0.30f * t;
-        int glowPeak = (int)Math.Round(95.0f * (0.45f + 0.55f * t));
-
-        const int layers = 4;
-        for (int i = layers; i >= 1; i--)
-        {
-            float frac = i / (float)layers;
-            float r = coreR + (maxGlowR - coreR) * frac;
-            float falloff = (1.0f - frac * 0.85f);
-            int a = Math.Max(4, (int)Math.Round(glowPeak * falloff / layers * 1.45f));
-            stripBrushNetGlow.Color = System.Drawing.Color.FromArgb(a, stripNetColor.R, stripNetColor.G, stripNetColor.B);
-            g.FillEllipse(stripBrushNetGlow, dotCx - r, dotCy - r, r * 2.0f, r * 2.0f);
-        }
-
-        int coreAlpha = Math.Max(0, Math.Min(255, (int)Math.Round(255.0f * peakAlphaF)));
-        stripBrushNetCore.Color = System.Drawing.Color.FromArgb(coreAlpha, stripNetColor.R, stripNetColor.G, stripNetColor.B);
-        g.FillEllipse(stripBrushNetCore, dotCx - coreR, dotCy - coreR, coreR * 2.0f, coreR * 2.0f);
+        float ledCx = slot.X + stripNetDotSize / 2.0f;
+        float tRx = CalcNetLedIntensity(stripNetRxBps);
+        float tTx = CalcNetLedIntensity(stripNetTxBps);
 
         int inner = (stripCompactTier >= 2) ? Math.Max(2, (int)Math.Round(3.0 * scale)) : stripInnerGap;
         float areaX = slot.X + stripNetDotSize + inner;
@@ -3806,10 +3828,19 @@ class FullscreenWatcher
         string rxTxt = "\u2193 " + FormatIStatNetRate(stripNetRxBps, stripRxStr);
         string txTxt = "\u2191 " + FormatIStatNetRate(stripNetTxBps, stripTxStr);
         float textH = stripFontNet.Height;
-        float gapY = (float)Math.Max(1.0, 2.0 * scale);
+        float gapY = (float)Math.Max(2.0, 2.5 * scale);
         float graphH = Math.Max((float)(11.0 * scale), Math.Min((float)(25.0 * scale), slotH - textH - gapY - Math.Max(4.0f, (float)(5.0 * scale))));
         float totalH = textH + gapY + graphH;
         float topY = slotY + Math.Max(1.0f, (slotH - totalH) / 2.0f);
+
+        // Two-tier stacked mini LEDs: Top Blue (Download) + Bottom Red (Upload)
+        float ledSpread = Math.Max((float)(6.5 * scale), totalH * 0.24f);
+        float ledMidY = topY + totalH * 0.50f;
+        DrawMiniLed(g, ledCx, ledMidY - ledSpread, stripNetDownColor, tRx, scale);
+        if (includeUpload)
+        {
+            DrawMiniLed(g, ledCx, ledMidY + ledSpread, stripNetUpColor, tTx, scale);
+        }
 
         if (includeUpload)
         {
@@ -4446,7 +4477,7 @@ class FullscreenWatcher
         string curCpuSig = stripCpuVal.ToString() + "|" + (shortLbl ? 1 : 0);
         string curGpuSig = stripGpuVal.ToString() + "|" + stripGpuTempVal.ToString() + "|" + (shortLbl ? 1 : 0);
         string curRamSig = stripRamVal.ToString() + "|" + (shortLbl ? 1 : 0);
-        string curNetSig = FormatIStatNetRate(stripNetRxBps, stripRxStr) + "|" + FormatIStatNetRate(stripNetTxBps, stripTxStr) + "|" + stripCompactTier + "|" + ((int)Math.Round(stripNetAnimT * 100.0f)).ToString() + "|" + stripNetSampleGen.ToString();
+        string curNetSig = FormatIStatNetRate(stripNetRxBps, stripRxStr) + "|" + FormatIStatNetRate(stripNetTxBps, stripTxStr) + "|" + stripCompactTier + "|" + ((int)Math.Round(CalcNetLedIntensity(stripNetRxBps) * 10.0f)).ToString() + "|" + ((int)Math.Round(CalcNetLedIntensity(stripNetTxBps) * 10.0f)).ToString() + "|" + stripNetSampleGen.ToString();
         string curWthSig = (stripWeatherIconKind ?? "") + "|" + (stripWeatherCondStr ?? "") + "|" + (stripTempStr ?? "");
         string curDiskSig = (stripDiskMount ?? "C:") + "|" + (stripDiskOk ? 1 : 0) + "|" + stripDiskUsedGB + "|" + stripDiskTotGB + "|" +
             FormatDiskCompactRate(Interlocked.Read(ref stripDiskReadBps)) + "|" + FormatDiskCompactRate(Interlocked.Read(ref stripDiskWriteBps)) + "|" + stripCompactTier;
@@ -4991,14 +5022,6 @@ class FullscreenWatcher
                         }
                     }
                 }
-                if (stripPendingNetActive != stripNetActiveTarget)
-                {
-                    stripNetActiveTarget = stripPendingNetActive;
-                    stripNetAnimStartT = stripNetAnimT;
-                    stripNetAnimStartUtc = DateTime.UtcNow;
-                    stripNetAnimRunning = true;
-                    SetTimer(hWnd, TIMER_NET_ANIM, 30, IntPtr.Zero);
-                }
                 return IntPtr.Zero;
             case WM_APP_STRIP_FS:
                 if (stripHwnd != IntPtr.Zero && IsWindow(stripHwnd))
@@ -5379,6 +5402,7 @@ class FullscreenWatcher
         }
 
         EmitDrivesIfChanged(true);
+        WriteStdoutLine("TRAY_THEME:light=" + (ReadSystemUsesLightTheme() ? "1" : "0"));
         InitNVML();
         if (!nvmlLoaded)
         {

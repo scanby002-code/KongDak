@@ -46,6 +46,8 @@
     "extraResources": [
       "fullscreen_watcher.exe",
       "tray-icon.ico",
+      "tray-icon-dark.ico",
+      "tray-icon-light.ico",
       "tray-icon.png",
       "icon.ico",
       "icon.png"
