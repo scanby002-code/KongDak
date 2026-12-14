@@ -155,9 +155,25 @@ function syncWatcherDiskState() {
   }
 }
 
-function setFlyoutState(open) {
+function setFlyoutState(open, source = 'strip', anchorBounds = null) {
   isFlyoutOpen = open;
   if (isFlyoutOpen) {
+    flyoutOpenSource = (source === 'tray') ? 'tray' : 'strip';
+    if (flyoutOpenSource === 'tray') {
+      if (anchorBounds && typeof anchorBounds.x === 'number' && typeof anchorBounds.y === 'number') {
+        trayClickAnchor = {
+          x: anchorBounds.x,
+          y: anchorBounds.y,
+          width: anchorBounds.width || 1,
+          height: anchorBounds.height || 1
+        };
+      } else {
+        const pt = (screen.getCursorScreenPoint && screen.getCursorScreenPoint()) || { x: 0, y: 0 };
+        trayClickAnchor = { x: pt.x, y: pt.y, width: 1, height: 1 };
+      }
+    } else {
+      trayClickAnchor = null;
+    }
     lastFlyoutOpenedTime = Date.now();
     const hwndStr = getMainWindowHwndStr();
     sendWatcherCommand(hwndStr ? `POPUP_OPEN:1|${hwndStr}` : 'POPUP_OPEN:1');
@@ -168,6 +184,8 @@ function setFlyoutState(open) {
     }
   } else {
     lastFlyoutClosedTime = Date.now();
+    flyoutOpenSource = 'strip';
+    trayClickAnchor = null;
     liveDragStripPos = null;
     sendWatcherCommand('POPUP_OPEN:0');
     sendWatcherCommand('PROCS_OFF');
@@ -702,6 +720,8 @@ let dynamicFlyoutHeight = DEFAULT_FLYOUT_HEIGHT;
 let dynamicTrayLeft = 0;
 let stripScreenBounds = null;
 let liveDragStripPos = null;
+let flyoutOpenSource = 'strip';
+let trayClickAnchor = null;
 let lastLoggedDragY = -1;
 let currentTrayEdge = ['top', 'left', 'right', 'bottom'].includes((process.env.PULSEDOCK_SIMULATE_EDGE || process.env.PULSEDOCK_TEST_TRAY_EDGE || '').toLowerCase())
   ? (process.env.PULSEDOCK_SIMULATE_EDGE || process.env.PULSEDOCK_TEST_TRAY_EDGE).toLowerCase()
@@ -781,6 +801,19 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
     const defaultH = config.taskbarStrip ? (DEFAULT_FLYOUT_HEIGHT - PILL_HEIGHT) : dynamicFlyoutHeight;
     const effectiveH = (dynamicFlyoutHeight === DEFAULT_FLYOUT_HEIGHT && config.taskbarStrip) ? defaultH : dynamicFlyoutHeight;
     const flyoutHeight = Math.min(effectiveH, maxAllowedHeight);
+
+    if (flyoutOpenSource === 'tray') {
+      const anchor = trayClickAnchor || ((screen.getCursorScreenPoint && screen.getCursorScreenPoint()) ? { ...screen.getCursorScreenPoint(), width: 1, height: 1 } : null);
+      const trayDisplay = (anchor && screen.getDisplayNearestPoint({ x: anchor.x + Math.floor((anchor.width || 1) / 2), y: anchor.y + Math.floor((anchor.height || 1) / 2) })) || display;
+      const tWa = trayDisplay.workArea;
+      const tBounds = trayDisplay.bounds;
+      const tIsTop = tWa.y > tBounds.y;
+      const anchorCx = anchor ? (anchor.x + Math.floor((anchor.width || 1) / 2)) : (tWa.x + tWa.width - 24);
+      const rawX = anchorCx - Math.floor(flyoutWidth / 2);
+      const flyX = Math.max(tWa.x + 8, Math.min(rawX, tWa.x + tWa.width - flyoutWidth - 8));
+      const flyY = tIsTop ? (tWa.y + 8) : (tWa.y + tWa.height - flyoutHeight - 8);
+      return { x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight };
+    }
 
     if (config.taskbarStrip) {
       const effSidePos = liveDragStripPos || config.stripPosition;
@@ -972,7 +1005,7 @@ function startFullscreenWatcher() {
             if (!isFlyoutOpen && Date.now() - lastFlyoutClosedTime < 250) {
               return;
             }
-            setFlyoutState(!isFlyoutOpen);
+            setFlyoutState(!isFlyoutOpen, 'strip');
           }
         } else if (line.startsWith('TRAY_EDGE:')) {
           const edge = line.substring(10).trim().toLowerCase();
@@ -1069,7 +1102,7 @@ function startFullscreenWatcher() {
           if (slideStateVal === 'hidden') {
             liveDragStripPos = null;
             const curSidePos = config.stripPosition;
-            if (isFlyoutOpen && config.taskbarStrip && !config.sidePinned &&
+            if (isFlyoutOpen && flyoutOpenSource === 'strip' && config.taskbarStrip && !config.sidePinned &&
                 (curSidePos === 'desktop-left' || curSidePos === 'desktop-right')) {
               closeFlyout();
               logDebug('SLIDE_STATE:hidden synced popup close');
@@ -1621,7 +1654,8 @@ function createTray() {
         {
           label: isEn ? 'Open Detailed Flyout' : '상세 정보 창 열기/닫기',
           click: () => {
-            setFlyoutState(!isFlyoutOpen);
+            const pt = (screen.getCursorScreenPoint && screen.getCursorScreenPoint()) || null;
+            setFlyoutState(!isFlyoutOpen, 'tray', pt ? { x: pt.x, y: pt.y, width: 1, height: 1 } : null);
           }
         },
         {
@@ -1735,19 +1769,19 @@ function createTray() {
     updateTrayContextMenu = updateContextMenu;
     updateContextMenu();
 
-    tray.on('click', () => {
-      logDebug(`tray.on(click): taskbarStrip=${!!config.taskbarStrip} isFlyoutOpen=${isFlyoutOpen}`);
+    tray.on('click', (_ev, bounds) => {
+      logDebug(`tray.on(click): taskbarStrip=${!!config.taskbarStrip} isFlyoutOpen=${isFlyoutOpen} bounds=${JSON.stringify(bounds || null)}`);
       if (mainWindow) {
         if (config.taskbarStrip) {
           if (!isFlyoutOpen && Date.now() - lastFlyoutClosedTime < 250) {
             return;
           }
-          setFlyoutState(!isFlyoutOpen);
+          setFlyoutState(!isFlyoutOpen, 'tray', bounds || null);
         } else if (!mainWindow.isVisible()) {
           mainWindow.showInactive();
           mainWindow.setAlwaysOnTop(true, 'screen-saver');
         } else {
-          setFlyoutState(!isFlyoutOpen);
+          setFlyoutState(!isFlyoutOpen, 'tray', bounds || null);
         }
       }
     });
