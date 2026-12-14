@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, clipboard, powerMonitor, net: electronNet, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, clipboard, powerMonitor, net: electronNet, shell, dialog, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -253,7 +253,10 @@ let config = {
   modules: { cpu: true, gpu: true, ram: true, net: true, weather: true, disk: false },
   moduleOrder: [...DEFAULT_MODULE_ORDER],
   showTemperature: false,
-  stripSize: 'normal'
+  stripSize: 'normal',
+  sidePinned: false,
+  sideAlignY: 'middle',
+  sideOpacity: 88
 };
 
 // Load config
@@ -284,6 +287,17 @@ try {
     }
     if (!['auto', 'left', 'right', 'desktop-left', 'desktop-right'].includes(config.stripPosition)) {
       config.stripPosition = 'auto';
+    }
+    if (typeof config.sidePinned !== 'boolean') {
+      config.sidePinned = false;
+    }
+    if (!['top', 'middle', 'bottom'].includes(config.sideAlignY)) {
+      config.sideAlignY = 'middle';
+    }
+    if (typeof config.sideOpacity !== 'number' || isNaN(config.sideOpacity)) {
+      config.sideOpacity = 88;
+    } else {
+      config.sideOpacity = Math.max(55, Math.min(100, Math.round(config.sideOpacity)));
     }
     // M4 Section 2: Always start in native taskbar strip mode regardless of any legacy saved value
     config.taskbarStrip = true;
@@ -1001,6 +1015,18 @@ function startFullscreenWatcher() {
         } else if (line.startsWith('STRIP_RECREATED:') || line.startsWith('STRIP_RECOVERED')) {
           logDebug(line.trim());
           stripNoTraySince = 0;
+        } else if (line.startsWith('SIDE_PIN_TOGGLE:')) {
+          const nextPinned = line.substring('SIDE_PIN_TOGGLE:'.length).trim() === '1';
+          if (config.sidePinned !== nextPinned) {
+            config.sidePinned = nextPinned;
+            saveConfig();
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('side-pinned-changed', config.sidePinned);
+            }
+            if (config.taskbarStrip) {
+              sendStripMetrics();
+            }
+          }
         } else if (line.startsWith('TRAY_THEME:light=')) {
           const isLight = line.substring('TRAY_THEME:light='.length).trim() === '1';
           updateTrayTheme(isLight);
@@ -1393,6 +1419,11 @@ function createWindow() {
     createTray();
     syncAutoStartState();
     startFullscreenWatcher();
+    nativeTheme.on('updated', () => {
+      if (config.bgMode === 'system' && config.taskbarStrip) {
+        sendStripMetrics();
+      }
+    });
     logDebug('createTray and fullscreen watcher finished');
   } catch (err) {
     logDebug('createWindow error: ' + (err ? err.stack || err : ''));
@@ -1673,7 +1704,15 @@ function sendStripMetrics() {
     : ((cachedGpu && typeof cachedGpu.temp === 'number') ? Math.round(cachedGpu.temp) : -1);
   const stripGpuTemp = (config.showTemperature === true && !isNaN(gpuTempEffective) && gpuTempEffective >= 0) ? gpuTempEffective : -1;
   const stripSize = config.stripSize === 'compact' ? 'compact' : 'normal';
-  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|rxb=${Math.round(rxNum)}|txb=${Math.round(txNum)}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}`;
+  const effectiveSideBg = (config.bgMode === 'light')
+    ? 'light'
+    : (config.bgMode === 'dark' ? 'dark' : (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'));
+  const sidePinnedFlag = config.sidePinned ? 1 : 0;
+  const sideAlignY = ['top', 'middle', 'bottom'].includes(config.sideAlignY) ? config.sideAlignY : 'middle';
+  const sideOpacity = (typeof config.sideOpacity === 'number' && !isNaN(config.sideOpacity))
+    ? Math.max(55, Math.min(100, Math.round(config.sideOpacity)))
+    : 88;
+  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|rxb=${Math.round(rxNum)}|txb=${Math.round(txNum)}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}|sbg=${effectiveSideBg}|spin=${sidePinnedFlag}|say=${sideAlignY}|so=${sideOpacity}`;
   if (diskModOn) {
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     const dc = diskCache.get(selMount);
@@ -1793,6 +1832,38 @@ ipcMain.on('set-bg-mode', (event, mode) => {
   if (['dark', 'light', 'system'].includes(mode)) {
     config.bgMode = mode;
     saveConfig();
+    if (config.taskbarStrip) {
+      sendStripMetrics();
+    }
+  }
+});
+
+ipcMain.on('set-side-pinned', (event, pinned) => {
+  config.sidePinned = !!pinned;
+  saveConfig();
+  if (config.taskbarStrip) {
+    sendStripMetrics();
+  }
+});
+
+ipcMain.on('set-side-align-y', (event, alignY) => {
+  if (['top', 'middle', 'bottom'].includes(alignY)) {
+    config.sideAlignY = alignY;
+    saveConfig();
+    if (config.taskbarStrip) {
+      sendStripMetrics();
+    }
+  }
+});
+
+ipcMain.on('set-side-opacity', (event, opacity) => {
+  const num = parseInt(opacity, 10);
+  if (!isNaN(num)) {
+    config.sideOpacity = Math.max(55, Math.min(100, num));
+    debouncedSaveConfig();
+    if (config.taskbarStrip) {
+      sendStripMetrics();
+    }
   }
 });
 

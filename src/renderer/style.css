@@ -1023,26 +1023,30 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   color: var(--text-main);
 }
 
-.brand-kongdak-svg {
+.brand-logo-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  border-radius: 50%;
-  filter: drop-shadow(0 0 5px rgba(245, 185, 66, 0.32));
 }
 
-.brand-kongdak-svg .kd-bg {
-  fill: #1F1B17;
-  stroke: #4E3E2A;
-  stroke-width: 1.5;
-  transition: fill 0.18s ease, stroke 0.18s ease;
+.brand-logo-img {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: block;
 }
 
-body.bg-light .brand-kongdak-svg {
-  filter: drop-shadow(0 1px 3px rgba(180, 120, 24, 0.24));
+.brand-logo-light {
+  display: none;
 }
 
-body.bg-light .brand-kongdak-svg .kd-bg {
-  fill: #FFF6E3;
-  stroke: #E2C48A;
+body.bg-light .brand-logo-dark {
+  display: none;
+}
+
+body.bg-light .brand-logo-light {
+  display: block;
 }
 
 .brand-tag {
@@ -1293,6 +1297,44 @@ body.bg-light .gear-preset-btn.active {
 .gear-edge-row .gear-preset-btn {
   text-align: center;
   padding: 5px 4px;
+}
+
+.gear-align-row {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.gear-opacity-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.gear-opacity-label {
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.gear-opacity-slider {
+  flex: 1;
+  min-width: 68px;
+  height: 4px;
+  accent-color: var(--accent-primary);
+  cursor: pointer;
+}
+
+.gear-opacity-val {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-main);
+  min-width: 32px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+body.bg-light .gear-opacity-val {
+  color: #0f172a;
 }
 
 .gear-divider {

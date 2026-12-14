@@ -2103,6 +2103,10 @@ const gearPopover = document.getElementById('gear-popover');
 const stripPresetBtns = document.querySelectorAll('#strip-preset-switcher .gear-preset-btn');
 const desktopVerticalBtns = document.querySelectorAll('#desktop-vertical-switcher .gear-preset-btn');
 const chkKeepStart = document.getElementById('chk-keep-start');
+const chkSidePin = document.getElementById('chk-side-pin');
+const sideAlignYBtns = document.querySelectorAll('#side-align-y-switcher .gear-preset-btn');
+const rngSideOpacity = document.getElementById('rng-side-opacity');
+const sideOpacityValEl = document.getElementById('side-opacity-val');
 const chkShowTemp = document.getElementById('chk-show-temp');
 const stripSizeBtns = document.querySelectorAll('#strip-size-switcher .gear-preset-btn');
 const win10TraySection = document.getElementById('win10-tray-section');
@@ -2113,9 +2117,21 @@ let currentStripPos = 'auto';
 let currentTaskbarAlign = 'center';
 let showTemperatureEnabled = false;
 let currentStripSize = 'normal';
+let currentSidePinned = false;
+let currentSideAlignY = 'middle';
+let currentSideOpacity = 88;
 
 function updateStripSizeUI() {
   stripSizeBtns.forEach(b => b.classList.toggle('active', b.dataset.stripSize === currentStripSize));
+}
+
+function updateSideAlignYUI() {
+  sideAlignYBtns.forEach(b => b.classList.toggle('active', b.dataset.sideAlignY === currentSideAlignY));
+}
+
+function updateSideOpacityUI() {
+  if (rngSideOpacity) rngSideOpacity.value = String(currentSideOpacity);
+  if (sideOpacityValEl) sideOpacityValEl.textContent = `${currentSideOpacity}%`;
 }
 
 function updatePresetUI() {
@@ -2196,6 +2212,12 @@ if (window.api) {
       if (chkShowTemp) chkShowTemp.checked = showTemperatureEnabled;
       currentStripSize = (cfg && cfg.stripSize === 'compact') ? 'compact' : 'normal';
       updateStripSizeUI();
+      currentSidePinned = !!(cfg && cfg.sidePinned);
+      if (chkSidePin) chkSidePin.checked = currentSidePinned;
+      currentSideAlignY = (cfg && ['top', 'middle', 'bottom'].includes(cfg.sideAlignY)) ? cfg.sideAlignY : 'middle';
+      updateSideAlignYUI();
+      currentSideOpacity = (cfg && typeof cfg.sideOpacity === 'number') ? Math.max(55, Math.min(100, Math.round(cfg.sideOpacity))) : 88;
+      updateSideOpacityUI();
       if (cfg && cfg.isWin10 === true) {
         if (win10TraySection) win10TraySection.style.display = '';
         if (win10TrayDivider) win10TrayDivider.style.display = '';
@@ -2228,6 +2250,42 @@ if (window.api) {
       if (window.api && window.api.setShowTemperature) {
         window.api.setShowTemperature(showTemperatureEnabled);
       }
+    });
+  }
+  if (chkSidePin) {
+    chkSidePin.addEventListener('change', () => {
+      currentSidePinned = !!chkSidePin.checked;
+      if (window.api && window.api.setSidePinned) {
+        window.api.setSidePinned(currentSidePinned);
+      }
+    });
+  }
+  sideAlignYBtns.forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const val = btn.dataset.sideAlignY;
+      if (!['top', 'middle', 'bottom'].includes(val)) return;
+      currentSideAlignY = val;
+      updateSideAlignYUI();
+      if (window.api && window.api.setSideAlignY) {
+        window.api.setSideAlignY(val);
+      }
+    });
+  });
+  if (rngSideOpacity) {
+    rngSideOpacity.addEventListener('input', () => {
+      const val = Math.max(55, Math.min(100, parseInt(rngSideOpacity.value, 10) || 88));
+      currentSideOpacity = val;
+      updateSideOpacityUI();
+      if (window.api && window.api.setSideOpacity) {
+        window.api.setSideOpacity(val);
+      }
+    });
+  }
+  if (window.api.onSidePinnedChanged) {
+    window.api.onSidePinnedChanged((pinned) => {
+      currentSidePinned = !!pinned;
+      if (chkSidePin) chkSidePin.checked = currentSidePinned;
     });
   }
   if (window.api.onStripPositionChanged) {

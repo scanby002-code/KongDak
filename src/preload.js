@@ -24,11 +24,17 @@ contextBridge.exposeInMainWorld('api', {
   setBgMode: (mode) => ipcRenderer.send('set-bg-mode', mode),
   setStripPosition: (pos) => ipcRenderer.send('set-strip-position', pos),
   setStripSize: (size) => ipcRenderer.send('set-strip-size', size),
+  setSidePinned: (pinned) => ipcRenderer.send('set-side-pinned', !!pinned),
+  setSideAlignY: (alignY) => ipcRenderer.send('set-side-align-y', alignY),
+  setSideOpacity: (opacity) => ipcRenderer.send('set-side-opacity', opacity),
   moveWin10TaskbarEdge: (edge) => ipcRenderer.invoke('move-win10-taskbar-edge', edge),
   getTaskbarAlign: () => ipcRenderer.invoke('get-taskbar-align'),
   setTaskbarAlign: (align) => ipcRenderer.send('set-taskbar-align', align),
   onStripPositionChanged: (callback) => {
     ipcRenderer.on('strip-position-changed', (event, pos) => callback(pos));
+  },
+  onSidePinnedChanged: (callback) => {
+    ipcRenderer.on('side-pinned-changed', (event, pinned) => callback(!!pinned));
   },
   onTaskbarAlignChanged: (callback) => {
     ipcRenderer.on('taskbar-align-changed', (event, align) => callback(align));

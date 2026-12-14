@@ -8,166 +8,169 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 
-public static class HoneyButterIconGen
+public static class SourceIconConverter
 {
-    public static Bitmap RenderIcon(int size, bool isLightBg)
+    public static Bitmap CleanAndCropSource(string srcPath, bool removeWhiteCorners)
     {
-        // For small sizes <= 48, supersample 2x with minimum stroke scaling so ring & bean stay crisp
-        int ss = (size <= 48) ? 2 : 1;
-        int cs = size * ss;
-        Bitmap hi = new Bitmap(cs, cs, PixelFormat.Format32bppArgb);
-        using (Graphics g = Graphics.FromImage(hi))
+        using (Bitmap orig = (Bitmap)Image.FromFile(srcPath))
+        {
+            int w = orig.Width;
+            int h = orig.Height;
+            Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.DrawImage(orig, 0, 0, w, h);
+            }
+
+            BitmapData bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            int stride = Math.Abs(bd.Stride);
+            byte[] px = new byte[stride * h];
+            Marshal.Copy(bd.Scan0, px, 0, px.Length);
+
+            if (removeWhiteCorners)
+            {
+                // BFS flood fill from outer border to clear white background and rounded outer corners cleanly
+                bool[] visited = new bool[w * h];
+                int[] q = new int[w * h];
+                int qHead = 0, qTail = 0;
+
+                for (int x = 0; x < w; x++)
+                {
+                    q[qTail++] = x; visited[x] = true;
+                    int bot = (h - 1) * w + x;
+                    q[qTail++] = bot; visited[bot] = true;
+                }
+                for (int y = 1; y < h - 1; y++)
+                {
+                    int left = y * w;
+                    q[qTail++] = left; visited[left] = true;
+                    int right = y * w + (w - 1);
+                    q[qTail++] = right; visited[right] = true;
+                }
+
+                while (qHead < qTail)
+                {
+                    int idx = q[qHead++];
+                    int x = idx % w;
+                    int y = idx / w;
+                    int off = y * stride + x * 4;
+                    byte b = px[off];
+                    byte gC = px[off + 1];
+                    byte r = px[off + 2];
+                    byte a = px[off + 3];
+
+                    int minRgb = Math.Min(r, Math.Min(gC, b));
+                    int maxRgb = Math.Max(r, Math.Max(gC, b));
+                    bool isBgWhite = (a < 16) || (minRgb >= 225 && (maxRgb - minRgb) <= 22);
+                    if (isBgWhite)
+                    {
+                        px[off + 3] = 0;
+                        if (x > 0 && !visited[idx - 1]) { visited[idx - 1] = true; q[qTail++] = idx - 1; }
+                        if (x < w - 1 && !visited[idx + 1]) { visited[idx + 1] = true; q[qTail++] = idx + 1; }
+                        if (y > 0 && !visited[idx - w]) { visited[idx - w] = true; q[qTail++] = idx - w; }
+                        if (y < h - 1 && !visited[idx + w]) { visited[idx + w] = true; q[qTail++] = idx + w; }
+                    }
+                    else if (minRgb > 42 && (maxRgb - minRgb) <= 28)
+                    {
+                        // Smooth anti-aliased boundary against white -> remove bright fringe
+                        double lum = (r + gC + b) / 3.0;
+                        double alphaFrac = Math.Max(0.0, Math.Min(1.0, (240.0 - lum) / (240.0 - 32.0)));
+                        byte newA = (byte)Math.Round(a * alphaFrac);
+                        px[off + 3] = newA;
+                        if (newA > 8)
+                        {
+                            // Un-premultiply white halo back toward dark espresso (31, 27, 23)
+                            px[off] = (byte)Math.Max(0, Math.Min(255, Math.Round((b - 255.0 * (1.0 - alphaFrac)) / alphaFrac)));
+                            px[off + 1] = (byte)Math.Max(0, Math.Min(255, Math.Round((gC - 255.0 * (1.0 - alphaFrac)) / alphaFrac)));
+                            px[off + 2] = (byte)Math.Max(0, Math.Min(255, Math.Round((r - 255.0 * (1.0 - alphaFrac)) / alphaFrac)));
+                        }
+                    }
+                }
+            }
+            else
+            {
+                // Keep only main center component connected inside center rounded square (drops tiny detached corner artifacts)
+                bool[] keep = new bool[w * h];
+                int[] q = new int[w * h];
+                int qHead = 0, qTail = 0;
+                int seed = (h / 2) * w + (w / 2);
+                keep[seed] = true;
+                q[qTail++] = seed;
+                while (qHead < qTail)
+                {
+                    int idx = q[qHead++];
+                    int x = idx % w;
+                    int y = idx / w;
+                    if (x > 0 && !keep[idx - 1]) { int o = y * stride + (x - 1) * 4; if (px[o + 3] > 6) { keep[idx - 1] = true; q[qTail++] = idx - 1; } }
+                    if (x < w - 1 && !keep[idx + 1]) { int o = y * stride + (x + 1) * 4; if (px[o + 3] > 6) { keep[idx + 1] = true; q[qTail++] = idx + 1; } }
+                    if (y > 0 && !keep[idx - w]) { int o = (y - 1) * stride + x * 4; if (px[o + 3] > 6) { keep[idx - w] = true; q[qTail++] = idx - w; } }
+                    if (y < h - 1 && !keep[idx + w]) { int o = (y + 1) * stride + x * 4; if (px[o + 3] > 6) { keep[idx + w] = true; q[qTail++] = idx + w; } }
+                }
+                for (int y = 0; y < h; y++)
+                {
+                    int row = y * stride;
+                    int idxRow = y * w;
+                    for (int x = 0; x < w; x++)
+                    {
+                        if (!keep[idxRow + x]) px[row + x * 4 + 3] = 0;
+                    }
+                }
+            }
+
+            // Find tight bounding box of remaining non-transparent icon pixels
+            int minX = w, minY = h, maxX = -1, maxY = -1;
+            for (int y = 0; y < h; y++)
+            {
+                int row = y * stride;
+                for (int x = 0; x < w; x++)
+                {
+                    if (px[row + x * 4 + 3] > 12)
+                    {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+            Marshal.Copy(px, 0, bd.Scan0, px.Length);
+            bmp.UnlockBits(bd);
+
+            int bw = Math.Max(1, maxX - minX + 1);
+            int bh = Math.Max(1, maxY - minY + 1);
+            int side = Math.Max(bw, bh);
+            int pad = (int)Math.Round(side * 0.015); // tiny 1.5% breathing margin
+            int canvasSide = side + pad * 2;
+            Bitmap cropped = new Bitmap(canvasSide, canvasSide, PixelFormat.Format32bppArgb);
+            using (Graphics gc = Graphics.FromImage(cropped))
+            {
+                gc.CompositingMode = CompositingMode.SourceCopy;
+                gc.Clear(Color.Transparent);
+                gc.CompositingMode = CompositingMode.SourceOver;
+                gc.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                gc.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                int dstX = pad + (side - bw) / 2;
+                int dstY = pad + (side - bh) / 2;
+                gc.DrawImage(bmp, new Rectangle(dstX, dstY, bw, bh), new Rectangle(minX, minY, bw, bh), GraphicsUnit.Pixel);
+            }
+            bmp.Dispose();
+            return cropped;
+        }
+    }
+
+    public static Bitmap ResizeMaster(Bitmap master, int size)
+    {
+        Bitmap dst = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+        using (Graphics g = Graphics.FromImage(dst))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.Clear(Color.Transparent);
-
-            float s = (float)cs;
-            float cx = s * 0.5f;
-            float cy = s * 0.5f;
-            float rBg = s * 0.46f;
-
-            // 1. Medallion Background (Light: #FFF6E3, Dark: #1F1B17)
-            using (GraphicsPath bgPath = new GraphicsPath())
-            {
-                bgPath.AddEllipse(cx - rBg, cy - rBg, rBg * 2f, rBg * 2f);
-                Color bgTop = isLightBg ? Color.FromArgb(255, 255, 249, 236) : Color.FromArgb(255, 42, 36, 30);
-                Color bgBot = isLightBg ? Color.FromArgb(255, 249, 234, 200) : Color.FromArgb(255, 23, 19, 16);
-                using (LinearGradientBrush bgBrush = new LinearGradientBrush(
-                    new RectangleF(cx - rBg, cy - rBg, rBg * 2f, rBg * 2f), bgTop, bgBot, 135f))
-                {
-                    ColorBlend cb = new ColorBlend(3);
-                    cb.Colors = new Color[] {
-                        bgTop,
-                        isLightBg ? Color.FromArgb(255, 255, 246, 227) : Color.FromArgb(255, 31, 27, 23),
-                        bgBot
-                    };
-                    cb.Positions = new float[] { 0f, 0.5f, 1f };
-                    bgBrush.InterpolationColors = cb;
-                    g.FillPath(bgBrush, bgPath);
-                }
-
-                Color rimCol = isLightBg ? Color.FromArgb(215, 226, 196, 138) : Color.FromArgb(220, 78, 62, 42);
-                using (Pen rimPen = new Pen(rimCol, Math.Max(1.0f * ss, s * 0.022f)))
-                {
-                    g.DrawPath(rimPen, bgPath);
-                }
-            }
-
-            // 2. Subtle Gold Pulse Ring (identical in Light & Dark)
-            float rRing = s * 0.362f;
-            RectangleF ringRect = new RectangleF(cx - rRing, cy - rRing, rRing * 2f, rRing * 2f);
-            using (Pen glowPen = new Pen(Color.FromArgb(52, 245, 185, 66), Math.Max(2.2f * ss, s * 0.095f)))
-            {
-                g.DrawEllipse(glowPen, ringRect);
-            }
-            using (LinearGradientBrush ringGrad = new LinearGradientBrush(
-                ringRect, Color.FromArgb(255, 253, 230, 138), Color.FromArgb(255, 217, 119, 6), 135f))
-            {
-                ColorBlend rcb = new ColorBlend(3);
-                rcb.Colors = new Color[] {
-                    Color.FromArgb(255, 253, 224, 108),
-                    Color.FromArgb(255, 245, 185, 66),
-                    Color.FromArgb(255, 217, 119, 6)
-                };
-                rcb.Positions = new float[] { 0f, 0.45f, 1f };
-                ringGrad.InterpolationColors = rcb;
-                using (Pen ringPen = new Pen(ringGrad, Math.Max(1.4f * ss, s * 0.052f)))
-                {
-                    g.DrawEllipse(ringPen, ringRect);
-                }
-            }
-            // Crisp specular arc highlight on top-left of pulse ring
-            using (Pen arcPen = new Pen(Color.FromArgb(185, 255, 248, 212), Math.Max(1.0f * ss, s * 0.028f)))
-            {
-                arcPen.StartCap = LineCap.Round;
-                arcPen.EndCap = LineCap.Round;
-                g.DrawArc(arcPen, ringRect, 200f, 85f);
-            }
-
-            // 3. Central Honey Butter Bean Silhouette (Expressionless, warm golden 3D gloss, identical in Light & Dark)
-            float bScale = s * 0.228f;
-            PointF[] beanPts = new PointF[] {
-                new PointF( 0.06f * bScale, -0.94f * bScale),
-                new PointF( 0.64f * bScale, -0.58f * bScale),
-                new PointF( 0.58f * bScale,  0.56f * bScale),
-                new PointF(-0.08f * bScale,  0.94f * bScale),
-                new PointF(-0.56f * bScale,  0.46f * bScale),
-                new PointF(-0.27f * bScale, -0.02f * bScale),
-                new PointF(-0.46f * bScale, -0.56f * bScale)
-            };
-
-            GraphicsState st = g.Save();
-            g.TranslateTransform(cx, cy);
-            g.RotateTransform(-24f);
-
-            using (GraphicsPath beanPath = new GraphicsPath())
-            {
-                beanPath.AddClosedCurve(beanPts, 0.54f);
-
-                // Soft warm drop shadow beneath bean
-                GraphicsState shSt = g.Save();
-                g.TranslateTransform(s * 0.015f, s * 0.024f);
-                using (SolidBrush shBrush = new SolidBrush(Color.FromArgb(isLightBg ? 48 : 85, 110, 58, 6)))
-                {
-                    g.FillPath(shBrush, beanPath);
-                }
-                g.Restore(shSt);
-
-                // Warm Honey Butter 3D Gradient Body
-                RectangleF bb = beanPath.GetBounds();
-                using (LinearGradientBrush bodyBrush = new LinearGradientBrush(
-                    bb, Color.FromArgb(255, 255, 241, 178), Color.FromArgb(255, 196, 110, 10), 130f))
-                {
-                    ColorBlend bcb = new ColorBlend(4);
-                    bcb.Colors = new Color[] {
-                        Color.FromArgb(255, 255, 242, 180),
-                        Color.FromArgb(255, 248, 196, 76),
-                        Color.FromArgb(255, 232, 152, 32),
-                        Color.FromArgb(255, 186, 102, 10)
-                    };
-                    bcb.Positions = new float[] { 0f, 0.35f, 0.72f, 1f };
-                    bodyBrush.InterpolationColors = bcb;
-                    g.FillPath(bodyBrush, beanPath);
-                }
-
-                // Soft inner 3D gloss sheen on upper-right/upper-left lobe (clipped cleanly to bean)
-                GraphicsState glSt = g.Save();
-                g.SetClip(beanPath);
-                RectangleF glossRc = new RectangleF(-0.18f * bScale, -0.78f * bScale, 0.68f * bScale, 0.85f * bScale);
-                using (GraphicsPath glossPath = new GraphicsPath())
-                {
-                    glossPath.AddEllipse(glossRc);
-                    using (LinearGradientBrush glBrush = new LinearGradientBrush(
-                        glossRc, Color.FromArgb(140, 255, 252, 230), Color.FromArgb(0, 255, 252, 230), 120f))
-                    {
-                        g.FillPath(glBrush, glossPath);
-                    }
-                }
-                g.Restore(glSt);
-
-                // Subtle golden rim edge
-                using (Pen bRim = new Pen(Color.FromArgb(175, 168, 92, 12), Math.Max(0.9f * ss, s * 0.022f)))
-                {
-                    g.DrawPath(bRim, beanPath);
-                }
-            }
-            g.Restore(st);
+            g.DrawImage(master, new Rectangle(0, 0, size, size), new Rectangle(0, 0, master.Width, master.Height), GraphicsUnit.Pixel);
         }
-
-        if (ss == 1) return hi;
-
-        Bitmap dst = new Bitmap(size, size, PixelFormat.Format32bppArgb);
-        using (Graphics g2 = Graphics.FromImage(dst))
-        {
-            g2.SmoothingMode = SmoothingMode.AntiAlias;
-            g2.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g2.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g2.DrawImage(hi, new Rectangle(0, 0, size, size), new Rectangle(0, 0, cs, cs), GraphicsUnit.Pixel);
-        }
-        hi.Dispose();
         return dst;
     }
 
@@ -181,30 +184,27 @@ public static class HoneyButterIconGen
         using (MemoryStream ms = new MemoryStream(imgSize))
         using (BinaryWriter bw = new BinaryWriter(ms))
         {
-            // BITMAPINFOHEADER (height is 2*h in ICO format)
             bw.Write((uint)40);
             bw.Write((int)w);
             bw.Write((int)(h * 2));
             bw.Write((ushort)1);
             bw.Write((ushort)32);
-            bw.Write((uint)0); // BI_RGB
+            bw.Write((uint)0);
             bw.Write((uint)(xorStride * h + andRowBytes * h));
             bw.Write((int)0);
             bw.Write((int)0);
             bw.Write((uint)0);
             bw.Write((uint)0);
 
-            // Bottom-up 32bpp BGRA pixel data
             BitmapData bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
             byte[] rowBuf = new byte[xorStride];
             for (int y = h - 1; y >= 0; y--)
             {
-                System.Runtime.InteropServices.Marshal.Copy(new IntPtr(bd.Scan0.ToInt64() + (long)y * bd.Stride), rowBuf, 0, xorStride);
+                Marshal.Copy(new IntPtr(bd.Scan0.ToInt64() + (long)y * bd.Stride), rowBuf, 0, xorStride);
                 bw.Write(rowBuf);
             }
             bmp.UnlockBits(bd);
 
-            // 1bpp bottom-up AND mask (all 0 since 32bpp alpha handles transparency)
             byte[] andZeros = new byte[andRowBytes * h];
             bw.Write(andZeros);
             bw.Flush();
@@ -212,14 +212,14 @@ public static class HoneyButterIconGen
         }
     }
 
-    public static void SaveMultiResIco(string outPath, bool isLightBg, int[] sizes)
+    public static void SaveMultiResIcoFromMaster(Bitmap master, string outPath, int[] sizes)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(outPath));
         List<Bitmap> bmps = new List<Bitmap>(sizes.Length);
         List<byte[]> blobs = new List<byte[]>(sizes.Length);
         foreach (int sz in sizes)
         {
-            Bitmap b = RenderIcon(sz, isLightBg);
+            Bitmap b = ResizeMaster(master, sz);
             bmps.Add(b);
             if (sz >= 256)
             {
@@ -264,22 +264,22 @@ public static class HoneyButterIconGen
         foreach (Bitmap b in bmps) b.Dispose();
     }
 
-    public static void SavePreviewSheet(string outPath)
+    public static void SavePreviewSheet(Bitmap darkMaster, Bitmap lightMaster, string outPath)
     {
         int[] demoSizes = new int[] { 256, 64, 48, 32, 24, 16 };
         Bitmap sheet = new Bitmap(760, 560, PixelFormat.Format32bppArgb);
         using (Graphics g = Graphics.FromImage(sheet))
         {
             g.Clear(Color.FromArgb(255, 24, 28, 36));
-            using (SolidBrush topStrip = new SolidBrush(Color.FromArgb(255, 238, 242, 247)))
+            using (SolidBrush lightBg = new SolidBrush(Color.FromArgb(255, 238, 242, 247)))
             {
-                g.FillRectangle(topStrip, 0, 280, 760, 280);
+                g.FillRectangle(lightBg, 0, 280, 760, 280);
             }
             int x = 28;
             foreach (int sz in demoSizes)
             {
-                using (Bitmap bDark = RenderIcon(sz, false))
-                using (Bitmap bLight = RenderIcon(sz, true))
+                using (Bitmap bDark = ResizeMaster(darkMaster, sz))
+                using (Bitmap bLight = ResizeMaster(lightMaster, sz))
                 {
                     g.DrawImageUnscaled(bDark, x, 140 - sz / 2);
                     g.DrawImageUnscaled(bLight, x, 420 - sz / 2);
@@ -294,31 +294,45 @@ public static class HoneyButterIconGen
 }
 "@ -ReferencedAssemblies System.Drawing
 
-$sizes = @(16, 24, 32, 48, 64, 256)
 $root = "F:\dev\wstatus"
+$sizes = @(16, 24, 32, 48, 64, 256)
 
-# Generate Light & Dark multi-size ICOs into root + resources/ + build/
-[HoneyButterIconGen]::SaveMultiResIco("$root\tray-icon-dark.ico", $false, $sizes)
-[HoneyButterIconGen]::SaveMultiResIco("$root\tray-icon-light.ico", $true, $sizes)
-Copy-Item "$root\tray-icon-dark.ico" "$root\tray-icon.ico" -Force
-Copy-Item "$root\tray-icon-dark.ico" "$root\icon.ico" -Force
+$lightMaster = [SourceIconConverter]::CleanAndCropSource("$root\build\icon-source-light.png", $false)
+$darkMaster  = [SourceIconConverter]::CleanAndCropSource("$root\build\icon-source-dark.png", $true)
+"CROPPED_MASTERS: light=$($lightMaster.Width)x$($lightMaster.Height), dark=$($darkMaster.Width)x$($darkMaster.Height)"
+
+[SourceIconConverter]::SaveMultiResIcoFromMaster($darkMaster,  "$root\tray-icon-dark.ico",  $sizes)
+[SourceIconConverter]::SaveMultiResIcoFromMaster($lightMaster, "$root\tray-icon-light.ico", $sizes)
+Copy-Item "$root\tray-icon-dark.ico"  "$root\tray-icon.ico" -Force
+Copy-Item "$root\tray-icon-dark.ico"  "$root\icon.ico"      -Force
 
 New-Item -ItemType Directory -Force -Path "$root\resources", "$root\build" | Out-Null
-Copy-Item "$root\tray-icon-dark.ico" "$root\resources\tray-icon-dark.ico" -Force
+Copy-Item "$root\tray-icon-dark.ico"  "$root\resources\tray-icon-dark.ico"  -Force
 Copy-Item "$root\tray-icon-light.ico" "$root\resources\tray-icon-light.ico" -Force
-Copy-Item "$root\tray-icon.ico" "$root\resources\tray-icon.ico" -Force
-Copy-Item "$root\icon.ico" "$root\build\icon.ico" -Force
+Copy-Item "$root\tray-icon.ico"       "$root\resources\tray-icon.ico"       -Force
+Copy-Item "$root\icon.ico"            "$root\build\icon.ico"                -Force
 
-# PNG assets
-$pngDark64 = [HoneyButterIconGen]::RenderIcon(64, $false)
-$pngDark64.Save("$root\tray-icon.png", [System.Drawing.Imaging.ImageFormat]::Png)
-$pngDark64.Dispose()
+# Crisp cropped transparent PNG logos & tray PNGs
+$logoLight = [SourceIconConverter]::ResizeMaster($lightMaster, 128)
+$logoLight.Save("$root\src\renderer\assets\logo-light.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$logoLight.Dispose()
 
-$pngDark256 = [HoneyButterIconGen]::RenderIcon(256, $false)
-$pngDark256.Save("$root\icon.png", [System.Drawing.Imaging.ImageFormat]::Png)
-$pngDark256.Save("$root\src\renderer\assets\logo.png", [System.Drawing.Imaging.ImageFormat]::Png)
-$pngDark256.Dispose()
+$logoDark = [SourceIconConverter]::ResizeMaster($darkMaster, 128)
+$logoDark.Save("$root\src\renderer\assets\logo-dark.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$logoDark.Save("$root\src\renderer\assets\logo.png",      [System.Drawing.Imaging.ImageFormat]::Png)
+$logoDark.Dispose()
 
-$capDir = "$root\perf_reports\captures_v111_s9"
-[HoneyButterIconGen]::SavePreviewSheet("$capDir\icon_sheet_preview.png")
-"ICONS_GENERATED_OK"
+$trayPng = [SourceIconConverter]::ResizeMaster($darkMaster, 64)
+$trayPng.Save("$root\tray-icon.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$trayPng.Dispose()
+
+$appPng = [SourceIconConverter]::ResizeMaster($darkMaster, 256)
+$appPng.Save("$root\icon.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$appPng.Dispose()
+
+$capDir = "$root\perf_reports\captures_v111_s10"
+[SourceIconConverter]::SavePreviewSheet($darkMaster, $lightMaster, "$capDir\icon_source_verify.png")
+
+$lightMaster.Dispose()
+$darkMaster.Dispose()
+"SOURCE_ICONS_CONVERTED_OK"
