@@ -5555,10 +5555,11 @@ class FullscreenWatcher
                         slideAnimTimerRunning = false;
                         return IntPtr.Zero;
                     }
+                    double animDurMs = (slideState == SLIDE_ANIM_IN) ? 380.0 : 360.0;
                     double elapsedMs = (DateTime.UtcNow - slideAnimStartUtc).TotalMilliseconds;
-                    float u = (elapsedMs >= 200.0) ? 1.0f : (float)Math.Max(0.0, elapsedMs / 200.0);
+                    float u = (elapsedMs >= animDurMs) ? 1.0f : (float)Math.Max(0.0, elapsedMs / animDurMs);
                     float inv = 1.0f - u;
-                    float eased = 1.0f - inv * inv * inv; // 60fps Cubic Ease-Out
+                    float eased = 1.0f - inv * inv * inv * inv; // 60fps Quartic Ease-Out
                     slideCurX = (int)Math.Round(slideStartX + (slideTargetX - slideStartX) * eased);
                     SetWindowPos(stripHwnd, HWND_TOPMOST, slideCurX, slideY, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
                     if (u >= 1.0f)
