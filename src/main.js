@@ -1047,11 +1047,15 @@ function startFullscreenWatcher() {
               sendStripMetrics();
             }
           }
-        } else if (line.startsWith('SIDE_OPACITY_SET:')) {
-          const val = parseInt(line.substring('SIDE_OPACITY_SET:'.length).trim(), 10);
+        } else if (line.startsWith('SIDE_OPACITY:') || line.startsWith('SIDE_OPACITY_SET:')) {
+          const rawVal = line.startsWith('SIDE_OPACITY:')
+            ? line.substring('SIDE_OPACITY:'.length)
+            : line.substring('SIDE_OPACITY_SET:'.length);
+          const val = parseInt(rawVal.trim(), 10);
           if (!isNaN(val)) {
             config.sideOpacity = Math.max(55, Math.min(100, val));
             saveConfig();
+            logDebug(`SIDE_OPACITY:${config.sideOpacity}`);
             if (mainWindow && !mainWindow.isDestroyed()) {
               mainWindow.webContents.send('side-opacity-changed', config.sideOpacity);
             }
