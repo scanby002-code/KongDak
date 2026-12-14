@@ -1299,8 +1299,15 @@ body.bg-light .gear-preset-btn.active {
   padding: 5px 4px;
 }
 
-.gear-align-row {
-  grid-template-columns: repeat(3, 1fr);
+.gear-pos-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.gear-pos-grid .gear-preset-btn {
+  text-align: center;
+  padding: 6px 8px;
 }
 
 .gear-opacity-row {
@@ -1311,7 +1318,7 @@ body.bg-light .gear-preset-btn.active {
 }
 
 .gear-opacity-label {
-  font-size: var(--fs-xs);
+  font-size: 11px;
   color: var(--text-dim);
   white-space: nowrap;
 }
@@ -1325,7 +1332,7 @@ body.bg-light .gear-preset-btn.active {
 }
 
 .gear-opacity-val {
-  font-size: var(--fs-xs);
+  font-size: 11px;
   font-weight: 600;
   color: var(--text-main);
   min-width: 32px;

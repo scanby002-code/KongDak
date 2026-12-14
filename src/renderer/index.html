@@ -184,36 +184,27 @@
             </button>
             <div class="gear-popover" id="gear-popover">
               <div class="gear-section">
-                <div class="gear-section-label" data-i18n="gearPresetLabel">작업표시줄 배치 프리셋</div>
-                <div class="gear-preset-list" id="strip-preset-switcher">
-                  <button type="button" class="gear-preset-btn" data-preset="left-center" data-i18n="gearPresetLeftCenter">콩닥 왼쪽 · 시작 가운데</button>
-                  <button type="button" class="gear-preset-btn" data-preset="right-left" data-i18n="gearPresetRightLeft">콩닥 오른쪽 · 시작 왼쪽</button>
+                <div class="gear-section-label" data-i18n="gearPosLabel">콩닥 위치</div>
+                <div class="gear-pos-grid" id="kongdak-pos-grid">
+                  <button type="button" class="gear-preset-btn" data-pos-choice="left" data-i18n="gearPosTaskbarLeft">작업줄 왼쪽</button>
+                  <button type="button" class="gear-preset-btn" data-pos-choice="right" data-i18n="gearPosTaskbarRight">작업줄 오른쪽</button>
+                  <button type="button" class="gear-preset-btn" data-pos-choice="desktop-left" data-i18n="gearPosScreenLeft">화면 왼쪽</button>
+                  <button type="button" class="gear-preset-btn" data-pos-choice="desktop-right" data-i18n="gearPosScreenRight">화면 오른쪽</button>
                 </div>
-                <label class="gear-keep-label">
+                <label class="gear-keep-label" style="margin-top:6px;">
                   <input type="checkbox" id="chk-keep-start">
                   <span data-i18n="gearKeepStart">시작 버튼은 그대로 두기</span>
                 </label>
-                <div class="gear-section-label" style="margin-top:8px;" data-i18n="gearDesktopVerticalLabel">바탕화면 세로 모드</div>
-                <div class="gear-preset-list" id="desktop-vertical-switcher">
-                  <button type="button" class="gear-preset-btn" data-desktop-pos="desktop-left" data-i18n="gearDesktopLeft">바탕화면 왼쪽 (자동 숨김)</button>
-                  <button type="button" class="gear-preset-btn" data-desktop-pos="desktop-right" data-i18n="gearDesktopRight">바탕화면 오른쪽 (자동 숨김)</button>
-                </div>
-                <label class="gear-keep-label" style="margin-top:6px;">
+                <label class="gear-keep-label" style="margin-top:5px;">
                   <input type="checkbox" id="chk-side-pin">
                   <span data-i18n="gearSidePin">위젯 화면 고정</span>
                 </label>
-                <div class="gear-section-label" style="margin-top:6px;" data-i18n="gearSideAlignYLabel">사이드 세로 위치</div>
-                <div class="gear-size-row gear-align-row" id="side-align-y-switcher">
-                  <button type="button" class="gear-preset-btn" data-side-align-y="top" data-i18n="gearAlignTop">위</button>
-                  <button type="button" class="gear-preset-btn" data-side-align-y="middle" data-i18n="gearAlignMiddle">가운데</button>
-                  <button type="button" class="gear-preset-btn" data-side-align-y="bottom" data-i18n="gearAlignBottom">아래</button>
-                </div>
                 <div class="gear-opacity-row">
                   <span class="gear-opacity-label" data-i18n="gearSideOpacityLabel">카드 불투명도</span>
-                  <input type="range" class="gear-opacity-slider" id="rng-side-opacity" min="55" max="100" step="1" value="88">
-                  <span class="gear-opacity-val" id="side-opacity-val">88%</span>
+                  <input type="range" class="gear-opacity-slider" id="rng-side-opacity" min="55" max="100" step="1" value="95">
+                  <span class="gear-opacity-val" id="side-opacity-val">95%</span>
                 </div>
-                <label class="gear-keep-label" style="margin-top:6px;">
+                <label class="gear-keep-label" style="margin-top:5px;">
                   <input type="checkbox" id="chk-show-temp">
                   <span data-i18n="gearShowTemp">GPU 온도 · 팬 표시</span>
                 </label>

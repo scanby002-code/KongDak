@@ -256,7 +256,8 @@ let config = {
   stripSize: 'normal',
   sidePinned: false,
   sideAlignY: 'middle',
-  sideOpacity: 88
+  sideOffsetY: null,
+  sideOpacity: 95
 };
 
 // Load config
@@ -295,9 +296,14 @@ try {
       config.sideAlignY = 'middle';
     }
     if (typeof config.sideOpacity !== 'number' || isNaN(config.sideOpacity)) {
-      config.sideOpacity = 88;
+      config.sideOpacity = 95;
     } else {
       config.sideOpacity = Math.max(55, Math.min(100, Math.round(config.sideOpacity)));
+    }
+    if (typeof config.sideOffsetY !== 'number' || isNaN(config.sideOffsetY) || config.sideOffsetY < 0) {
+      config.sideOffsetY = null;
+    } else {
+      config.sideOffsetY = Math.round(config.sideOffsetY);
     }
     // M4 Section 2: Always start in native taskbar strip mode regardless of any legacy saved value
     config.taskbarStrip = true;
@@ -1027,6 +1033,50 @@ function startFullscreenWatcher() {
               sendStripMetrics();
             }
           }
+        } else if (line.startsWith('SIDE_OPACITY_SET:')) {
+          const val = parseInt(line.substring('SIDE_OPACITY_SET:'.length).trim(), 10);
+          if (!isNaN(val)) {
+            config.sideOpacity = Math.max(55, Math.min(100, val));
+            saveConfig();
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('side-opacity-changed', config.sideOpacity);
+            }
+            if (config.taskbarStrip) {
+              sendStripMetrics();
+            }
+          }
+        } else if (line.startsWith('SIDE_DRAG_END:')) {
+          const parts = line.substring('SIDE_DRAG_END:'.length).trim().split('|');
+          const nextPos = parts[0];
+          const nextY = parseInt(parts[1], 10);
+          let changed = false;
+          if (['desktop-left', 'desktop-right'].includes(nextPos) && config.stripPosition !== nextPos) {
+            config.stripPosition = nextPos;
+            changed = true;
+          }
+          if (!isNaN(nextY) && nextY >= 0 && config.sideOffsetY !== nextY) {
+            config.sideOffsetY = nextY;
+            changed = true;
+          }
+          if (changed) {
+            saveConfig();
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('strip-position-changed', config.stripPosition);
+            }
+            if (config.taskbarStrip) {
+              sendStripMetrics();
+            }
+          }
+        } else if (line.trim() === 'SIDE_RETURN_TASKBAR') {
+          config.stripPosition = 'auto';
+          saveConfig();
+          sendWatcherCommand('STRIP_POS:auto');
+          if (config.taskbarStrip) {
+            sendStripMetrics();
+          }
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('strip-position-changed', 'auto');
+          }
         } else if (line.startsWith('TRAY_THEME:light=')) {
           const isLight = line.substring('TRAY_THEME:light='.length).trim() === '1';
           updateTrayTheme(isLight);
@@ -1711,8 +1761,11 @@ function sendStripMetrics() {
   const sideAlignY = ['top', 'middle', 'bottom'].includes(config.sideAlignY) ? config.sideAlignY : 'middle';
   const sideOpacity = (typeof config.sideOpacity === 'number' && !isNaN(config.sideOpacity))
     ? Math.max(55, Math.min(100, Math.round(config.sideOpacity)))
-    : 88;
-  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|rxb=${Math.round(rxNum)}|txb=${Math.round(txNum)}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}|sbg=${effectiveSideBg}|spin=${sidePinnedFlag}|say=${sideAlignY}|so=${sideOpacity}`;
+    : 95;
+  const sideOffsetY = (typeof config.sideOffsetY === 'number' && !isNaN(config.sideOffsetY) && config.sideOffsetY >= 0)
+    ? Math.round(config.sideOffsetY)
+    : -1;
+  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|rxb=${Math.round(rxNum)}|txb=${Math.round(txNum)}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}|sbg=${effectiveSideBg}|spin=${sidePinnedFlag}|say=${sideAlignY}|so=${sideOpacity}|soy=${sideOffsetY}`;
   if (diskModOn) {
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     const dc = diskCache.get(selMount);

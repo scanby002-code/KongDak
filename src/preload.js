@@ -25,7 +25,6 @@ contextBridge.exposeInMainWorld('api', {
   setStripPosition: (pos) => ipcRenderer.send('set-strip-position', pos),
   setStripSize: (size) => ipcRenderer.send('set-strip-size', size),
   setSidePinned: (pinned) => ipcRenderer.send('set-side-pinned', !!pinned),
-  setSideAlignY: (alignY) => ipcRenderer.send('set-side-align-y', alignY),
   setSideOpacity: (opacity) => ipcRenderer.send('set-side-opacity', opacity),
   moveWin10TaskbarEdge: (edge) => ipcRenderer.invoke('move-win10-taskbar-edge', edge),
   getTaskbarAlign: () => ipcRenderer.invoke('get-taskbar-align'),
@@ -35,6 +34,9 @@ contextBridge.exposeInMainWorld('api', {
   },
   onSidePinnedChanged: (callback) => {
     ipcRenderer.on('side-pinned-changed', (event, pinned) => callback(!!pinned));
+  },
+  onSideOpacityChanged: (callback) => {
+    ipcRenderer.on('side-opacity-changed', (event, opacity) => callback(opacity));
   },
   onTaskbarAlignChanged: (callback) => {
     ipcRenderer.on('taskbar-align-changed', (event, align) => callback(align));

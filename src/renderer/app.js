@@ -2097,14 +2097,12 @@ document.querySelectorAll('.metric-chip').forEach(chip => {
   });
 });
 
-// Header Quick Settings Gear Menu (1-Click Paired Presets & Optional Start Keep)
+// Header Quick Settings Gear Menu (Unified 2x2 Position Grid & Optional Start Keep)
 const btnGear = document.getElementById('btn-gear');
 const gearPopover = document.getElementById('gear-popover');
-const stripPresetBtns = document.querySelectorAll('#strip-preset-switcher .gear-preset-btn');
-const desktopVerticalBtns = document.querySelectorAll('#desktop-vertical-switcher .gear-preset-btn');
+const posGridBtns = document.querySelectorAll('#kongdak-pos-grid .gear-preset-btn');
 const chkKeepStart = document.getElementById('chk-keep-start');
 const chkSidePin = document.getElementById('chk-side-pin');
-const sideAlignYBtns = document.querySelectorAll('#side-align-y-switcher .gear-preset-btn');
 const rngSideOpacity = document.getElementById('rng-side-opacity');
 const sideOpacityValEl = document.getElementById('side-opacity-val');
 const chkShowTemp = document.getElementById('chk-show-temp');
@@ -2118,15 +2116,10 @@ let currentTaskbarAlign = 'center';
 let showTemperatureEnabled = false;
 let currentStripSize = 'normal';
 let currentSidePinned = false;
-let currentSideAlignY = 'middle';
-let currentSideOpacity = 88;
+let currentSideOpacity = 95;
 
 function updateStripSizeUI() {
   stripSizeBtns.forEach(b => b.classList.toggle('active', b.dataset.stripSize === currentStripSize));
-}
-
-function updateSideAlignYUI() {
-  sideAlignYBtns.forEach(b => b.classList.toggle('active', b.dataset.sideAlignY === currentSideAlignY));
 }
 
 function updateSideOpacityUI() {
@@ -2135,17 +2128,12 @@ function updateSideOpacityUI() {
 }
 
 function updatePresetUI() {
-  if (currentStripPos === 'desktop-left' || currentStripPos === 'desktop-right') {
-    stripPresetBtns.forEach(b => b.classList.remove('active'));
-    desktopVerticalBtns.forEach(b => b.classList.toggle('active', b.dataset.desktopPos === currentStripPos));
-    return;
-  }
-  desktopVerticalBtns.forEach(b => b.classList.remove('active'));
-  const effectivePos = (currentStripPos === 'auto')
-    ? (currentTaskbarAlign === 'left' ? 'right' : 'left')
-    : currentStripPos;
-  const activePreset = (effectivePos === 'right') ? 'right-left' : 'left-center';
-  stripPresetBtns.forEach(b => b.classList.toggle('active', b.dataset.preset === activePreset));
+  const activeChoice = (currentStripPos === 'desktop-left' || currentStripPos === 'desktop-right')
+    ? currentStripPos
+    : ((currentStripPos === 'auto')
+        ? (currentTaskbarAlign === 'left' ? 'right' : 'left')
+        : currentStripPos);
+  posGridBtns.forEach(b => b.classList.toggle('active', b.dataset.posChoice === activeChoice));
 }
 
 if (btnGear && gearPopover) {
@@ -2170,33 +2158,22 @@ if (btnGear && gearPopover) {
   });
 }
 
-stripPresetBtns.forEach(btn => {
+posGridBtns.forEach(btn => {
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
-    const preset = btn.dataset.preset;
-    const nextPos = (preset === 'right-left') ? 'right' : 'left';
-    const nextAlign = (preset === 'right-left') ? 'left' : 'center';
-    currentStripPos = nextPos;
+    const choice = btn.dataset.posChoice;
+    if (!['left', 'right', 'desktop-left', 'desktop-right'].includes(choice)) return;
+    currentStripPos = choice;
+    const isTaskbarSide = (choice === 'left' || choice === 'right');
     const keepStart = chkKeepStart && chkKeepStart.checked;
-    if (!keepStart) {
+    const nextAlign = (choice === 'right') ? 'left' : 'center';
+    if (isTaskbarSide && !keepStart) {
       currentTaskbarAlign = nextAlign;
     }
     updatePresetUI();
     if (window.api) {
-      if (window.api.setStripPosition) window.api.setStripPosition(nextPos);
-      if (!keepStart && window.api.setTaskbarAlign) window.api.setTaskbarAlign(nextAlign);
-    }
-  });
-});
-
-desktopVerticalBtns.forEach(btn => {
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const nextPos = btn.dataset.desktopPos === 'desktop-right' ? 'desktop-right' : 'desktop-left';
-    currentStripPos = nextPos;
-    updatePresetUI();
-    if (window.api && window.api.setStripPosition) {
-      window.api.setStripPosition(nextPos);
+      if (window.api.setStripPosition) window.api.setStripPosition(choice);
+      if (isTaskbarSide && !keepStart && window.api.setTaskbarAlign) window.api.setTaskbarAlign(nextAlign);
     }
   });
 });
@@ -2214,9 +2191,7 @@ if (window.api) {
       updateStripSizeUI();
       currentSidePinned = !!(cfg && cfg.sidePinned);
       if (chkSidePin) chkSidePin.checked = currentSidePinned;
-      currentSideAlignY = (cfg && ['top', 'middle', 'bottom'].includes(cfg.sideAlignY)) ? cfg.sideAlignY : 'middle';
-      updateSideAlignYUI();
-      currentSideOpacity = (cfg && typeof cfg.sideOpacity === 'number') ? Math.max(55, Math.min(100, Math.round(cfg.sideOpacity))) : 88;
+      currentSideOpacity = (cfg && typeof cfg.sideOpacity === 'number') ? Math.max(55, Math.min(100, Math.round(cfg.sideOpacity))) : 95;
       updateSideOpacityUI();
       if (cfg && cfg.isWin10 === true) {
         if (win10TraySection) win10TraySection.style.display = '';
@@ -2260,21 +2235,9 @@ if (window.api) {
       }
     });
   }
-  sideAlignYBtns.forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const val = btn.dataset.sideAlignY;
-      if (!['top', 'middle', 'bottom'].includes(val)) return;
-      currentSideAlignY = val;
-      updateSideAlignYUI();
-      if (window.api && window.api.setSideAlignY) {
-        window.api.setSideAlignY(val);
-      }
-    });
-  });
   if (rngSideOpacity) {
     rngSideOpacity.addEventListener('input', () => {
-      const val = Math.max(55, Math.min(100, parseInt(rngSideOpacity.value, 10) || 88));
+      const val = Math.max(55, Math.min(100, parseInt(rngSideOpacity.value, 10) || 95));
       currentSideOpacity = val;
       updateSideOpacityUI();
       if (window.api && window.api.setSideOpacity) {
@@ -2286,6 +2249,15 @@ if (window.api) {
     window.api.onSidePinnedChanged((pinned) => {
       currentSidePinned = !!pinned;
       if (chkSidePin) chkSidePin.checked = currentSidePinned;
+    });
+  }
+  if (window.api.onSideOpacityChanged) {
+    window.api.onSideOpacityChanged((op) => {
+      const val = parseInt(op, 10);
+      if (!isNaN(val)) {
+        currentSideOpacity = Math.max(55, Math.min(100, val));
+        updateSideOpacityUI();
+      }
     });
   }
   if (window.api.onStripPositionChanged) {
