@@ -406,6 +406,7 @@ let cachedGpu = {
   model: '--',
   usage: 0,
   temp: null,
+  fan: null,
   memUsedMB: 0,
   memTotalMB: 0,
   memUsedGB: '--',
@@ -667,8 +668,8 @@ let dynamicFlyoutHeight = DEFAULT_FLYOUT_HEIGHT;
 
 let dynamicTrayLeft = 0;
 let stripScreenBounds = null;
-let currentTrayEdge = ['top', 'left', 'right', 'bottom'].includes((process.env.PULSEDOCK_TEST_TRAY_EDGE || '').toLowerCase())
-  ? process.env.PULSEDOCK_TEST_TRAY_EDGE.toLowerCase()
+let currentTrayEdge = ['top', 'left', 'right', 'bottom'].includes((process.env.PULSEDOCK_SIMULATE_EDGE || process.env.PULSEDOCK_TEST_TRAY_EDGE || '').toLowerCase())
+  ? (process.env.PULSEDOCK_SIMULATE_EDGE || process.env.PULSEDOCK_TEST_TRAY_EDGE).toLowerCase()
   : '';
 let stripFallbackReason = null;
 let pendingClassicBarHideAfterFallback = false;
@@ -816,6 +817,7 @@ process.on('uncaughtException', (err) => {
   logDebug('uncaughtException: ' + (err ? err.stack || err : ''));
 });
 
+let watcherQuitSent = false;
 app.on('will-quit', () => {
   app.isQuitting = true;
   if (watcherRestartTimer) {
@@ -832,6 +834,14 @@ app.on('will-quit', () => {
 
 app.on('before-quit', (e) => {
   logDebug('before-quit');
+  if (!watcherQuitSent && fullscreenWatcherProcess) {
+    watcherQuitSent = true;
+    app.isQuitting = true;
+    try { sendWatcherCommand('STRIP_OFF'); } catch (ex) {}
+    try { sendWatcherCommand('QUIT'); } catch (ex) {}
+    e.preventDefault();
+    setTimeout(() => { app.quit(); }, 150);
+  }
 });
 
 app.on('quit', (e, exitCode) => {
@@ -1112,9 +1122,11 @@ function startFullscreenWatcher() {
             const memUsedMB = parseInt(parts[2], 10);
             const memTotalMB = parseInt(parts[3], 10);
             const model = parts[4] || cachedGpu.model;
+            const fan = parts.length >= 6 ? parseInt(parts[5], 10) : -1;
 
             cachedGpu.usage = isNaN(usage) ? 0 : usage;
             cachedGpu.temp = (!isNaN(temp) && temp >= 0) ? temp : null;
+            cachedGpu.fan = (!isNaN(fan) && fan >= 0) ? fan : null;
             cachedGpu.memUsedMB = isNaN(memUsedMB) ? 0 : memUsedMB;
             if (memTotalMB > 0) {
               cachedGpu.memTotalMB = memTotalMB;
@@ -1126,8 +1138,13 @@ function startFullscreenWatcher() {
             }
           }
         } else if (line.startsWith('GPU_TEMP:')) {
-          const t = parseInt(line.substring(9).trim(), 10);
+          const gp = line.substring(9).trim().split('|');
+          const t = parseInt(gp[0], 10);
           cachedGpu.temp = (!isNaN(t) && t >= 0) ? t : null;
+          if (gp.length >= 2) {
+            const f = parseInt(gp[1], 10);
+            cachedGpu.fan = (!isNaN(f) && f >= 0) ? f : null;
+          }
         } else if (line.startsWith('TOP_PROCS:')) {
           try {
             const raw = line.substring(10);
@@ -2361,12 +2378,18 @@ async function collectMetrics() {
       },
       netInfo: cachedNetInfo,
       gpu: (() => {
+        const outGpu = { ...cachedGpu };
         const testTempRaw = process.env.PULSEDOCK_TEST_GPU_TEMP;
         if (testTempRaw !== undefined && testTempRaw !== '') {
           const tt = parseInt(testTempRaw, 10);
-          if (!isNaN(tt) && tt >= 0) return { ...cachedGpu, temp: tt };
+          if (!isNaN(tt) && tt >= 0) outGpu.temp = tt;
         }
-        return cachedGpu;
+        const testFanRaw = process.env.PULSEDOCK_TEST_GPU_FAN;
+        if (testFanRaw !== undefined && testFanRaw !== '') {
+          const tf = parseInt(testFanRaw, 10);
+          if (!isNaN(tf) && tf >= 0) outGpu.fan = tf;
+        }
+        return outGpu;
       })(),
       disk: diskInfo,
       diskSpeed: cachedDiskSpeed,

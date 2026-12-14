@@ -1162,7 +1162,12 @@ if (window.api) {
     if (cardGpuTempBadge) {
       if (showTemperatureEnabled && typeof data.gpu.temp === 'number' && data.gpu.temp >= 0) {
         const gt = Math.round(data.gpu.temp);
-        cardGpuTempBadge.textContent = `${gt}°C`;
+        const hasFan = (typeof data.gpu.fan === 'number' && data.gpu.fan >= 0);
+        const gf = hasFan ? Math.round(data.gpu.fan) : -1;
+        const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
+        cardGpuTempBadge.textContent = hasFan
+          ? (isEn ? `${gt}°C · Fan ${gf}%` : `${gt}°C · 팬 ${gf}%`)
+          : `${gt}°C`;
         cardGpuTempBadge.className = 'gpu-temp-badge' + (gt >= 85 ? ' danger' : (gt >= 75 ? ' warn' : ''));
         cardGpuTempBadge.style.display = 'inline-flex';
       } else {
