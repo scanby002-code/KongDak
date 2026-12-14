@@ -100,15 +100,24 @@ function reassertTopmost() {
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
 }
 
+function getMainWindowHwndStr() {
+  if (!mainWindow || mainWindow.isDestroyed()) return '';
+  const buf = mainWindow.getNativeWindowHandle();
+  const hwnd = buf.length >= 8 ? buf.readBigUInt64LE(0) : BigInt(buf.readUInt32LE(0));
+  return hwnd.toString();
+}
+
 function sendDockHwnd() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  const hwndStr = getMainWindowHwndStr();
+  if (hwndStr) {
+    sendWatcherCommand(`POPUP_HWND:${hwndStr}`);
+  }
   if (!config.alwaysOnTop) {
     sendWatcherCommand('DOCK_HWND:0');
     return;
   }
-  const buf = mainWindow.getNativeWindowHandle();
-  const hwnd = buf.length >= 8 ? buf.readBigUInt64LE(0) : BigInt(buf.readUInt32LE(0));
-  sendWatcherCommand(`DOCK_HWND:${hwnd.toString()}`);
+  sendWatcherCommand(`DOCK_HWND:${hwndStr}`);
 }
 
 function sendWatcherCommand(cmd) {
@@ -150,7 +159,8 @@ function setFlyoutState(open) {
   isFlyoutOpen = open;
   if (isFlyoutOpen) {
     lastFlyoutOpenedTime = Date.now();
-    sendWatcherCommand('POPUP_OPEN:1');
+    const hwndStr = getMainWindowHwndStr();
+    sendWatcherCommand(hwndStr ? `POPUP_OPEN:1|${hwndStr}` : 'POPUP_OPEN:1');
     sendWatcherCommand('PROCS_ON');
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     if (driveTypes.size > 0 && Date.now() - lastDiskRefresh >= 60000) {
@@ -158,6 +168,7 @@ function setFlyoutState(open) {
     }
   } else {
     lastFlyoutClosedTime = Date.now();
+    liveDragStripPos = null;
     sendWatcherCommand('POPUP_OPEN:0');
     sendWatcherCommand('PROCS_OFF');
   }
@@ -690,6 +701,8 @@ let dynamicFlyoutHeight = DEFAULT_FLYOUT_HEIGHT;
 
 let dynamicTrayLeft = 0;
 let stripScreenBounds = null;
+let liveDragStripPos = null;
+let lastLoggedDragY = -1;
 let currentTrayEdge = ['top', 'left', 'right', 'bottom'].includes((process.env.PULSEDOCK_SIMULATE_EDGE || process.env.PULSEDOCK_TEST_TRAY_EDGE || '').toLowerCase())
   ? (process.env.PULSEDOCK_SIMULATE_EDGE || process.env.PULSEDOCK_TEST_TRAY_EDGE).toLowerCase()
   : '';
@@ -770,9 +783,10 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
     const flyoutHeight = Math.min(effectiveH, maxAllowedHeight);
 
     if (config.taskbarStrip) {
-      if (config.stripPosition === 'desktop-left' || config.stripPosition === 'desktop-right') {
+      const effSidePos = liveDragStripPos || config.stripPosition;
+      if (effSidePos === 'desktop-left' || effSidePos === 'desktop-right') {
         let flyX;
-        if (config.stripPosition === 'desktop-left') {
+        if (effSidePos === 'desktop-left') {
           const rightDip = (stripScreenBounds && stripScreenBounds.right > 0) ? Math.round(stripScreenBounds.right / scale) : (workArea.x + 160);
           flyX = Math.max(workArea.x + 8, Math.min(rightDip + 8, workArea.x + workArea.width - flyoutWidth - 8));
         } else {
@@ -1045,10 +1059,48 @@ function startFullscreenWatcher() {
               sendStripMetrics();
             }
           }
+        } else if (line.startsWith('SLIDE_STATE:')) {
+          const slideStateVal = line.substring('SLIDE_STATE:'.length).trim().toLowerCase();
+          logDebug(`SLIDE_STATE:${slideStateVal}`);
+          if (slideStateVal === 'hidden') {
+            liveDragStripPos = null;
+            const curSidePos = config.stripPosition;
+            if (isFlyoutOpen && config.taskbarStrip && !config.sidePinned &&
+                (curSidePos === 'desktop-left' || curSidePos === 'desktop-right')) {
+              closeFlyout();
+              logDebug('SLIDE_STATE:hidden synced popup close');
+            }
+          }
+        } else if (line.startsWith('SIDE_DRAG_MOVE:')) {
+          const parts = line.substring('SIDE_DRAG_MOVE:'.length).trim().split('|');
+          if (parts.length >= 5) {
+            const dx = parseInt(parts[0], 10);
+            const dy = parseInt(parts[1], 10);
+            const dw = parseInt(parts[2], 10);
+            const dh = parseInt(parts[3], 10);
+            const dEdge = parts[4];
+            if (!isNaN(dx) && !isNaN(dy) && !isNaN(dw) && !isNaN(dh) && dw > 0 && dh > 0) {
+              stripScreenBounds = { left: dx, top: dy, right: dx + dw, bottom: dy + dh };
+              if (dEdge === 'desktop-left' || dEdge === 'desktop-right') {
+                liveDragStripPos = dEdge;
+              }
+              if (config.taskbarStrip && isFlyoutOpen && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+                const nextBounds = getTargetBounds(true);
+                mainWindow.setBounds(nextBounds);
+                if (lastLoggedDragY < 0 || Math.abs(dy - lastLoggedDragY) >= 12) {
+                  lastLoggedDragY = dy;
+                  logDebug(`SIDE_DRAG_MOVE:widget=${dx},${dy},${dEdge}|popupY=${nextBounds.y}`);
+                }
+              }
+            }
+          }
         } else if (line.startsWith('SIDE_DRAG_END:')) {
+          liveDragStripPos = null;
+          lastLoggedDragY = -1;
           const parts = line.substring('SIDE_DRAG_END:'.length).trim().split('|');
           const nextPos = parts[0];
           const nextY = parseInt(parts[1], 10);
+          logDebug(`SIDE_DRAG_END:${nextPos}|${nextY}`);
           let changed = false;
           if (['desktop-left', 'desktop-right'].includes(nextPos) && config.stripPosition !== nextPos) {
             config.stripPosition = nextPos;
@@ -1067,7 +1119,11 @@ function startFullscreenWatcher() {
               sendStripMetrics();
             }
           }
+          if (config.taskbarStrip && isFlyoutOpen && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+            mainWindow.setBounds(getTargetBounds(true));
+          }
         } else if (line.trim() === 'SIDE_RETURN_TASKBAR') {
+          liveDragStripPos = null;
           config.stripPosition = 'auto';
           saveConfig();
           sendWatcherCommand('STRIP_POS:auto');

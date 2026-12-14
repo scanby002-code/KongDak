@@ -1883,6 +1883,9 @@ class FullscreenWatcher
     static POINT sideDragStartCursor;
     static int sideDragStartWinX = 0;
     static int sideDragStartWinY = 0;
+    static long sideDragLastEmitTickMs = 0;
+    static long popupHwndValue = 0;
+    static bool slideHiddenNotified = false;
     static string sidePressedBtnTag = "";
 
     const int NET_RING_CAP = 24;
@@ -3160,10 +3163,10 @@ class FullscreenWatcher
         bool isLeft = string.Equals(stripPositionMode, "desktop-left", StringComparison.OrdinalIgnoreCase);
         slideShownX = isLeft ? (monRc.Left + edgeMargin) : (monRc.Right - w - edgeMargin);
         slideHiddenX = isLeft ? (monRc.Left - w - edgeMargin) : (monRc.Right + edgeMargin);
-        slideY = y;
 
         if (!sideDragging)
         {
+            slideY = y;
             if (testSlideOpen || stripSidePinned)
             {
                 slideState = SLIDE_SHOWN;
@@ -3177,6 +3180,10 @@ class FullscreenWatcher
             {
                 slideCurX = slideShownX;
             }
+        }
+        else
+        {
+            y = slideY;
         }
         x = slideCurX;
 
@@ -4986,6 +4993,11 @@ class FullscreenWatcher
         if (isDesktop)
         {
             if (slideAnimTimerRunning) return;
+            if (sideDragging)
+            {
+                RenderStripAndPresent(false, slideCurX, slideY, w, h);
+                return;
+            }
             if ((testSlideOpen || stripSidePinned) && !stripFullscreen && (slideState == SLIDE_HIDDEN || slideState == SLIDE_ANIM_OUT))
             {
                 StartSlideIn(stripSidePinned ? "pinned" : "test_hook");
@@ -5084,6 +5096,7 @@ class FullscreenWatcher
         slideTargetX = slideShownX;
         slideCurX = slideStartX;
         slideState = SLIDE_ANIM_IN;
+        slideHiddenNotified = false;
         slideAnimStartUtc = DateTime.UtcNow;
         slideLeaveStartUtc = DateTime.MinValue;
         SetWindowPos(stripHwnd, HWND_TOPMOST, slideCurX, slideY, lastStripW, lastStripH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -5098,6 +5111,11 @@ class FullscreenWatcher
 
     static void StartSlideOut(string tag)
     {
+        if (!slideHiddenNotified)
+        {
+            slideHiddenNotified = true;
+            WriteStdoutLine("SLIDE_STATE:hidden");
+        }
         if (stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd))
         {
             slideState = SLIDE_HIDDEN;
@@ -5118,6 +5136,11 @@ class FullscreenWatcher
 
     static void HideSlideImmediately()
     {
+        if (slideState != SLIDE_HIDDEN && !slideHiddenNotified)
+        {
+            slideHiddenNotified = true;
+            WriteStdoutLine("SLIDE_STATE:hidden");
+        }
         if (stripHostHwnd != IntPtr.Zero && slideAnimTimerRunning)
         {
             KillTimer(stripHostHwnd, TIMER_SLIDE_ANIM);
@@ -5213,6 +5236,7 @@ class FullscreenWatcher
                         GetCursorPos(out pt);
                         sidePointerDown = true;
                         sideDragging = false;
+                        sideDragLastEmitTickMs = 0;
                         sideDragStartCursor = pt;
                         sideDragStartWinX = slideCurX;
                         sideDragStartWinY = slideY;
@@ -5253,6 +5277,14 @@ class FullscreenWatcher
                         lastStripX = slideCurX;
                         lastStripY = slideY;
                         SetWindowPos(stripHwnd, HWND_TOPMOST, slideCurX, slideY, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
+                        long nowTickMs = (Stopwatch.GetTimestamp() * 1000L) / Stopwatch.Frequency;
+                        if (sideDragLastEmitTickMs == 0 || (nowTickMs - sideDragLastEmitTickMs) >= 16)
+                        {
+                            sideDragLastEmitTickMs = nowTickMs;
+                            string dragPos = snapLeft ? "desktop-left" : "desktop-right";
+                            WriteStdoutLine(string.Format("SIDE_DRAG_MOVE:{0}|{1}|{2}|{3}|{4}",
+                                slideCurX, slideY, lastStripW, lastStripH, dragPos));
+                        }
                     }
                     return IntPtr.Zero;
                 }
@@ -5286,6 +5318,8 @@ class FullscreenWatcher
                         int offsetYDip = Math.Max(0, (int)Math.Round((slideY - slideWorkAreaRc.Top) / dpiScale));
                         stripPositionMode = snapPos;
                         stripSideOffsetYDip = offsetYDip;
+                        slideShownX = (snapPos == "desktop-left") ? (slideMonitorRc.Left + Math.Max(8, (int)Math.Round(10.0 * dpiScale))) : (slideMonitorRc.Right - lastStripW - Math.Max(8, (int)Math.Round(10.0 * dpiScale)));
+                        slideHiddenX = (snapPos == "desktop-left") ? (slideMonitorRc.Left - lastStripW - Math.Max(8, (int)Math.Round(10.0 * dpiScale))) : (slideMonitorRc.Right + Math.Max(8, (int)Math.Round(10.0 * dpiScale)));
                         EmitStripScreenBounds();
                         WriteStdoutLine(string.Format("SIDE_DRAG_END:{0}|{1}", snapPos, offsetYDip));
                         return IntPtr.Zero;
@@ -5439,6 +5473,11 @@ class FullscreenWatcher
                         {
                             slideState = SLIDE_HIDDEN;
                             ShowWindow(stripHwnd, SW_HIDE);
+                            if (!slideHiddenNotified)
+                            {
+                                slideHiddenNotified = true;
+                                WriteStdoutLine("SLIDE_STATE:hidden");
+                            }
                             StripLog("SLIDE_OUT:done");
                         }
                     }
@@ -5471,13 +5510,14 @@ class FullscreenWatcher
                     bool inTriggerZone = inBandY && inEdgeX;
 
                     bool onWidget = (slideState != SLIDE_HIDDEN) &&
-                                    (curPt.X >= slideCurX - 2 && curPt.X <= slideCurX + lastStripW + 2 &&
-                                     curPt.Y >= slideY - 2 && curPt.Y <= slideY + lastStripH + 2);
+                                    (curPt.X >= slideCurX - 4 && curPt.X <= slideCurX + lastStripW + 4 &&
+                                     curPt.Y >= slideY - 4 && curPt.Y <= slideY + lastStripH + 4);
                     bool onPopup = false;
                     if (stripPopupOpen)
                     {
-                        long dh = Interlocked.Read(ref dockHwndValue);
-                        if (dh != 0)
+                        long dh = Interlocked.Read(ref popupHwndValue);
+                        if (dh == 0) dh = Interlocked.Read(ref dockHwndValue);
+                        if (dh != 0 && IsWindowVisible(new IntPtr(dh)))
                         {
                             RECT pr;
                             if (GetWindowRect(new IntPtr(dh), out pr))
@@ -5487,9 +5527,10 @@ class FullscreenWatcher
                             }
                         }
                     }
+                    bool draggingHold = sidePointerDown || sideDragging;
                     bool popupGrace = stripPopupOpen && (nowUtc - lastPopupOpenUtc).TotalMilliseconds < 650.0;
                     bool peekActive = (slidePeekUntilUtc != DateTime.MinValue && nowUtc < slidePeekUntilUtc);
-                    bool holdingOpen = testSlideOpen || stripSidePinned || onWidget || onPopup || popupGrace || inTriggerZone || peekActive;
+                    bool holdingOpen = testSlideOpen || stripSidePinned || draggingHold || onWidget || onPopup || popupGrace || inTriggerZone || peekActive;
 
                     if (slideState == SLIDE_HIDDEN)
                     {
@@ -5890,6 +5931,14 @@ class FullscreenWatcher
                             Interlocked.Exchange(ref dockHwndValue, v);
                         }
                     }
+                    else if (line.StartsWith("POPUP_HWND:"))
+                    {
+                        long v;
+                        if (long.TryParse(line.Substring("POPUP_HWND:".Length).Trim(), out v))
+                        {
+                            Interlocked.Exchange(ref popupHwndValue, v);
+                        }
+                    }
                     else if (line == "STRIP_ON")
                     {
                         stripEnabled = true;
@@ -5918,7 +5967,17 @@ class FullscreenWatcher
                     }
                     else if (line.StartsWith("POPUP_OPEN:"))
                     {
-                        stripPopupOpen = (line.Substring("POPUP_OPEN:".Length).Trim() == "1");
+                        string payload = line.Substring("POPUP_OPEN:".Length).Trim();
+                        string[] popParts = payload.Split('|');
+                        stripPopupOpen = (popParts[0] == "1");
+                        if (popParts.Length >= 2)
+                        {
+                            long ph;
+                            if (long.TryParse(popParts[1].Trim(), out ph) && ph != 0)
+                            {
+                                Interlocked.Exchange(ref popupHwndValue, ph);
+                            }
+                        }
                         if (stripPopupOpen) lastPopupOpenUtc = DateTime.UtcNow;
                     }
                     else if (line.StartsWith("STRIP_POS:"))
