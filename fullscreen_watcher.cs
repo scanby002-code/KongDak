@@ -322,6 +322,9 @@ class FullscreenWatcher
     [DllImport("user32.dll", SetLastError = true)]
     public static extern int MapWindowPoints(IntPtr hWndFrom, IntPtr hWndTo, ref POINT lpPoints, uint cPoints);
 
+    [DllImport("user32.dll")]
+    public static extern bool GetCursorPos(out POINT lpPoint);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern uint RegisterWindowMessageW(string lpString);
 
@@ -1811,6 +1814,7 @@ class FullscreenWatcher
     const uint WM_APP_STRIP_TEXT = 0x8003;
     const uint WM_APP_STRIP_FS = 0x8004;
     const uint WM_APP_STRIP_FREEZE = 0x8005;
+    const uint WM_APP_SLIDE_PEEK = 0x8007;
     const uint WM_NULL = 0x0000;
     const uint SMTO_ABORTIFHUNG = 0x0002;
     const int SW_HIDE = 0;
@@ -1824,6 +1828,12 @@ class FullscreenWatcher
     const uint ERROR_CLASS_ALREADY_EXISTS = 1410;
     static readonly IntPtr TIMER_TRAY_CHECK = new IntPtr(1);
     static readonly IntPtr TIMER_NET_ANIM = new IntPtr(2);
+    static readonly IntPtr TIMER_SLIDE_HOVER = new IntPtr(3);
+    static readonly IntPtr TIMER_SLIDE_ANIM = new IntPtr(4);
+    const int SLIDE_HIDDEN = 0;
+    const int SLIDE_ANIM_IN = 1;
+    const int SLIDE_SHOWN = 2;
+    const int SLIDE_ANIM_OUT = 3;
     static readonly IntPtr IDC_HAND = new IntPtr(32649);
     static uint parentPid = 0;
 
@@ -1836,9 +1846,38 @@ class FullscreenWatcher
     static IntPtr stripTrayHwnd = IntPtr.Zero;
     static bool stripIsPopupMode = false;
     static bool stripIsNarrowTrayMode = false;
+    static bool stripIsDesktopCardMode = false;
     static bool stripPaintCardBg = false;
     static string stripCurrentTrayEdge = "";
     static DateTime stripMissingTraySinceUtc = DateTime.MinValue;
+    static readonly bool testSlideOpen = (Environment.GetEnvironmentVariable("PULSEDOCK_TEST_SLIDE_OPEN") == "1");
+    static readonly bool testNetWave = (Environment.GetEnvironmentVariable("PULSEDOCK_TEST_NET_WAVE") == "1");
+    static int slideState = SLIDE_HIDDEN;
+    static int slideHiddenX = 0;
+    static int slideShownX = 0;
+    static int slideCurX = 0;
+    static int slideY = 0;
+    static int slideStartX = 0;
+    static int slideTargetX = 0;
+    static DateTime slideAnimStartUtc = DateTime.MinValue;
+    static DateTime slideEdgeDwellStartUtc = DateTime.MinValue;
+    static DateTime slideLeaveStartUtc = DateTime.MinValue;
+    static DateTime slidePeekUntilUtc = DateTime.MinValue;
+    static bool slideHoverTimerRunning = false;
+    static bool slideAnimTimerRunning = false;
+    static RECT slideMonitorRc = new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+    static volatile bool stripPopupOpen = false;
+    static DateTime lastPopupOpenUtc = DateTime.MinValue;
+
+    const int NET_RING_CAP = 24;
+    static readonly double[] netRxRing = new double[NET_RING_CAP];
+    static readonly double[] netTxRing = new double[NET_RING_CAP];
+    static int netRingHead = 0;
+    static int netRingCount = 0;
+    static long stripNetRxBps = 0;
+    static long stripNetTxBps = 0;
+    static DateTime lastNetSamplePushUtc = DateTime.MinValue;
+    static int stripNetSampleGen = 0;
     static int ParsePositiveIntEnv(string name, int fallback)
     {
         try
@@ -1857,8 +1896,6 @@ class FullscreenWatcher
     static readonly bool simTrayBgEnabled = (Environment.GetEnvironmentVariable("PULSEDOCK_SIMULATE_BG") == "1");
     static IntPtr appBarRegisteredHwnd = IntPtr.Zero;
     static bool appBarRegistered = false;
-    static uint appBarRegisteredEdge = 0;
-    static int appBarLastX = 0, appBarLastY = 0, appBarLastW = 0, appBarLastH = 0;
     static uint wmTaskbarCreated = 0;
     static volatile bool stripEnabled = false;
     static volatile bool stripFullscreen = false;
@@ -1972,6 +2009,12 @@ class FullscreenWatcher
     static System.Drawing.Pen stripPenGpu = null;
     static System.Drawing.Pen stripPenRam = null;
     static System.Drawing.Pen stripPenDisk = null;
+    static System.Drawing.Pen stripPenNetDown = null;
+    static System.Drawing.Pen stripPenNetUp = null;
+    static System.Drawing.SolidBrush stripBrushNetDownFill = null;
+    static System.Drawing.SolidBrush stripBrushNetUpFill = null;
+    static System.Drawing.SolidBrush stripBrushNetSparkBg = null;
+    static System.Drawing.Pen stripPenNetSparkBase = null;
     static System.Drawing.Bitmap stripTrackCpuBmp = null;
     static System.Drawing.Bitmap stripTrackGpuBmp = null;
     static System.Drawing.Bitmap stripTrackRamBmp = null;
@@ -2138,6 +2181,12 @@ class FullscreenWatcher
         if (stripPenGpu != null) { stripPenGpu.Dispose(); stripPenGpu = null; }
         if (stripPenRam != null) { stripPenRam.Dispose(); stripPenRam = null; }
         if (stripPenDisk != null) { stripPenDisk.Dispose(); stripPenDisk = null; }
+        if (stripPenNetDown != null) { stripPenNetDown.Dispose(); stripPenNetDown = null; }
+        if (stripPenNetUp != null) { stripPenNetUp.Dispose(); stripPenNetUp = null; }
+        if (stripBrushNetDownFill != null) { stripBrushNetDownFill.Dispose(); stripBrushNetDownFill = null; }
+        if (stripBrushNetUpFill != null) { stripBrushNetUpFill.Dispose(); stripBrushNetUpFill = null; }
+        if (stripBrushNetSparkBg != null) { stripBrushNetSparkBg.Dispose(); stripBrushNetSparkBg = null; }
+        if (stripPenNetSparkBase != null) { stripPenNetSparkBase.Dispose(); stripPenNetSparkBase = null; }
         if (stripTrackCpuBmp != null) { stripTrackCpuBmp.Dispose(); stripTrackCpuBmp = null; }
         if (stripTrackGpuBmp != null) { stripTrackGpuBmp.Dispose(); stripTrackGpuBmp = null; }
         if (stripTrackRamBmp != null) { stripTrackRamBmp.Dispose(); stripTrackRamBmp = null; }
@@ -2412,10 +2461,29 @@ class FullscreenWatcher
         stripBrushVal = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(15, 23, 42) : System.Drawing.Color.FromArgb(255, 255, 255));
         stripBrushWarnOrange = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(217, 119, 6) : System.Drawing.Color.FromArgb(245, 158, 11));
         stripBrushCritRed = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(220, 38, 38) : System.Drawing.Color.FromArgb(239, 68, 68));
-        stripBrushNetDownArrow = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(5, 150, 105) : System.Drawing.Color.FromArgb(52, 211, 153));
-        stripBrushNetDownVal = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(15, 23, 42) : System.Drawing.Color.FromArgb(229, 231, 235));
-        stripBrushNetUpArrow = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(37, 99, 235) : System.Drawing.Color.FromArgb(96, 165, 250));
-        stripBrushNetUpVal = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(71, 85, 105) : System.Drawing.Color.FromArgb(156, 163, 175));
+        // iStat-style Vivid Blue (Download) & Vivid Red (Upload)
+        System.Drawing.Color netDownCol = lt
+            ? System.Drawing.Color.FromArgb(37, 99, 235)    // #2563EB
+            : System.Drawing.Color.FromArgb(56, 189, 248);  // #38BDF8
+        System.Drawing.Color netUpCol = lt
+            ? System.Drawing.Color.FromArgb(220, 38, 38)    // #DC2626
+            : System.Drawing.Color.FromArgb(248, 113, 113); // #F87171
+        stripBrushNetDownArrow = new System.Drawing.SolidBrush(netDownCol);
+        stripBrushNetDownVal = new System.Drawing.SolidBrush(netDownCol);
+        stripBrushNetUpArrow = new System.Drawing.SolidBrush(netUpCol);
+        stripBrushNetUpVal = new System.Drawing.SolidBrush(netUpCol);
+        float sparkWDown = Math.Max(1.25f, (float)(1.45 * vScale));
+        float sparkWUp = Math.Max(1.1f, (float)(1.25 * vScale));
+        stripPenNetDown = new System.Drawing.Pen(netDownCol, sparkWDown);
+        stripPenNetUp = new System.Drawing.Pen(netUpCol, sparkWUp);
+        stripPenNetDown.StartCap = stripPenNetDown.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+        stripPenNetUp.StartCap = stripPenNetUp.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+        stripPenNetDown.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+        stripPenNetUp.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+        stripBrushNetDownFill = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(lt ? 42 : 48, netDownCol.R, netDownCol.G, netDownCol.B));
+        stripBrushNetUpFill = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(lt ? 28 : 34, netUpCol.R, netUpCol.G, netUpCol.B));
+        stripBrushNetSparkBg = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(14, 15, 23, 42) : System.Drawing.Color.FromArgb(18, 255, 255, 255));
+        stripPenNetSparkBase = new System.Drawing.Pen(lt ? System.Drawing.Color.FromArgb(36, 15, 23, 42) : System.Drawing.Color.FromArgb(36, 255, 255, 255), 1.0f);
         stripBrushWeatherCond = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(51, 65, 85) : System.Drawing.Color.FromArgb(203, 213, 225));
         stripBrushWeatherTemp = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(37, 99, 235) : System.Drawing.Color.FromArgb(147, 197, 253));
         stripNetColor = cNet;
@@ -2553,23 +2621,18 @@ class FullscreenWatcher
         }
         if (kind == "net" && stripModNet)
         {
-            float baseW = MeasureGdiPlusWidth(mg, stripFontNet, "\u2193 999.9 KB/s");
-            float netW;
+            float baseW = includeUpload
+                ? MeasureGdiPlusWidth(mg, stripFontNet, "\u2193 99.9K  \u2191 99.9K")
+                : MeasureGdiPlusWidth(mg, stripFontNet, "\u2193 99.9K");
+            float netW = baseW;
             if (dynamic)
             {
-                string rx = stripRxStr ?? "0 B/s";
-                float wRx = stripNetArrowW + MeasureGdiPlusWidth(mg, stripFontNet, rx);
-                netW = Math.Max(baseW, wRx);
-                if (includeUpload)
-                {
-                    string tx = stripTxStr ?? "0 B/s";
-                    float wTx = stripNetArrowW + MeasureGdiPlusWidth(mg, stripFontNet, tx);
-                    netW = Math.Max(netW, wTx);
-                }
-            }
-            else
-            {
-                netW = Math.Max(baseW, MeasureGdiPlusWidth(mg, stripFontNet, "\u2193 999.9 MB/s"));
+                string rxTxt = "\u2193 " + FormatIStatNetRate(stripNetRxBps, stripRxStr);
+                string txTxt = "\u2191 " + FormatIStatNetRate(stripNetTxBps, stripTxStr);
+                float curW = includeUpload
+                    ? MeasureGdiPlusWidth(mg, stripFontNet, rxTxt + "  " + txTxt)
+                    : MeasureGdiPlusWidth(mg, stripFontNet, rxTxt);
+                netW = Math.Max(baseW, curW);
             }
             int txtW = (int)Math.Ceiling(netW) + textExtra;
             rawWidth = RoundUpQuant(stripNetDotSize + inner + txtW, quant);
@@ -2919,7 +2982,6 @@ class FullscreenWatcher
         {
             appBarRegistered = false;
             appBarRegisteredHwnd = IntPtr.Zero;
-            appBarLastX = appBarLastY = appBarLastW = appBarLastH = 0;
             try
             {
                 APPBARDATA abd = new APPBARDATA();
@@ -2932,89 +2994,43 @@ class FullscreenWatcher
         }
     }
 
-    static void RegisterOrSyncAppBar(IntPtr hWnd, string modePos, ref int x, ref int y, ref int w, ref int h)
+    static double GetPrimaryDpiScale()
     {
-        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
-        uint edge = string.Equals(modePos, "desktop-left", StringComparison.OrdinalIgnoreCase) ? ABE_LEFT : ABE_RIGHT;
-        bool needPosCall = !appBarRegistered || appBarRegisteredHwnd != hWnd || appBarRegisteredEdge != edge ||
-                           x != appBarLastX || y != appBarLastY || w != appBarLastW || h != appBarLastH;
-        if (!appBarRegistered || appBarRegisteredHwnd != hWnd)
+        try
         {
-            if (appBarRegistered && appBarRegisteredHwnd != IntPtr.Zero) UnregisterAppBar();
-            APPBARDATA abdNew = new APPBARDATA();
-            abdNew.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
-            abdNew.hWnd = hWnd;
-            abdNew.uCallbackMessage = WM_APP_APPBAR_CB;
-            SHAppBarMessage(ABM_NEW, ref abdNew);
-            appBarRegistered = true;
-            appBarRegisteredHwnd = hWnd;
-            appBarRegisteredEdge = edge;
-            needPosCall = true;
-            StripLog(string.Format("APPBAR_NEW:hwnd=0x{0:X}|edge={1}", hWnd.ToInt64(), edge == ABE_LEFT ? "left" : "right"));
+            using (var dg = System.Drawing.Graphics.FromHwnd(IntPtr.Zero))
+            {
+                return Math.Max(1.0, Math.Min(3.0, dg.DpiY / 96.0));
+            }
         }
-        if (needPosCall)
-        {
-            int wantW = w;
-            APPBARDATA abd = new APPBARDATA();
-            abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
-            abd.hWnd = hWnd;
-            abd.uEdge = edge;
-            abd.rc = new RECT { Left = x, Top = y, Right = x + wantW, Bottom = y + h };
-            SHAppBarMessage(ABM_QUERYPOS, ref abd);
-            if (edge == ABE_LEFT) abd.rc.Right = abd.rc.Left + wantW;
-            else abd.rc.Left = abd.rc.Right - wantW;
-            SHAppBarMessage(ABM_SETPOS, ref abd);
-            x = abd.rc.Left;
-            y = abd.rc.Top;
-            w = Math.Max(wantW, abd.rc.Right - abd.rc.Left);
-            h = Math.Max(120, abd.rc.Bottom - abd.rc.Top);
-            appBarRegisteredEdge = edge;
-            appBarLastX = x; appBarLastY = y; appBarLastW = w; appBarLastH = h;
-            StripLog(string.Format("APPBAR_SETPOS:rect={0},{1},{2},{3}", x, y, w, h));
-        }
+        catch { }
+        return 1.0;
     }
 
     static bool ComputeDesktopVerticalRect(IntPtr hTray, out int x, out int y, out int w, out int h)
     {
         RECT monRc = new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+        RECT waRc = new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
         IntPtr hMon = MonitorFromWindow(hTray != IntPtr.Zero ? hTray : stripHostHwnd, MONITOR_DEFAULTTOPRIMARY);
         MONITORINFO mi = new MONITORINFO();
         mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
         if (hMon != IntPtr.Zero && GetMonitorInfo(hMon, ref mi))
         {
             monRc = mi.rcMonitor;
+            waRc = mi.rcWork;
         }
-        int workTop = monRc.Top;
-        int workBot = monRc.Bottom;
-        if (hTray != IntPtr.Zero && IsWindow(hTray))
-        {
-            RECT rt;
-            if (GetWindowRect(hTray, out rt))
-            {
-                int midY = (rt.Top + rt.Bottom) / 2;
-                int monMidY = (monRc.Top + monRc.Bottom) / 2;
-                if ((rt.Right - rt.Left) > (rt.Bottom - rt.Top))
-                {
-                    if (midY > monMidY && rt.Top < workBot) workBot = rt.Top;
-                    else if (midY <= monMidY && rt.Bottom > workTop) workTop = rt.Bottom;
-                }
-            }
-        }
-        int waW = Math.Max(320, monRc.Right - monRc.Left);
-        int waH = Math.Max(240, workBot - workTop);
+        int waW = Math.Max(320, waRc.Right - waRc.Left);
+        int waH = Math.Max(240, waRc.Bottom - waRc.Top);
 
-        w = Math.Min(92, Math.Max(58, waW - 200));
-        h = waH;
-        x = string.Equals(stripPositionMode, "desktop-left", StringComparison.OrdinalIgnoreCase)
-            ? monRc.Left
-            : (monRc.Right - w);
-        y = workTop;
+        double dpiScale = GetPrimaryDpiScale();
+        stripCurrentScale = dpiScale;
+        stripIsNarrowTrayMode = false;
+        stripIsDesktopCardMode = true;
+        EnsureStripThemeResources(dpiScale);
+        double vScale = GetStripVisualScale(dpiScale);
 
-        double vTrayScale = Math.Max(0.75, Math.Min(1.22, (w - 4) / 70.0));
-        stripCurrentScale = vTrayScale;
-        stripIsNarrowTrayMode = true;
-        EnsureStripThemeResources(vTrayScale);
-        double vScale = GetStripVisualScale(vTrayScale);
+        double baseCardDip = string.Equals(stripSizeMode, "compact", StringComparison.Ordinal) ? 128.0 : 136.0;
+        w = Math.Min(Math.Max(100, waW - 120), (int)Math.Round(baseCardDip * dpiScale));
 
         string orderKey;
         List<string> orderList = GetStripOrderSnapshot(out orderKey);
@@ -3030,42 +3046,70 @@ class FullscreenWatcher
         }
         if (activeKinds.Count == 0) activeKinds.Add("cpu");
 
-        int padY = Math.Max(6, (int)Math.Round(10.0 * vScale));
+        int padX = Math.Max(8, (int)Math.Round(10.0 * vScale));
+        int padY = Math.Max(10, (int)Math.Round(14.0 * vScale));
         int rowGap = Math.Max(6, (int)Math.Round(8.0 * vScale));
-        int twoLineBase = stripFontLabel.Height + stripFontVal.Height + Math.Max(8, (int)Math.Round(10.0 * vScale));
-        int totalContentH = Math.Max(0, activeKinds.Count - 1) * rowGap;
+        int stdRowH = Math.Max(38, (int)Math.Round(48.0 * vScale));
+        int netRowH = Math.Max(48, (int)Math.Round(62.0 * vScale));
+        int diskRowH = Math.Max(40, (int)Math.Round(50.0 * vScale));
+
+        int totalContentH = padY * 2 + Math.Max(0, activeKinds.Count - 1) * rowGap;
         List<int> rowHeights = new List<int>(activeKinds.Count);
         foreach (string k in activeKinds)
         {
-            int rh = twoLineBase;
-            if (k == "gpu" && stripGpuTempVal >= 0) rh += stripFontLabel.Height + 2;
-            else if (k == "disk") rh += stripFontLabel.Height + Math.Max(6, (int)Math.Round(6.0 * vScale));
-            else if (k == "weather") rh = stripWeatherIconSize + stripFontVal.Height + stripFontLabel.Height + Math.Max(10, (int)Math.Round(12.0 * vScale));
+            int rh = (k == "net") ? netRowH : (k == "disk" ? diskRowH : stdRowH);
+            if (k == "gpu" && stripGpuTempVal >= 0) rh += Math.Max(4, (int)Math.Round(4.0 * vScale));
             rowHeights.Add(rh);
             totalContentH += rh;
         }
-        int maxContentH = Math.Max(120, h - padY * 2);
-        if (totalContentH > maxContentH)
+        int maxCardH = Math.Max(180, waH - Math.Max(16, (int)Math.Round(24.0 * dpiScale)));
+        if (totalContentH > maxCardH)
         {
-            rowGap = 3;
-            double shrink = (double)(maxContentH - Math.Max(0, activeKinds.Count - 1) * rowGap) / Math.Max(1, totalContentH - Math.Max(0, activeKinds.Count - 1) * rowGap);
-            totalContentH = Math.Max(0, activeKinds.Count - 1) * rowGap;
+            rowGap = 4;
+            double availRows = Math.Max(1, maxCardH - padY * 2 - Math.Max(0, activeKinds.Count - 1) * rowGap);
+            double curRows = Math.Max(1, totalContentH - padY * 2 - Math.Max(0, activeKinds.Count - 1) * rowGap);
+            double shrink = availRows / curRows;
+            totalContentH = padY * 2 + Math.Max(0, activeKinds.Count - 1) * rowGap;
             for (int i = 0; i < rowHeights.Count; i++)
             {
-                rowHeights[i] = Math.Max(26, (int)Math.Floor(rowHeights[i] * shrink));
+                rowHeights[i] = Math.Max(28, (int)Math.Floor(rowHeights[i] * shrink));
                 totalContentH += rowHeights[i];
             }
         }
+        h = totalContentH;
+        y = waRc.Top + Math.Max(8, (waH - h) / 2);
+
+        int edgeMargin = Math.Max(8, (int)Math.Round(10.0 * dpiScale));
+        bool isLeft = string.Equals(stripPositionMode, "desktop-left", StringComparison.OrdinalIgnoreCase);
+        slideMonitorRc = monRc;
+        slideShownX = isLeft ? (monRc.Left + edgeMargin) : (monRc.Right - w - edgeMargin);
+        slideHiddenX = isLeft ? (monRc.Left - w - edgeMargin) : (monRc.Right + edgeMargin);
+        slideY = y;
+
+        if (testSlideOpen)
+        {
+            slideState = SLIDE_SHOWN;
+            slideCurX = slideShownX;
+        }
+        else if (slideState == SLIDE_HIDDEN)
+        {
+            slideCurX = slideHiddenX;
+        }
+        else if (slideState == SLIDE_SHOWN && !slideAnimTimerRunning)
+        {
+            slideCurX = slideShownX;
+        }
+        x = slideCurX;
 
         List<StripSlotLayout> vertSlots = new List<StripSlotLayout>(activeKinds.Count);
-        int curY = Math.Max(padY, (h - totalContentH) / 2);
-        int slotW = Math.Max(32, w - 4);
+        int curY = padY;
+        int slotW = Math.Max(40, w - padX * 2);
         for (int i = 0; i < activeKinds.Count; i++)
         {
             vertSlots.Add(new StripSlotLayout
             {
                 Kind = activeKinds[i],
-                X = 2,
+                X = padX,
                 Y = curY,
                 Width = slotW,
                 RowH = rowHeights[i]
@@ -3073,12 +3117,12 @@ class FullscreenWatcher
             curY += rowHeights[i] + rowGap;
         }
 
-        string layoutKey = string.Format("appbar|{0}|{1}|{2}|{3}|{4}|{5}|{6}",
-            waW, waH, stripLightTheme ? 1 : 0, orderKey, stripPositionMode, stripSizeMode, stripGpuTempVal >= 0 ? 1 : 0);
+        string layoutKey = string.Format("desktop_slide|{0}|{1}|{2}|{3}|{4}|{5}|{6}",
+            monRc.Right - monRc.Left, monRc.Bottom - monRc.Top, stripLightTheme ? 1 : 0, orderKey, stripPositionMode, stripSizeMode, stripGpuTempVal >= 0 ? 1 : 0);
 
         bool structuralChange = (layoutKey != stripLayoutKey) || stripLayoutDirty || stripHeldW <= 0 || !stripIsPopupMode;
         bool slotsChanged = !SlotsLayoutEquals(stripSlots, vertSlots);
-        if (structuralChange || slotsChanged || w != stripHeldW)
+        if (structuralChange || slotsChanged || w != stripHeldW || h != lastStripH)
         {
             stripLayoutDirty = false;
             stripLayoutKey = layoutKey;
@@ -3097,8 +3141,8 @@ class FullscreenWatcher
             }
         }
 
-        stripLastAnchorX = x;
-        stripLastGapPx = 0;
+        stripLastAnchorX = slideShownX;
+        stripLastGapPx = edgeMargin;
         return true;
     }
 
@@ -3109,6 +3153,7 @@ class FullscreenWatcher
         double vTrayScale = Math.Max(0.72, Math.Min(1.22, (w - 4) / 70.0));
         stripCurrentScale = vTrayScale;
         stripIsNarrowTrayMode = true;
+        stripIsDesktopCardMode = false;
         EnsureStripThemeResources(vTrayScale);
         double vScale = GetStripVisualScale(vTrayScale);
 
@@ -3166,6 +3211,7 @@ class FullscreenWatcher
         {
             int rh = twoLineBase;
             if (k == "gpu" && stripGpuTempVal >= 0) rh += stripFontLabel.Height + 2;
+            else if (k == "net") rh = stripFontNet.Height * 2 + Math.Max(12, (int)Math.Round(15.0 * vScale)) + Math.Max(8, (int)Math.Round(10.0 * vScale));
             else if (k == "disk") rh += stripFontLabel.Height + Math.Max(4, (int)Math.Round(4.0 * vScale));
             else if (k == "weather") rh = stripWeatherIconSize + stripFontVal.Height + stripFontLabel.Height + Math.Max(8, (int)Math.Round(10.0 * vScale));
             rowHeights.Add(rh);
@@ -3310,6 +3356,7 @@ class FullscreenWatcher
         }
 
         stripIsNarrowTrayMode = false;
+        stripIsDesktopCardMode = false;
 
         double scale = Math.Max(1.0, trayH / 48.0);
         stripCurrentScale = scale;
@@ -3470,6 +3517,19 @@ class FullscreenWatcher
     static void DestroyStripWindowOnly()
     {
         UnregisterAppBar();
+        if (stripHostHwnd != IntPtr.Zero)
+        {
+            if (slideAnimTimerRunning)
+            {
+                try { KillTimer(stripHostHwnd, TIMER_SLIDE_ANIM); } catch { }
+                slideAnimTimerRunning = false;
+            }
+            if (slideHoverTimerRunning)
+            {
+                try { KillTimer(stripHostHwnd, TIMER_SLIDE_HOVER); } catch { }
+                slideHoverTimerRunning = false;
+            }
+        }
         if (stripHwnd != IntPtr.Zero)
         {
             try { DestroyWindow(stripHwnd); } catch { }
@@ -3478,6 +3538,8 @@ class FullscreenWatcher
         stripTrayHwnd = IntPtr.Zero;
         stripIsPopupMode = false;
         stripIsNarrowTrayMode = false;
+        stripIsDesktopCardMode = false;
+        slideState = SLIDE_HIDDEN;
         stripLayoutKey = "";
         stripHeldW = 0;
         slotWidthStates.Clear();
@@ -3539,20 +3601,189 @@ class FullscreenWatcher
         }
     }
 
+    static string FormatIStatNetRate(long bps, string fallbackStr)
+    {
+        if (bps < 0) return FormatNarrowNetRate(fallbackStr);
+        if (bps < 10) return "0B";
+        if (bps < 1024) return bps.ToString(CultureInfo.InvariantCulture) + "B";
+        double v = bps / 1024.0;
+        if (v < 999.5) return (v < 99.95 ? v.ToString("F1", CultureInfo.InvariantCulture) : Math.Round(v).ToString(CultureInfo.InvariantCulture)) + "K";
+        v /= 1024.0;
+        if (v < 999.5) return (v < 99.95 ? v.ToString("F1", CultureInfo.InvariantCulture) : Math.Round(v).ToString(CultureInfo.InvariantCulture)) + "M";
+        v /= 1024.0;
+        return (v < 99.95 ? v.ToString("F1", CultureInfo.InvariantCulture) : Math.Round(v).ToString(CultureInfo.InvariantCulture)) + "G";
+    }
+
+    static void SeedTestNetWaveIfEnabled()
+    {
+        if (!testNetWave || netRingCount > 0) return;
+        double[] sampleRx = new double[] {
+            14000, 32000, 88000, 65000, 180000, 420000, 310000, 95000,
+            52000, 128000, 640000, 1450000, 1120000, 480000, 210000, 84000,
+            195000, 760000, 1850000, 1240000, 560000, 340000, 92000, 63800
+        };
+        double[] sampleTx = new double[] {
+            6000, 12000, 24000, 19000, 45000, 98000, 62000, 28000,
+            15000, 34000, 120000, 290000, 210000, 95000, 54000, 22000,
+            48000, 160000, 380000, 250000, 110000, 82000, 31000, 41200
+        };
+        for (int i = 0; i < NET_RING_CAP; i++)
+        {
+            netRxRing[i] = sampleRx[i];
+            netTxRing[i] = sampleTx[i];
+        }
+        netRingHead = 0;
+        netRingCount = NET_RING_CAP;
+        stripNetRxBps = 63800;
+        stripNetTxBps = 41200;
+        stripRxStr = "62.3 KB/s";
+        stripTxStr = "40.2 KB/s";
+        stripNetSampleGen++;
+    }
+
+    static bool RingHasNonZeroSamples()
+    {
+        for (int i = 0; i < netRingCount; i++)
+        {
+            if (netRxRing[i] > 10.0 || netTxRing[i] > 10.0) return true;
+        }
+        return false;
+    }
+
+    static void PushNetSample(long rxBps, long txBps)
+    {
+        if (testNetWave)
+        {
+            SeedTestNetWaveIfEnabled();
+            if (rxBps <= 10 && txBps <= 10)
+            {
+                stripNetRxBps = 63800;
+                stripNetTxBps = 41200;
+                return;
+            }
+        }
+        stripNetRxBps = Math.Max(0L, rxBps);
+        stripNetTxBps = Math.Max(0L, txBps);
+
+        DateTime now = DateTime.UtcNow;
+        if (lastNetSamplePushUtc != DateTime.MinValue && (now - lastNetSamplePushUtc).TotalMilliseconds < 750.0)
+        {
+            return;
+        }
+        lastNetSamplePushUtc = now;
+
+        int writeIdx;
+        if (netRingCount < NET_RING_CAP)
+        {
+            writeIdx = (netRingHead + netRingCount) % NET_RING_CAP;
+            netRingCount++;
+        }
+        else
+        {
+            writeIdx = netRingHead;
+            netRingHead = (netRingHead + 1) % NET_RING_CAP;
+        }
+        netRxRing[writeIdx] = stripNetRxBps;
+        netTxRing[writeIdx] = stripNetTxBps;
+        if (stripNetRxBps > 10 || stripNetTxBps > 10 || RingHasNonZeroSamples())
+        {
+            stripNetSampleGen++;
+        }
+    }
+
+    static void DrawNetSparkline(System.Drawing.Graphics g, float gx, float gy, float gw, float gh, double scale)
+    {
+        if (gw < 14f || gh < 8f || stripPenNetDown == null || stripPenNetUp == null) return;
+        if (testNetWave && netRingCount == 0) SeedTestNetWaveIfEnabled();
+
+        if (stripBrushNetSparkBg != null)
+        {
+            g.FillRectangle(stripBrushNetSparkBg, gx, gy, gw, gh);
+        }
+
+        float padTop = 1.5f;
+        float padBot = 1.5f;
+        float plotH = Math.Max(4.0f, gh - padTop - padBot);
+        float baseY = gy + gh - padBot;
+
+        if (stripPenNetSparkBase != null)
+        {
+            g.DrawLine(stripPenNetSparkBase, gx, baseY, gx + gw, baseY);
+        }
+
+        double peakBps = 16.0 * 1024.0;
+        for (int i = 0; i < netRingCount; i++)
+        {
+            if (netRxRing[i] > peakBps) peakBps = netRxRing[i];
+            if (netTxRing[i] > peakBps) peakBps = netTxRing[i];
+        }
+        double logDenom = Math.Log10(1.0 + peakBps / 256.0);
+        if (logDenom < 0.001) logDenom = 1.0;
+
+        int n = NET_RING_CAP;
+        System.Drawing.PointF[] rxPts = new System.Drawing.PointF[n];
+        System.Drawing.PointF[] txPts = new System.Drawing.PointF[n];
+        float stepX = gw / Math.Max(1, n - 1);
+        int emptyLeading = n - netRingCount;
+
+        for (int i = 0; i < n; i++)
+        {
+            float px = gx + i * stepX;
+            double vRx = 0.0;
+            double vTx = 0.0;
+            if (i >= emptyLeading && netRingCount > 0)
+            {
+                int ri = (netRingHead + (i - emptyLeading)) % NET_RING_CAP;
+                vRx = netRxRing[ri];
+                vTx = netTxRing[ri];
+            }
+            double nRx = (vRx > 20.0) ? Math.Min(1.0, Math.Max(0.06, Math.Log10(1.0 + vRx / 256.0) / logDenom)) : 0.0;
+            double nTx = (vTx > 20.0) ? Math.Min(1.0, Math.Max(0.06, Math.Log10(1.0 + vTx / 256.0) / logDenom)) : 0.0;
+            rxPts[i] = new System.Drawing.PointF(px, baseY - (float)(nRx * plotH));
+            txPts[i] = new System.Drawing.PointF(px, baseY - (float)(nTx * plotH));
+        }
+
+        var prevSmooth = g.SmoothingMode;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+        if (stripBrushNetDownFill != null)
+        {
+            System.Drawing.PointF[] rxPoly = new System.Drawing.PointF[n + 2];
+            for (int i = 0; i < n; i++) rxPoly[i] = rxPts[i];
+            rxPoly[n] = new System.Drawing.PointF(gx + gw, baseY);
+            rxPoly[n + 1] = new System.Drawing.PointF(gx, baseY);
+            g.FillPolygon(stripBrushNetDownFill, rxPoly);
+        }
+        g.DrawLines(stripPenNetDown, rxPts);
+
+        if (stripBrushNetUpFill != null)
+        {
+            System.Drawing.PointF[] txPoly = new System.Drawing.PointF[n + 2];
+            for (int i = 0; i < n; i++) txPoly[i] = txPts[i];
+            txPoly[n] = new System.Drawing.PointF(gx + gw, baseY);
+            txPoly[n + 1] = new System.Drawing.PointF(gx, baseY);
+            g.FillPolygon(stripBrushNetUpFill, txPoly);
+        }
+        g.DrawLines(stripPenNetUp, txPts);
+
+        g.SmoothingMode = prevSmooth;
+    }
+
     static void DrawNetChip(System.Drawing.Graphics g, StripSlotLayout slot, int h, double scale)
     {
+        if (testNetWave && netRingCount == 0) SeedTestNetWaveIfEnabled();
+
         int slotY = slot.Y;
         int slotH = (slot.RowH > 0) ? slot.RowH : h;
         float t = Math.Max(0f, Math.Min(1f, stripNetAnimT));
         float dotCx = slot.X + stripNetDotSize / 2.0f;
         float dotCy = slotY + slotH / 2.0f;
-        float coreR = (3.0f + 0.9f * t) * (float)scale; // 3px -> 3.9px (scale 1 -> 1.3)
-        float maxGlowR = (5.5f + 3.5f * t) * (float)scale; // 5.5px -> 9px (box-shadow 6px -> 10px)
-        float peakAlphaF = 0.70f + 0.30f * t; // opacity 0.7 -> 1.0
-        int glowPeak = (int)Math.Round(100.0f * (0.45f + 0.55f * t));
+        float coreR = (2.8f + 0.8f * t) * (float)scale;
+        float maxGlowR = (5.0f + 3.0f * t) * (float)scale;
+        float peakAlphaF = 0.70f + 0.30f * t;
+        int glowPeak = (int)Math.Round(95.0f * (0.45f + 0.55f * t));
 
-        // Soft radial falloff (5 layered translucent halos mimicking CSS box-shadow)
-        const int layers = 5;
+        const int layers = 4;
         for (int i = layers; i >= 1; i--)
         {
             float frac = i / (float)layers;
@@ -3568,28 +3799,36 @@ class FullscreenWatcher
         g.FillEllipse(stripBrushNetCore, dotCx - coreR, dotCy - coreR, coreR * 2.0f, coreR * 2.0f);
 
         int inner = (stripCompactTier >= 2) ? Math.Max(2, (int)Math.Round(3.0 * scale)) : stripInnerGap;
-        float textX = slot.X + stripNetDotSize + inner;
-        float rowH = stripFontNet.Height;
-        float arrowW = stripNetArrowW;
+        float areaX = slot.X + stripNetDotSize + inner;
+        float areaW = Math.Max(24.0f, (slot.X + slot.Width) - areaX);
         bool includeUpload = (stripCompactTier < 4);
-        string rx = stripRxStr ?? "0 B/s";
-        string tx = stripTxStr ?? "0 B/s";
+
+        string rxTxt = "\u2193 " + FormatIStatNetRate(stripNetRxBps, stripRxStr);
+        string txTxt = "\u2191 " + FormatIStatNetRate(stripNetTxBps, stripTxStr);
+        float textH = stripFontNet.Height;
+        float gapY = (float)Math.Max(1.0, 2.0 * scale);
+        float graphH = Math.Max((float)(11.0 * scale), Math.Min((float)(25.0 * scale), slotH - textH - gapY - Math.Max(4.0f, (float)(5.0 * scale))));
+        float totalH = textH + gapY + graphH;
+        float topY = slotY + Math.Max(1.0f, (slotH - totalH) / 2.0f);
 
         if (includeUpload)
         {
-            float gapY = (float)Math.Max(1.0, 1.5 * scale);
-            float topY = slotY + (slotH - (rowH * 2.0f + gapY)) / 2.0f;
-            g.DrawString("\u2193", stripFontNet, stripBrushNetDownArrow, textX, topY, stripFmt);
-            g.DrawString(rx, stripFontNet, stripBrushNetDownVal, textX + arrowW, topY, stripFmt);
-            g.DrawString("\u2191", stripFontNet, stripBrushNetUpArrow, textX, topY + rowH + gapY, stripFmt);
-            g.DrawString(tx, stripFontNet, stripBrushNetUpVal, textX + arrowW, topY + rowH + gapY, stripFmt);
+            float rxW = MeasureGdiPlusWidth(g, stripFontNet, rxTxt);
+            float txW = MeasureGdiPlusWidth(g, stripFontNet, txTxt);
+            float minGap = Math.Max(4.0f, (float)(5.0 * scale));
+            float halfW = Math.Max(16.0f, (areaW - minGap) / 2.0f);
+            float rxClipW = Math.Min(rxW + 2.0f, Math.Max(halfW, areaW - txW - minGap));
+            DrawNarrowClipped(g, stripFontNet, stripBrushNetDownVal, rxTxt, areaX, topY, Math.Max(12.0f, rxClipW), false);
+            float txStartX = Math.Max(areaX + rxClipW + minGap, areaX + areaW - txW);
+            float txClipW = Math.Max(10.0f, (areaX + areaW) - txStartX);
+            DrawNarrowClipped(g, stripFontNet, stripBrushNetUpVal, txTxt, txStartX, topY, txClipW, false);
         }
         else
         {
-            float topY = slotY + (slotH - rowH) / 2.0f;
-            g.DrawString("\u2193", stripFontNet, stripBrushNetDownArrow, textX, topY, stripFmt);
-            g.DrawString(rx, stripFontNet, stripBrushNetDownVal, textX + arrowW, topY, stripFmt);
+            DrawNarrowClipped(g, stripFontNet, stripBrushNetDownVal, rxTxt, areaX, topY, areaW, false);
         }
+
+        DrawNetSparkline(g, areaX, topY + textH + gapY, areaW, graphH, scale);
     }
 
     static void DrawWeatherChip(System.Drawing.Graphics g, StripSlotLayout slot, int h, double scale)
@@ -3813,9 +4052,9 @@ class FullscreenWatcher
 
             float icoSize = Math.Max(7.0f, l1H * 0.78f);
             float txtW = MeasureGdiPlusWidth(g, stripFontLabel, lbl);
-            float headGap = Math.Max(2.0f, (float)(3.0 * scale));
+            float headGap = Math.Max(2.5f, (float)(3.0 * scale));
             float headW = icoSize + headGap + txtW;
-            float headX = cx - headW / 2.0f;
+            float headX = Math.Max(slotX + 2.0f, cx - headW / 2.0f);
             float icoY = topY + (l1H - icoSize) / 2.0f;
             using (var trackPen = new System.Drawing.Pen(stripLightTheme ? System.Drawing.Color.FromArgb(40, 15, 23, 42) : System.Drawing.Color.FromArgb(45, 255, 255, 255), Math.Max(1.5f, icoSize * 0.22f)))
             {
@@ -3829,7 +4068,8 @@ class FullscreenWatcher
                     g.DrawArc(miniPen, headX, icoY, icoSize, icoSize, -90f, swDeg);
                 }
             }
-            g.DrawString(lbl, stripFontLabel, stripBrushLabel, headX + icoSize + headGap, topY, stripFmt);
+            float lblX = headX + icoSize + headGap;
+            DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, lbl, lblX, topY, Math.Max(8f, (slotX + slotW - 2.0f) - lblX), false);
 
             string valStr = valPct >= 0 ? (valPct.ToString() + "%") : "--%";
             System.Drawing.SolidBrush vb = stripBrushVal;
@@ -3848,27 +4088,34 @@ class FullscreenWatcher
         }
         else if (slot.Kind == "net")
         {
+            if (testNetWave && netRingCount == 0) SeedTestNetWaveIfEnabled();
             float rowH = stripFontNet.Height;
-            topY = slotY + Math.Max(0f, (slotH - (rowH * 2.0f + gapY)) / 2.0f);
-            string rxS = "\u2193" + FormatNarrowNetRate(stripRxStr);
-            string txS = "\u2191" + FormatNarrowNetRate(stripTxStr);
+            float sparkH = Math.Max(10.0f, Math.Min((float)(15.0 * scale), slotH - rowH * 2.0f - gapY * 2.0f - 2.0f));
+            float totalH = rowH * 2.0f + gapY + (sparkH >= 10.0f ? (gapY + sparkH) : 0f);
+            topY = slotY + Math.Max(0f, (slotH - totalH) / 2.0f);
 
-            float dotR = Math.Max(2.2f, (float)(2.6 * scale));
-            bool showDot = (maxW >= 72f);
-            float rxW = (showDot ? dotR * 2.2f + 2.0f : 0f) + MeasureGdiPlusWidth(g, stripFontNet, rxS);
-            float rxStart = Math.Max(slotX + 1.0f, cx - rxW / 2.0f);
-            if (showDot && rxW <= maxW)
+            string rxRate = FormatIStatNetRate(stripNetRxBps, stripRxStr);
+            string txRate = FormatIStatNetRate(stripNetTxBps, stripTxStr);
+            float arrowGap = Math.Max(2.5f, (float)(2.8 * scale));
+            float arrowDownW = MeasureGdiPlusWidth(g, stripFontNet, "\u2193");
+            float rxRateW = MeasureGdiPlusWidth(g, stripFontNet, rxRate);
+            float row1W = arrowDownW + arrowGap + rxRateW;
+            float row1X = Math.Max(slotX + 2.0f, cx - row1W / 2.0f);
+            DrawNarrowClipped(g, stripFontNet, stripBrushNetDownArrow, "\u2193", row1X, topY, arrowDownW + 2.0f, false);
+            DrawNarrowClipped(g, stripFontNet, stripBrushNetDownVal, rxRate, row1X + arrowDownW + arrowGap, topY, Math.Max(10f, (slotX + slotW - 2.0f) - (row1X + arrowDownW + arrowGap)), false);
+
+            float row2Y = topY + rowH + gapY;
+            float arrowUpW = MeasureGdiPlusWidth(g, stripFontNet, "\u2191");
+            float txRateW = MeasureGdiPlusWidth(g, stripFontNet, txRate);
+            float row2W = arrowUpW + arrowGap + txRateW;
+            float row2X = Math.Max(slotX + 2.0f, cx - row2W / 2.0f);
+            DrawNarrowClipped(g, stripFontNet, stripBrushNetUpArrow, "\u2191", row2X, row2Y, arrowUpW + 2.0f, false);
+            DrawNarrowClipped(g, stripFontNet, stripBrushNetUpVal, txRate, row2X + arrowUpW + arrowGap, row2Y, Math.Max(10f, (slotX + slotW - 2.0f) - (row2X + arrowUpW + arrowGap)), false);
+
+            if (sparkH >= 10.0f)
             {
-                stripBrushNetCore.Color = System.Drawing.Color.FromArgb(240, stripNetColor.R, stripNetColor.G, stripNetColor.B);
-                g.FillEllipse(stripBrushNetCore, rxStart, topY + (rowH - dotR * 2.0f) / 2.0f, dotR * 2.0f, dotR * 2.0f);
-                float txtX1 = rxStart + dotR * 2.2f + 2.0f;
-                DrawNarrowClipped(g, stripFontNet, stripBrushNetDownVal, rxS, txtX1, topY, (slotX + slotW - 1.0f) - txtX1, false);
+                DrawNetSparkline(g, slotX + 2.0f, row2Y + rowH + gapY, Math.Max(18.0f, slotW - 4.0f), sparkH, scale);
             }
-            else
-            {
-                DrawNarrowCentered(g, stripFontNet, stripBrushNetDownVal, rxS, cx, topY, maxW);
-            }
-            DrawNarrowCentered(g, stripFontNet, stripBrushNetUpVal, txS, cx, topY + rowH + gapY, maxW);
         }
         else if (slot.Kind == "disk")
         {
@@ -3885,7 +4132,7 @@ class FullscreenWatcher
             string wLine = "W " + FormatDiskCompactRate(dwBps);
             DrawNarrowCentered(g, stripFontLabel, stripBrushLabel, wLine, cx, topY + l1H + gapY, maxW);
 
-            // Line 3: C: 96% (with small usage ring if room)
+            // Line 3: C: 96% (with small usage ring + 2.5~3px gap)
             string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
             double exactPct = (stripDiskOk && stripDiskTotGB > 0) ? Math.Min(100.0, Math.Max(0.0, stripDiskUsedGB * 100.0 / stripDiskTotGB)) : -1.0;
             int pct = (exactPct >= 0.0) ? (int)Math.Round(exactPct) : -1;
@@ -3893,10 +4140,10 @@ class FullscreenWatcher
             float line3Y = topY + (l1H + gapY) * 2.0f;
             float icoSize = Math.Max(7.0f, l2H * 0.68f);
             float capW = MeasureGdiPlusWidth(g, stripFontVal, capTxt);
-            float headGap = Math.Max(2.0f, (float)(2.5 * scale));
-            if (icoSize + headGap + capW <= maxW)
+            float headGap = Math.Max(2.5f, (float)(3.0 * scale));
+            if (icoSize + headGap + capW <= maxW - 2.0f)
             {
-                float headX = cx - (icoSize + headGap + capW) / 2.0f;
+                float headX = Math.Max(slotX + 2.0f, cx - (icoSize + headGap + capW) / 2.0f);
                 float icoY = line3Y + (l2H - icoSize) / 2.0f;
                 using (var trackPen = new System.Drawing.Pen(stripLightTheme ? System.Drawing.Color.FromArgb(40, 15, 23, 42) : System.Drawing.Color.FromArgb(45, 255, 255, 255), Math.Max(1.5f, icoSize * 0.22f)))
                 {
@@ -3909,7 +4156,8 @@ class FullscreenWatcher
                         g.DrawArc(dPen, headX, icoY, icoSize, icoSize, -90f, Math.Max(8f, (float)(exactPct * 3.6)));
                     }
                 }
-                DrawNarrowClipped(g, stripFontVal, stripBrushVal, capTxt, headX + icoSize + headGap, line3Y, (slotX + slotW - 1.0f) - (headX + icoSize + headGap), false);
+                float capX = headX + icoSize + headGap;
+                DrawNarrowClipped(g, stripFontVal, stripBrushVal, capTxt, capX, line3Y, Math.Max(10f, (slotX + slotW - 2.0f) - capX), false);
             }
             else
             {
@@ -3938,53 +4186,201 @@ class FullscreenWatcher
         }
     }
 
+    static void DrawDesktopCardSlot(System.Drawing.Graphics g, StripSlotLayout slot, int index, double scale)
+    {
+        int slotX = slot.X;
+        int slotY = slot.Y;
+        int slotW = slot.Width;
+        int slotH = slot.RowH;
+
+        if (index > 0)
+        {
+            System.Drawing.Color sepCol = stripLightTheme
+                ? System.Drawing.Color.FromArgb(32, 15, 23, 42)
+                : System.Drawing.Color.FromArgb(30, 255, 255, 255);
+            using (var sepPen = new System.Drawing.Pen(sepCol, 1.0f))
+            {
+                g.DrawLine(sepPen, slotX + 2, slotY - 3, slotX + slotW - 2, slotY - 3);
+            }
+        }
+
+        if (slot.Kind == "cpu" || slot.Kind == "gpu" || slot.Kind == "ram")
+        {
+            string lbl = (slot.Kind == "cpu") ? "CPU" : (slot.Kind == "gpu" ? "GPU" : "RAM");
+            int valPct = (slot.Kind == "cpu") ? stripCpuVal : (slot.Kind == "gpu" ? stripGpuVal : stripRamVal);
+            bool useWarn = (slot.Kind == "cpu" || slot.Kind == "ram");
+            System.Drawing.Bitmap trackBmp = (slot.Kind == "cpu") ? stripTrackCpuBmp : (slot.Kind == "gpu" ? stripTrackGpuBmp : stripTrackRamBmp);
+            System.Drawing.Pen ringPen = (slot.Kind == "cpu") ? stripPenCpu : (slot.Kind == "gpu" ? stripPenGpu : stripPenRam);
+            int tempC = (slot.Kind == "gpu") ? stripGpuTempVal : -1;
+
+            int bmpY = slotY + (slotH - stripRingBoxSize) / 2;
+            if (trackBmp != null) g.DrawImageUnscaled(trackBmp, slotX, bmpY);
+            if (valPct > 0 && ringPen != null)
+            {
+                double clamped = Math.Min(100.0, Math.Max(0.0, valPct));
+                float sweepDeg = (clamped >= 100.0) ? 360.0f : Math.Max(1.8f, (float)(clamped * 3.6));
+                float rcx = slotX + stripRingBoxSize / 2.0f;
+                float rcy = bmpY + stripRingBoxSize / 2.0f;
+                float r = (float)(8.0 * scale);
+                g.DrawArc(ringPen, rcx - r, rcy - r, r * 2.0f, r * 2.0f, -90.0f, sweepDeg);
+            }
+
+            float gap = Math.Max(6.0f, (float)(7.0 * scale));
+            float textX = slotX + stripRingBoxSize + gap;
+            float textW = Math.Max(20.0f, (slotX + slotW) - textX);
+            float line1H = stripFontLabel.Height;
+            float line2H = stripFontVal.Height;
+            float gapY = (float)Math.Max(1.0, 2.0 * scale);
+            float topY = slotY + Math.Max(0f, (slotH - (line1H + gapY + line2H)) / 2.0f);
+
+            DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, lbl, textX, topY, textW, false);
+            if (tempC >= 0)
+            {
+                string tTxt = tempC.ToString(CultureInfo.InvariantCulture) + "\u00B0C";
+                float tw = MeasureGdiPlusWidth(g, stripFontLabel, tTxt);
+                System.Drawing.SolidBrush tb = (tempC >= 85) ? stripBrushCritRed : (tempC >= 75 ? stripBrushWarnOrange : stripBrushLabel);
+                float tx = Math.Max(textX + MeasureGdiPlusWidth(g, stripFontLabel, lbl) + 4.0f, textX + textW - tw);
+                DrawNarrowClipped(g, stripFontLabel, tb, tTxt, tx, topY, Math.Max(10f, (textX + textW) - tx), false);
+            }
+            string valStr = valPct >= 0 ? (valPct.ToString() + "%") : "--%";
+            System.Drawing.SolidBrush vb = stripBrushVal;
+            if (useWarn)
+            {
+                if (valPct >= 95) vb = stripBrushCritRed;
+                else if (valPct >= 85) vb = stripBrushWarnOrange;
+            }
+            DrawNarrowClipped(g, stripFontVal, vb, valStr, textX, topY + line1H + gapY, textW, false);
+        }
+        else if (slot.Kind == "net")
+        {
+            if (testNetWave && netRingCount == 0) SeedTestNetWaveIfEnabled();
+            string rxTxt = "\u2193 " + FormatIStatNetRate(stripNetRxBps, stripRxStr);
+            string txTxt = "\u2191 " + FormatIStatNetRate(stripNetTxBps, stripTxStr);
+            float lineH = stripFontNet.Height;
+            float gapY = Math.Max(3.0f, (float)(4.0 * scale));
+            float sparkH = Math.Max((float)(16.0 * scale), slotH - lineH - gapY - 2.0f);
+            float topY = slotY + Math.Max(0f, (slotH - (lineH + gapY + sparkH)) / 2.0f);
+
+            float rxW = MeasureGdiPlusWidth(g, stripFontNet, rxTxt);
+            float txW = MeasureGdiPlusWidth(g, stripFontNet, txTxt);
+            float minGap = Math.Max(4.0f, (float)(4.0 * scale));
+            float rxClipW = Math.Min(rxW + 2.0f, Math.Max(slotW * 0.50f, slotW - txW - minGap));
+            DrawNarrowClipped(g, stripFontNet, stripBrushNetDownVal, rxTxt, slotX, topY, rxClipW, false);
+            float txStartX = Math.Max(slotX + rxClipW + minGap, slotX + slotW - txW);
+            DrawNarrowClipped(g, stripFontNet, stripBrushNetUpVal, txTxt, txStartX, topY, Math.Max(12f, (slotX + slotW) - txStartX), false);
+
+            DrawNetSparkline(g, slotX, topY + lineH + gapY, slotW, sparkH, scale);
+        }
+        else if (slot.Kind == "disk")
+        {
+            string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
+            if (stripTrackDiskBmp == null || !string.Equals(stripCacheDiskBadge, driveChar, StringComparison.Ordinal))
+            {
+                if (stripTrackDiskBmp != null) stripTrackDiskBmp.Dispose();
+                stripCacheDiskBadge = driveChar;
+                stripTrackDiskBmp = CreateRingTrackBitmap(stripRingBoxSize, scale, stripLightTheme, driveChar);
+            }
+            int bmpY = slotY + (slotH - stripRingBoxSize) / 2;
+            if (stripTrackDiskBmp != null) g.DrawImageUnscaled(stripTrackDiskBmp, slotX, bmpY);
+
+            double exactPct = (stripDiskOk && stripDiskTotGB > 0) ? Math.Min(100.0, Math.Max(0.0, stripDiskUsedGB * 100.0 / stripDiskTotGB)) : -1.0;
+            int pct = (exactPct >= 0.0) ? (int)Math.Round(exactPct) : -1;
+            if (exactPct > 0.0 && stripPenDisk != null)
+            {
+                System.Drawing.Color usageCol = GetDiskUsageColor(exactPct);
+                if (stripPenDisk.Color != usageCol) stripPenDisk.Color = usageCol;
+                float rcx = slotX + stripRingBoxSize / 2.0f;
+                float rcy = bmpY + stripRingBoxSize / 2.0f;
+                float r = (float)(8.0 * scale);
+                g.DrawArc(stripPenDisk, rcx - r, rcy - r, r * 2.0f, r * 2.0f, -90.0f, (exactPct >= 100.0) ? 360.0f : Math.Max(1.8f, (float)(exactPct * 3.6)));
+            }
+
+            float gap = Math.Max(6.0f, (float)(7.0 * scale));
+            float textX = slotX + stripRingBoxSize + gap;
+            float textW = Math.Max(20.0f, (slotX + slotW) - textX);
+            float line1H = stripFontLabel.Height;
+            float line2H = stripFontVal.Height;
+            float gapY = (float)Math.Max(1.0, 2.0 * scale);
+            float topY = slotY + Math.Max(0f, (slotH - (line1H + gapY + line2H)) / 2.0f);
+
+            long drBps = Interlocked.Read(ref stripDiskReadBps);
+            long dwBps = Interlocked.Read(ref stripDiskWriteBps);
+            string ioTxt = "R " + FormatDiskCompactRate(drBps) + " W " + FormatDiskCompactRate(dwBps);
+            DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, ioTxt, textX, topY, textW, false);
+
+            string capTxt = (pct >= 0) ? (driveChar + ": " + pct + "%") : (driveChar + ": --");
+            if (stripDiskOk && stripDiskTotGB > 0)
+            {
+                string fullCap = stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G";
+                if (MeasureGdiPlusWidth(g, stripFontVal, fullCap) <= textW) capTxt = fullCap;
+            }
+            DrawNarrowClipped(g, stripFontVal, stripBrushVal, capTxt, textX, topY + line1H + gapY, textW, false);
+        }
+        else if (slot.Kind == "weather")
+        {
+            string kind = stripWeatherIconKind ?? "cloudy";
+            System.Drawing.Bitmap wBmp = (kind == "sunny") ? stripWeatherSunnyBmp : (kind == "rain") ? stripWeatherRainBmp : stripWeatherCloudyBmp;
+            string cond = stripWeatherCondStr ?? "\uD750\uB9BC";
+            string temp = string.IsNullOrEmpty(stripTempStr) ? "--\u00B0C" : stripTempStr;
+
+            int icoY = slotY + (slotH - stripWeatherIconSize) / 2;
+            if (wBmp != null) g.DrawImageUnscaled(wBmp, slotX, icoY);
+
+            float gap = Math.Max(6.0f, (float)(7.0 * scale));
+            float textX = slotX + stripWeatherIconSize + gap;
+            float textW = Math.Max(20.0f, (slotX + slotW) - textX);
+            float line1H = stripFontLabel.Height;
+            float line2H = stripFontVal.Height;
+            float gapY = (float)Math.Max(1.0, 2.0 * scale);
+            float topY = slotY + Math.Max(0f, (slotH - (line1H + gapY + line2H)) / 2.0f);
+
+            DrawNarrowClipped(g, stripFontLabel, stripBrushWeatherCond, cond, textX, topY, textW, false);
+            DrawNarrowClipped(g, stripFontVal, stripBrushWeatherTemp, temp, textX, topY + line1H + gapY, textW, false);
+        }
+    }
+
     static void FillDesktopWidgetCard(System.Drawing.Graphics g, int w, int h, double scale)
     {
         g.ResetClip();
-        bool isAppBarDock = IsDesktopVerticalMode();
-        if (isAppBarDock || simTrayBgEnabled)
+        bool isDesktopCard = IsDesktopVerticalMode();
+        System.Drawing.Color cTop, cBot, cBorder;
+        string tName = (stripThemeName ?? "cyber-neon").ToLowerInvariant();
+        if (stripLightTheme)
         {
-            // Fully opaque themed gradient background so behind-window text never bleeds through
-            System.Drawing.Color cTop, cBot, cBorder;
-            string tName = (stripThemeName ?? "cyber-neon").ToLowerInvariant();
-            if (stripLightTheme)
-            {
-                cTop = System.Drawing.Color.FromArgb(255, 248, 250, 252);
-                cBot = System.Drawing.Color.FromArgb(255, 238, 244, 250);
-                cBorder = System.Drawing.Color.FromArgb(255, 203, 213, 225);
-            }
-            else if (tName == "sapphire")
-            {
-                cTop = System.Drawing.Color.FromArgb(255, 11, 21, 43);
-                cBot = System.Drawing.Color.FromArgb(255, 8, 15, 34);
-                cBorder = System.Drawing.Color.FromArgb(255, 59, 130, 246);
-            }
-            else if (tName == "emerald")
-            {
-                cTop = System.Drawing.Color.FromArgb(255, 7, 26, 21);
-                cBot = System.Drawing.Color.FromArgb(255, 5, 19, 16);
-                cBorder = System.Drawing.Color.FromArgb(255, 16, 185, 129);
-            }
-            else if (tName == "stealth-dark")
-            {
-                cTop = System.Drawing.Color.FromArgb(255, 14, 14, 18);
-                cBot = System.Drawing.Color.FromArgb(255, 8, 8, 11);
-                cBorder = System.Drawing.Color.FromArgb(255, 63, 63, 70);
-            }
-            else
-            {
-                // cyber-neon default dark
-                cTop = System.Drawing.Color.FromArgb(255, 15, 23, 42);
-                cBot = System.Drawing.Color.FromArgb(255, 10, 16, 32);
-                cBorder = System.Drawing.Color.FromArgb(255, 56, 189, 248);
-            }
-            if (simTrayBgEnabled && !isAppBarDock)
-            {
-                cTop = System.Drawing.Color.FromArgb(255, 18, 18, 22);
-                cBot = System.Drawing.Color.FromArgb(255, 18, 18, 22);
-                cBorder = System.Drawing.Color.FromArgb(255, 55, 58, 66);
-            }
+            cTop = System.Drawing.Color.FromArgb(255, 248, 250, 252);
+            cBot = System.Drawing.Color.FromArgb(255, 238, 244, 250);
+            cBorder = System.Drawing.Color.FromArgb(255, 190, 203, 219);
+        }
+        else if (tName == "sapphire")
+        {
+            cTop = System.Drawing.Color.FromArgb(255, 11, 21, 43);
+            cBot = System.Drawing.Color.FromArgb(255, 8, 15, 34);
+            cBorder = System.Drawing.Color.FromArgb(255, 59, 130, 246);
+        }
+        else if (tName == "emerald")
+        {
+            cTop = System.Drawing.Color.FromArgb(255, 7, 26, 21);
+            cBot = System.Drawing.Color.FromArgb(255, 5, 19, 16);
+            cBorder = System.Drawing.Color.FromArgb(255, 16, 185, 129);
+        }
+        else if (tName == "stealth-dark")
+        {
+            cTop = System.Drawing.Color.FromArgb(255, 14, 14, 18);
+            cBot = System.Drawing.Color.FromArgb(255, 8, 8, 11);
+            cBorder = System.Drawing.Color.FromArgb(255, 63, 63, 70);
+        }
+        else
+        {
+            cTop = System.Drawing.Color.FromArgb(255, 15, 23, 42);
+            cBot = System.Drawing.Color.FromArgb(255, 10, 16, 32);
+            cBorder = System.Drawing.Color.FromArgb(255, 56, 189, 248);
+        }
 
+        if (simTrayBgEnabled && !isDesktopCard)
+        {
+            cTop = System.Drawing.Color.FromArgb(255, 18, 18, 22);
+            cBot = System.Drawing.Color.FromArgb(255, 18, 18, 22);
+            cBorder = System.Drawing.Color.FromArgb(255, 55, 58, 66);
             g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
             using (var grad = new System.Drawing.Drawing2D.LinearGradientBrush(
                 new System.Drawing.Rectangle(0, 0, Math.Max(1, w), Math.Max(1, h)), cTop, cBot, 90f))
@@ -4000,10 +4396,13 @@ class FullscreenWatcher
         }
 
         g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-        g.FillRectangle(stripClearBrush, 0, 0, w, h);
+        using (var clearCorner = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(0, 0, 0, 0)))
+        {
+            g.FillRectangle(clearCorner, 0, 0, w, h);
+        }
         g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
 
-        float r = (float)Math.Max(8.0, 12.0 * scale);
+        float r = (float)Math.Max(10.0, 14.0 * scale);
         float bw = w - 2.0f;
         float bh = h - 2.0f;
         if (bw <= 4f || bh <= 4f) return;
@@ -4016,22 +4415,16 @@ class FullscreenWatcher
             path.AddArc(1.0f, 1.0f + bh - d, d, d, 90f, 90f);
             path.CloseFigure();
 
-            System.Drawing.Color bgCol = stripLightTheme
-                ? System.Drawing.Color.FromArgb(245, 248, 250, 252)
-                : System.Drawing.Color.FromArgb(245, 15, 23, 42);
-            System.Drawing.Color borderCol = stripLightTheme
-                ? System.Drawing.Color.FromArgb(200, 148, 163, 184)
-                : System.Drawing.Color.FromArgb(180, 56, 189, 248);
-
-            using (var cardBrush = new System.Drawing.SolidBrush(bgCol))
-            using (var borderPen = new System.Drawing.Pen(borderCol, (float)Math.Max(1.0, 1.2 * scale)))
+            var prevSmooth = g.SmoothingMode;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var grad = new System.Drawing.Drawing2D.LinearGradientBrush(
+                new System.Drawing.Rectangle(0, 0, Math.Max(1, w), Math.Max(1, h)), cTop, cBot, 90f))
+            using (var borderPen = new System.Drawing.Pen(cBorder, 1.0f))
             {
-                var prevSmooth = g.SmoothingMode;
-                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                g.FillPath(cardBrush, path);
+                g.FillPath(grad, path);
                 g.DrawPath(borderPen, path);
-                g.SmoothingMode = prevSmooth;
             }
+            g.SmoothingMode = prevSmooth;
         }
     }
 
@@ -4053,7 +4446,7 @@ class FullscreenWatcher
         string curCpuSig = stripCpuVal.ToString() + "|" + (shortLbl ? 1 : 0);
         string curGpuSig = stripGpuVal.ToString() + "|" + stripGpuTempVal.ToString() + "|" + (shortLbl ? 1 : 0);
         string curRamSig = stripRamVal.ToString() + "|" + (shortLbl ? 1 : 0);
-        string curNetSig = (stripRxStr ?? "") + "|" + (stripTxStr ?? "") + "|" + stripCompactTier + "|" + ((int)Math.Round(stripNetAnimT * 100.0f)).ToString();
+        string curNetSig = FormatIStatNetRate(stripNetRxBps, stripRxStr) + "|" + FormatIStatNetRate(stripNetTxBps, stripTxStr) + "|" + stripCompactTier + "|" + ((int)Math.Round(stripNetAnimT * 100.0f)).ToString() + "|" + stripNetSampleGen.ToString();
         string curWthSig = (stripWeatherIconKind ?? "") + "|" + (stripWeatherCondStr ?? "") + "|" + (stripTempStr ?? "");
         string curDiskSig = (stripDiskMount ?? "C:") + "|" + (stripDiskOk ? 1 : 0) + "|" + stripDiskUsedGB + "|" + stripDiskTotGB + "|" +
             FormatDiskCompactRate(Interlocked.Read(ref stripDiskReadBps)) + "|" + FormatDiskCompactRate(Interlocked.Read(ref stripDiskWriteBps)) + "|" + stripCompactTier;
@@ -4113,7 +4506,17 @@ class FullscreenWatcher
                 g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
             }
 
-            if (stripIsNarrowTrayMode)
+            if (stripIsDesktopCardMode)
+            {
+                DrawDesktopCardSlot(g, slot, slotIdx, vScale);
+                if (slot.Kind == "cpu") prevCpuSig = curCpuSig;
+                else if (slot.Kind == "gpu") prevGpuSig = curGpuSig;
+                else if (slot.Kind == "ram") prevRamSig = curRamSig;
+                else if (slot.Kind == "net") prevNetSig = curNetSig;
+                else if (slot.Kind == "weather") prevWeatherSig = curWthSig;
+                else if (slot.Kind == "disk") prevDiskSig = curDiskSig;
+            }
+            else if (stripIsNarrowTrayMode)
             {
                 DrawNarrowVerticalSlot(g, slot, slotIdx, vScale);
                 if (slot.Kind == "cpu") prevCpuSig = curCpuSig;
@@ -4217,35 +4620,49 @@ class FullscreenWatcher
         bool usePopup = isDesktop || hasTestEdge;
         bool wantCardBg = isDesktop || (hasTestEdge && (detectedEdge == "left" || detectedEdge == "right" || detectedEdge == "top"));
         bool wantNarrowTray = stripIsNarrowTrayMode;
+        bool wantDesktopCard = isDesktop;
         stripPaintCardBg = wantCardBg;
 
         bool needRecreate = (stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd) || stripIsPopupMode != usePopup || (!usePopup && stripTrayHwnd != hTray));
-        if (!isDesktop && appBarRegistered) UnregisterAppBar();
+        if (appBarRegistered) UnregisterAppBar();
+        SyncSlideHoverTimer(isDesktop);
         if (needRecreate)
         {
             DestroyStripWindowOnly();
             stripPaintCardBg = wantCardBg;
             stripIsNarrowTrayMode = wantNarrowTray;
+            stripIsDesktopCardMode = wantDesktopCard;
+            SyncSlideHoverTimer(isDesktop);
             IntPtr hInst = GetModuleHandleW(null);
             uint exStyle = usePopup ? (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST) : WS_EX_LAYERED;
+            bool startVisible = isDesktop ? (testSlideOpen && !stripFullscreen) : !stripFullscreen;
             uint style = usePopup
-                ? (WS_POPUP | (stripFullscreen ? 0u : WS_VISIBLE))
-                : (WS_CHILD | WS_CLIPSIBLINGS | (stripFullscreen ? 0u : WS_VISIBLE));
+                ? (WS_POPUP | (startVisible ? WS_VISIBLE : 0u))
+                : (WS_CHILD | WS_CLIPSIBLINGS | (startVisible ? WS_VISIBLE : 0u));
             IntPtr hParent = usePopup ? IntPtr.Zero : hTray;
             stripHwnd = CreateWindowExW(exStyle, "PulseDockStrip", "", style, x, y, w, h, hParent, IntPtr.Zero, hInst, IntPtr.Zero);
             if (stripHwnd != IntPtr.Zero)
             {
                 stripTrayHwnd = usePopup ? IntPtr.Zero : hTray;
                 stripIsPopupMode = usePopup;
-                if (isDesktop && !stripFullscreen)
+                if (isDesktop && testSlideOpen && !stripFullscreen)
                 {
-                    RegisterOrSyncAppBar(stripHwnd, stripPositionMode, ref x, ref y, ref w, ref h);
+                    slideState = SLIDE_SHOWN;
+                    slideCurX = slideShownX;
+                    x = slideShownX;
                 }
                 lastStripX = x; lastStripY = y; lastStripW = w; lastStripH = h;
-                if (!stripFullscreen)
+                if (startVisible)
                 {
                     SetWindowPos(stripHwnd, usePopup ? HWND_TOPMOST : IntPtr.Zero, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
                     RenderStripAndPresent(true, x, y, w, h);
+                }
+                else if (isDesktop)
+                {
+                    slideState = SLIDE_HIDDEN;
+                    slideCurX = slideHiddenX;
+                    RenderStripAndPresent(true, slideHiddenX, y, w, h);
+                    ShowWindow(stripHwnd, SW_HIDE);
                 }
                 int twoLineH = stripFontLabel.Height + Math.Max(0, (int)Math.Round(1.0 * stripCurrentScale)) + stripFontVal.Height;
                 StripLog(string.Format("STRIP_{0}:{1}|hwnd=0x{2:X}|tray=0x{3:X}|rect={4},{5},{6},{7}|notifyL={8}|gap={9}|vis={10}|layered=ulw|tier={11}|light={12}|theme={13}|twoLineH={14}/{7}|slots={15}|mW={16}|wcW={17}|maxW={18}|edge={19}",
@@ -4266,7 +4683,7 @@ class FullscreenWatcher
                     stripLastWorstW,
                     stripLastMaxW,
                     detectedEdge));
-                EmitStripScreenBounds();
+                if (!isDesktop || slideState != SLIDE_HIDDEN) EmitStripScreenBounds();
 
                 if (!usePopup && hTray != IntPtr.Zero)
                 {
@@ -4288,7 +4705,7 @@ class FullscreenWatcher
                     }
                     StripLog("STRIP_SIBLINGS:" + sibSb.ToString());
                 }
-                if (reason == "create") DumpStripBmpIfEnabled(w, "ready");
+                if (reason == "create" && startVisible) DumpStripBmpIfEnabled(w, "ready");
             }
             else
             {
@@ -4299,10 +4716,32 @@ class FullscreenWatcher
             return;
         }
 
-        if (isDesktop && !stripFullscreen)
+        if (isDesktop)
         {
-            RegisterOrSyncAppBar(stripHwnd, stripPositionMode, ref x, ref y, ref w, ref h);
+            if (slideAnimTimerRunning) return;
+            bool sizeOrYChanged = (y != lastStripY) || (w != lastStripW) || (h != lastStripH);
+            bool xChangedWhileShown = (slideState == SLIDE_SHOWN && x != lastStripX);
+            if (sizeOrYChanged || xChangedWhileShown)
+            {
+                lastStripX = x; lastStripY = y; lastStripW = w; lastStripH = h;
+                if (slideState == SLIDE_SHOWN && !stripFullscreen)
+                {
+                    SetWindowPos(stripHwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+                    RenderStripAndPresent(true, x, y, w, h);
+                    EmitStripScreenBounds();
+                }
+                else
+                {
+                    RenderStripAndPresent(true, x, y, w, h);
+                }
+            }
+            else if (slideState == SLIDE_SHOWN && !stripFullscreen)
+            {
+                RenderStripAndPresent(false, lastStripX, lastStripY, lastStripW, lastStripH);
+            }
+            return;
         }
+
         bool moved = (x != lastStripX) || (y != lastStripY) || (w != lastStripW) || (h != lastStripH);
         IntPtr topChild = (!usePopup && hTray != IntPtr.Zero) ? GetTopWindow(hTray) : IntPtr.Zero;
         bool occludedChild = !usePopup && !stripFullscreen && topChild != stripHwnd;
@@ -4342,6 +4781,84 @@ class FullscreenWatcher
             {
                 RenderStripAndPresent(true, lastStripX, lastStripY, lastStripW, lastStripH);
             }
+        }
+    }
+
+    static void SyncSlideHoverTimer(bool isDesktop)
+    {
+        if (stripHostHwnd == IntPtr.Zero) return;
+        bool want = isDesktop && stripEnabled;
+        if (want && !slideHoverTimerRunning)
+        {
+            SetTimer(stripHostHwnd, TIMER_SLIDE_HOVER, 40, IntPtr.Zero);
+            slideHoverTimerRunning = true;
+        }
+        else if (!want && slideHoverTimerRunning)
+        {
+            KillTimer(stripHostHwnd, TIMER_SLIDE_HOVER);
+            slideHoverTimerRunning = false;
+            if (slideAnimTimerRunning)
+            {
+                KillTimer(stripHostHwnd, TIMER_SLIDE_ANIM);
+                slideAnimTimerRunning = false;
+            }
+        }
+    }
+
+    static void StartSlideIn(string tag)
+    {
+        if (!stripEnabled || !IsDesktopVerticalMode() || stripFullscreen || stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd)) return;
+        slideStartX = (slideState == SLIDE_HIDDEN) ? slideHiddenX : slideCurX;
+        slideTargetX = slideShownX;
+        slideCurX = slideStartX;
+        slideState = SLIDE_ANIM_IN;
+        slideAnimStartUtc = DateTime.UtcNow;
+        slideLeaveStartUtc = DateTime.MinValue;
+        SetWindowPos(stripHwnd, HWND_TOPMOST, slideCurX, slideY, lastStripW, lastStripH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        RenderStripAndPresent(true, slideCurX, slideY, lastStripW, lastStripH);
+        if (stripHostHwnd != IntPtr.Zero && !slideAnimTimerRunning)
+        {
+            SetTimer(stripHostHwnd, TIMER_SLIDE_ANIM, 16, IntPtr.Zero);
+            slideAnimTimerRunning = true;
+        }
+        StripLog("SLIDE_IN:start|" + tag);
+    }
+
+    static void StartSlideOut(string tag)
+    {
+        if (stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd))
+        {
+            slideState = SLIDE_HIDDEN;
+            return;
+        }
+        slideStartX = slideCurX;
+        slideTargetX = slideHiddenX;
+        slideState = SLIDE_ANIM_OUT;
+        slideAnimStartUtc = DateTime.UtcNow;
+        slideEdgeDwellStartUtc = DateTime.MinValue;
+        if (stripHostHwnd != IntPtr.Zero && !slideAnimTimerRunning)
+        {
+            SetTimer(stripHostHwnd, TIMER_SLIDE_ANIM, 16, IntPtr.Zero);
+            slideAnimTimerRunning = true;
+        }
+        StripLog("SLIDE_OUT:start|" + tag);
+    }
+
+    static void HideSlideImmediately()
+    {
+        if (stripHostHwnd != IntPtr.Zero && slideAnimTimerRunning)
+        {
+            KillTimer(stripHostHwnd, TIMER_SLIDE_ANIM);
+            slideAnimTimerRunning = false;
+        }
+        slideEdgeDwellStartUtc = DateTime.MinValue;
+        slideLeaveStartUtc = DateTime.MinValue;
+        slidePeekUntilUtc = DateTime.MinValue;
+        slideState = SLIDE_HIDDEN;
+        slideCurX = slideHiddenX;
+        if (stripHwnd != IntPtr.Zero && IsWindow(stripHwnd))
+        {
+            ShowWindow(stripHwnd, SW_HIDE);
         }
     }
 
@@ -4391,8 +4908,6 @@ class FullscreenWatcher
         catch { }
     }
 
-    static bool appBarHandlingCallback = false;
-
     static IntPtr StripChildWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         switch (msg)
@@ -4402,29 +4917,7 @@ class FullscreenWatcher
             case WM_MOUSEACTIVATE:
                 return new IntPtr(MA_NOACTIVATE);
             case WM_APP_APPBAR_CB:
-            {
-                int nCode = wParam.ToInt32();
-                if (nCode == ABN_POSCHANGED && !appBarHandlingCallback && stripEnabled && IsDesktopVerticalMode() && !stripFullscreen)
-                {
-                    appBarHandlingCallback = true;
-                    try { CreateOrSyncStrip("appbar_cb"); }
-                    finally { appBarHandlingCallback = false; }
-                }
                 return IntPtr.Zero;
-            }
-            case WM_WINDOWPOSCHANGED:
-                if (appBarRegistered && hWnd == appBarRegisteredHwnd)
-                {
-                    try
-                    {
-                        APPBARDATA abd = new APPBARDATA();
-                        abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
-                        abd.hWnd = hWnd;
-                        SHAppBarMessage(ABM_WINDOWPOSCHANGED, ref abd);
-                    }
-                    catch { }
-                }
-                break;
             case WM_DESTROY:
                 if (hWnd == appBarRegisteredHwnd)
                 {
@@ -4467,6 +4960,14 @@ class FullscreenWatcher
                 SetTimer(hWnd, TIMER_TRAY_CHECK, 200, IntPtr.Zero);
                 CreateOrSyncStrip("create");
                 return IntPtr.Zero;
+            case WM_APP_SLIDE_PEEK:
+                if (stripEnabled && IsDesktopVerticalMode() && !stripFullscreen)
+                {
+                    slidePeekUntilUtc = DateTime.UtcNow.AddMilliseconds(1600);
+                    CreateOrSyncStrip("mode_switch");
+                    StartSlideIn("mode_switch");
+                }
+                return IntPtr.Zero;
             case WM_APP_STRIP_OFF:
                 KillTimer(hWnd, TIMER_TRAY_CHECK);
                 if (stripNetAnimRunning)
@@ -4484,7 +4985,10 @@ class FullscreenWatcher
                     CreateOrSyncStrip(stripLayoutDirty ? "modules" : "metrics");
                     if (stripHwnd != IntPtr.Zero && IsWindow(stripHwnd) && !stripFullscreen && (lastStripW == prevW && lastStripX == prevX))
                     {
-                        RenderStripAndPresent(false, lastStripX, lastStripY, lastStripW, lastStripH);
+                        if (!IsDesktopVerticalMode() || slideState == SLIDE_SHOWN)
+                        {
+                            RenderStripAndPresent(false, lastStripX, lastStripY, lastStripW, lastStripH);
+                        }
                     }
                 }
                 if (stripPendingNetActive != stripNetActiveTarget)
@@ -4501,18 +5005,19 @@ class FullscreenWatcher
                 {
                     if (wParam != IntPtr.Zero)
                     {
-                        UnregisterAppBar();
+                        HideSlideImmediately();
                         ShowWindow(stripHwnd, SW_HIDE);
                     }
                     else if (stripEnabled)
                     {
-                        ShowWindow(stripHwnd, SW_SHOWNOACTIVATE);
                         if (IsDesktopVerticalMode())
                         {
                             CreateOrSyncStrip("fs_exit");
+                            if (testSlideOpen) StartSlideIn("test_hook");
                         }
                         else
                         {
+                            ShowWindow(stripHwnd, SW_SHOWNOACTIVATE);
                             SetWindowPos(stripHwnd, stripIsPopupMode ? HWND_TOPMOST : IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                             RenderStripAndPresent(true, lastStripX, lastStripY, lastStripW, lastStripH);
                         }
@@ -4520,6 +5025,135 @@ class FullscreenWatcher
                 }
                 return IntPtr.Zero;
             case WM_TIMER:
+                if (wParam == TIMER_SLIDE_ANIM)
+                {
+                    if (!stripEnabled || !IsDesktopVerticalMode() || stripFullscreen || stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd))
+                    {
+                        KillTimer(hWnd, TIMER_SLIDE_ANIM);
+                        slideAnimTimerRunning = false;
+                        return IntPtr.Zero;
+                    }
+                    double elapsedMs = (DateTime.UtcNow - slideAnimStartUtc).TotalMilliseconds;
+                    float u = (elapsedMs >= 200.0) ? 1.0f : (float)Math.Max(0.0, elapsedMs / 200.0);
+                    float inv = 1.0f - u;
+                    float eased = 1.0f - inv * inv * inv; // 60fps Cubic Ease-Out
+                    slideCurX = (int)Math.Round(slideStartX + (slideTargetX - slideStartX) * eased);
+                    SetWindowPos(stripHwnd, HWND_TOPMOST, slideCurX, slideY, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
+                    if (u >= 1.0f)
+                    {
+                        KillTimer(hWnd, TIMER_SLIDE_ANIM);
+                        slideAnimTimerRunning = false;
+                        slideCurX = slideTargetX;
+                        SetWindowPos(stripHwnd, HWND_TOPMOST, slideCurX, slideY, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
+                        lastStripX = slideCurX;
+                        if (slideState == SLIDE_ANIM_IN)
+                        {
+                            slideState = SLIDE_SHOWN;
+                            EmitStripScreenBounds();
+                            StripLog(string.Format("SLIDE_IN:done|rect={0},{1},{2},{3}", slideCurX, slideY, lastStripW, lastStripH));
+                            DumpStripBmpIfEnabled(lastStripW, "slide_in");
+                        }
+                        else
+                        {
+                            slideState = SLIDE_HIDDEN;
+                            ShowWindow(stripHwnd, SW_HIDE);
+                            StripLog("SLIDE_OUT:done");
+                        }
+                    }
+                    return IntPtr.Zero;
+                }
+                if (wParam == TIMER_SLIDE_HOVER)
+                {
+                    if (!stripEnabled || !IsDesktopVerticalMode())
+                    {
+                        SyncSlideHoverTimer(false);
+                        return IntPtr.Zero;
+                    }
+                    if (stripFullscreen)
+                    {
+                        if (slideState != SLIDE_HIDDEN) HideSlideImmediately();
+                        return IntPtr.Zero;
+                    }
+                    POINT curPt;
+                    if (!GetCursorPos(out curPt)) return IntPtr.Zero;
+                    DateTime nowUtc = DateTime.UtcNow;
+
+                    int monH = Math.Max(1, slideMonitorRc.Bottom - slideMonitorRc.Top);
+                    int safeTop = slideMonitorRc.Top + (int)Math.Round(monH * 0.20);
+                    int safeBot = slideMonitorRc.Bottom - (int)Math.Round(monH * 0.20);
+                    bool inBandY = (curPt.Y >= safeTop && curPt.Y <= safeBot);
+                    bool isLeftSide = string.Equals(stripPositionMode, "desktop-left", StringComparison.OrdinalIgnoreCase);
+                    bool inEdgeX = isLeftSide
+                        ? (curPt.X >= slideMonitorRc.Left && curPt.X <= slideMonitorRc.Left + 3)
+                        : (curPt.X >= slideMonitorRc.Right - 4 && curPt.X <= slideMonitorRc.Right);
+                    bool inTriggerZone = inBandY && inEdgeX;
+
+                    bool onWidget = (slideState != SLIDE_HIDDEN) &&
+                                    (curPt.X >= slideCurX - 2 && curPt.X <= slideCurX + lastStripW + 2 &&
+                                     curPt.Y >= slideY - 2 && curPt.Y <= slideY + lastStripH + 2);
+                    bool onPopup = false;
+                    if (stripPopupOpen)
+                    {
+                        long dh = Interlocked.Read(ref dockHwndValue);
+                        if (dh != 0)
+                        {
+                            RECT pr;
+                            if (GetWindowRect(new IntPtr(dh), out pr))
+                            {
+                                if (curPt.X >= pr.Left - 4 && curPt.X <= pr.Right + 4 && curPt.Y >= pr.Top - 4 && curPt.Y <= pr.Bottom + 4)
+                                    onPopup = true;
+                            }
+                        }
+                    }
+                    bool popupGrace = stripPopupOpen && (nowUtc - lastPopupOpenUtc).TotalMilliseconds < 650.0;
+                    bool peekActive = (slidePeekUntilUtc != DateTime.MinValue && nowUtc < slidePeekUntilUtc);
+                    bool holdingOpen = testSlideOpen || onWidget || onPopup || popupGrace || inTriggerZone || peekActive;
+
+                    if (slideState == SLIDE_HIDDEN)
+                    {
+                        if (testSlideOpen)
+                        {
+                            StartSlideIn("test_hook");
+                        }
+                        else if (inTriggerZone)
+                        {
+                            if (slideEdgeDwellStartUtc == DateTime.MinValue) slideEdgeDwellStartUtc = nowUtc;
+                            else if ((nowUtc - slideEdgeDwellStartUtc).TotalMilliseconds >= 120.0)
+                            {
+                                slideEdgeDwellStartUtc = DateTime.MinValue;
+                                StartSlideIn("hover");
+                            }
+                        }
+                        else
+                        {
+                            slideEdgeDwellStartUtc = DateTime.MinValue;
+                        }
+                    }
+                    else if (slideState == SLIDE_ANIM_OUT)
+                    {
+                        if (inTriggerZone || onWidget || onPopup)
+                        {
+                            StartSlideIn("reenter");
+                        }
+                    }
+                    else if (slideState == SLIDE_SHOWN)
+                    {
+                        if (holdingOpen)
+                        {
+                            slideLeaveStartUtc = DateTime.MinValue;
+                        }
+                        else
+                        {
+                            if (slideLeaveStartUtc == DateTime.MinValue) slideLeaveStartUtc = nowUtc;
+                            else if ((nowUtc - slideLeaveStartUtc).TotalMilliseconds >= 350.0)
+                            {
+                                slideLeaveStartUtc = DateTime.MinValue;
+                                StartSlideOut("leave");
+                            }
+                        }
+                    }
+                    return IntPtr.Zero;
+                }
                 if (wParam == TIMER_NET_ANIM)
                 {
                     if (!stripEnabled || stripFullscreen || stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd))
@@ -4899,13 +5533,25 @@ class FullscreenWatcher
                             PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
                         }
                     }
+                    else if (line.StartsWith("POPUP_OPEN:"))
+                    {
+                        stripPopupOpen = (line.Substring("POPUP_OPEN:".Length).Trim() == "1");
+                        if (stripPopupOpen) lastPopupOpenUtc = DateTime.UtcNow;
+                    }
                     else if (line.StartsWith("STRIP_POS:"))
                     {
                         string normPos = NormalizeStripPosMode(line.Substring("STRIP_POS:".Length));
                         if (!string.Equals(stripPositionMode, normPos, StringComparison.Ordinal))
                         {
+                            bool wasDesktop = IsDesktopVerticalMode();
                             stripPositionMode = normPos;
                             stripLayoutDirty = true;
+                            bool nowDesktop = IsDesktopVerticalMode();
+                            if (nowDesktop && stripEnabled && stripHostHwnd != IntPtr.Zero && (stripHasStructuredData || !wasDesktop))
+                            {
+                                PostMessageW(stripHostHwnd, WM_APP_SLIDE_PEEK, IntPtr.Zero, IntPtr.Zero);
+                                continue;
+                            }
                         }
                         if (stripEnabled && stripHostHwnd != IntPtr.Zero)
                         {
@@ -4923,6 +5569,9 @@ class FullscreenWatcher
                         string[] kvPairs = payloadStr.Split('|');
                         bool nCpu = stripModCpu, nGpu = stripModGpu, nRam = stripModRam, nNet = stripModNet, nWeather = stripModWeather, nDisk = stripModDisk;
                         List<string> parsedOrder = null;
+                        long nRxBps = -1;
+                        long nTxBps = -1;
+                        bool switchedToDesktop = false;
                         foreach (string kv in kvPairs)
                         {
                             int eq = kv.IndexOf('=');
@@ -4945,6 +5594,8 @@ class FullscreenWatcher
                             else if (k == "ram") { stripRamVal = int.TryParse(v, out iv) ? iv : -1; }
                             else if (k == "rx") { stripRxStr = v; }
                             else if (k == "tx") { stripTxStr = v; }
+                            else if (k == "rxb") { long lv; if (long.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out lv)) nRxBps = lv; }
+                            else if (k == "txb") { long lv; if (long.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out lv)) nTxBps = lv; }
                             else if (k == "temp") { stripTempStr = v; }
                             else if (k == "wico") { stripWeatherIconKind = string.IsNullOrEmpty(v) ? "cloudy" : v; }
                             else if (k == "wcond") { stripWeatherCondStr = string.IsNullOrEmpty(v) ? "\uD750\uB9BC" : v; }
@@ -4956,6 +5607,7 @@ class FullscreenWatcher
                                 {
                                     stripPositionMode = normPos;
                                     stripLayoutDirty = true;
+                                    if (stripHasStructuredData && IsDesktopVerticalMode()) switchedToDesktop = true;
                                 }
                             }
                             else if (k == "size")
@@ -5024,6 +5676,10 @@ class FullscreenWatcher
                             stripLayoutDirty = true;
                         }
                         stripHasStructuredData = true;
+                        if (nRxBps >= 0 || nTxBps >= 0)
+                        {
+                            PushNetSample(Math.Max(0L, nRxBps), Math.Max(0L, nTxBps));
+                        }
                         if (!stripFirstDataLogged)
                         {
                             stripFirstDataLogged = true;
@@ -5031,7 +5687,14 @@ class FullscreenWatcher
                         }
                         if (stripEnabled && stripHostHwnd != IntPtr.Zero)
                         {
-                            PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
+                            if (switchedToDesktop)
+                            {
+                                PostMessageW(stripHostHwnd, WM_APP_SLIDE_PEEK, IntPtr.Zero, IntPtr.Zero);
+                            }
+                            else
+                            {
+                                PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
+                            }
                         }
                     }
                     else if (stripTestEnabled && line.StartsWith("STRIP_TEST_FREEZE:"))

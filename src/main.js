@@ -150,6 +150,7 @@ function setFlyoutState(open) {
   isFlyoutOpen = open;
   if (isFlyoutOpen) {
     lastFlyoutOpenedTime = Date.now();
+    sendWatcherCommand('POPUP_OPEN:1');
     sendWatcherCommand('PROCS_ON');
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     if (driveTypes.size > 0 && Date.now() - lastDiskRefresh >= 60000) {
@@ -157,6 +158,7 @@ function setFlyoutState(open) {
     }
   } else {
     lastFlyoutClosedTime = Date.now();
+    sendWatcherCommand('POPUP_OPEN:0');
     sendWatcherCommand('PROCS_OFF');
   }
   syncWatcherDiskState();
@@ -906,6 +908,7 @@ function startFullscreenWatcher() {
     }
     syncWatcherDiskState();
     sendWatcherCommand(isFlyoutOpen ? 'PROCS_ON' : 'PROCS_OFF');
+    sendWatcherCommand(isFlyoutOpen ? 'POPUP_OPEN:1' : 'POPUP_OPEN:0');
     if (!runKeyCleanedAtStartup && process.platform === 'win32') {
       runKeyCleanedAtStartup = true;
       sendWatcherCommand(`RUNKEY_CLEAN:${config.autoStart ? 'on' : 'off'}`);
@@ -998,7 +1001,7 @@ function startFullscreenWatcher() {
         } else if (line.startsWith('STRIP_RECREATED:') || line.startsWith('STRIP_RECOVERED')) {
           logDebug(line.trim());
           stripNoTraySince = 0;
-        } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_THEME:') || line.startsWith('STRIP_ORDER:') || line.startsWith('STRIP_GAP:') || line.startsWith('STRIP_TRACE:')) {
+        } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_THEME:') || line.startsWith('STRIP_ORDER:') || line.startsWith('STRIP_GAP:') || line.startsWith('STRIP_TRACE:') || line.startsWith('SLIDE_IN:') || line.startsWith('SLIDE_OUT:') || line.startsWith('APPBAR_')) {
           logDebug(line.trim());
         } else if (line.startsWith('FULLSCREEN_WHY:')) {
           logDebug(line.trim());
@@ -1635,7 +1638,7 @@ function sendStripMetrics() {
     : ((cachedGpu && typeof cachedGpu.temp === 'number') ? Math.round(cachedGpu.temp) : -1);
   const stripGpuTemp = (config.showTemperature === true && !isNaN(gpuTempEffective) && gpuTempEffective >= 0) ? gpuTempEffective : -1;
   const stripSize = config.stripSize === 'compact' ? 'compact' : 'normal';
-  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}`;
+  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|rxb=${Math.round(rxNum)}|txb=${Math.round(txNum)}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}`;
   if (diskModOn) {
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     const dc = diskCache.get(selMount);
