@@ -2923,8 +2923,8 @@ class FullscreenWatcher
             sg.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             stripNetArrowW = MeasureGdiPlusWidth(sg, stripFontNet, "\u2193 ");
             stripDiskRLabelW = MeasureGdiPlusWidth(sg, stripFontLabel, "R ");
-            stripDiskSepW = MeasureGdiPlusWidth(sg, stripFontLabel, " \u00B7 W ");
-            string[] maxSamples = new string[] { "999M", "888M", "000M", "8.8M", "999K", "999G", "999B" };
+            stripDiskSepW = MeasureGdiPlusWidth(sg, stripFontLabel, " W ");
+            string[] maxSamples = new string[] { "88M", "99K", "9.9M" };
             float maxValW = 0f;
             foreach (string ms in maxSamples)
             {
@@ -3108,9 +3108,9 @@ class FullscreenWatcher
         bool includeUpload = (tier < 4);
         bool includeWeather = (tier < 2);
         int textExtra = dynamic
-            ? Math.Max(1, (int)Math.Round(1.5 * scale))
-            : Math.Max(3, (int)Math.Round(3.0 * scale));
-        int quant = Math.Max(4, (int)Math.Round(4.0 * scale));
+            ? Math.Max(1, (int)Math.Round(1.0 * scale))
+            : Math.Max(2, (int)Math.Round(2.0 * scale));
+        int quant = Math.Max(2, (int)Math.Round(2.0 * scale));
 
         if (kind == "cpu" && stripModCpu)
         {
@@ -3133,16 +3133,13 @@ class FullscreenWatcher
             if (isTextOnly)
             {
                 float gw = MeasureGdiPlusWidth(mg, stripFontBigLabel, lbl + " ") + MeasureGdiPlusWidth(mg, stripFontBigVal, "100%");
-                if (gTemp >= 0) gw += (float)Math.Max(2.0, 3.0 * scale) + MeasureGdiPlusWidth(mg, stripFontBigLabel, sampleVal);
+                if (gTemp >= 0) gw += (float)Math.Max(2.0, 2.5 * scale) + MeasureGdiPlusWidth(mg, stripFontLabel, sampleVal);
                 rawWidth = RoundUpQuant((int)Math.Ceiling(gw) + textExtra, quant);
                 return true;
             }
+            string lblLine = (gTemp >= 0) ? (lbl + " " + sampleVal) : lbl;
             float valW = MeasureGdiPlusWidth(mg, stripFontVal, "100%");
-            if (gTemp >= 0)
-            {
-                valW += (float)Math.Max(2.0, 3.0 * scale) + MeasureGdiPlusWidth(mg, stripFontLabel, sampleVal);
-            }
-            int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), valW)) + textExtra;
+            int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lblLine), valW)) + textExtra;
             rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
             return true;
         }
@@ -3303,7 +3300,7 @@ class FullscreenWatcher
     {
         EnsureStripThemeResources(scale);
         double vScale = GetStripVisualScale(scale);
-        int gap = (tier >= 2) ? Math.Max(3, (int)Math.Round(5.0 * vScale)) : Math.Max(4, (int)Math.Round(8.0 * vScale));
+        int gap = (tier >= 2) ? Math.Max(2, (int)Math.Round(3.5 * vScale)) : Math.Max(3, (int)Math.Round(5.5 * vScale));
         DateTime nowUtc = DateTime.UtcNow;
 
         List<string> activeKinds = new List<string>();
@@ -4294,7 +4291,8 @@ class FullscreenWatcher
                 System.Drawing.SolidBrush tempBrush = stripBrushLabel;
                 if (tempC >= 85) tempBrush = stripBrushCritRed;
                 else if (tempC >= 75) tempBrush = stripBrushWarnOrange;
-                g.DrawString(tempTxt, stripFontBigLabel, tempBrush, vx + vw + (float)Math.Max(2.0, 3.0 * scale), lblY, stripFmt);
+                float tY = slotY + (slotH - stripFontLabel.Height) / 2.0f + 1.0f;
+                g.DrawString(tempTxt, stripFontLabel, tempBrush, vx + vw + (float)Math.Max(2.0, 2.5 * scale), tY, stripFmt);
             }
             return;
         }
@@ -4324,21 +4322,18 @@ class FullscreenWatcher
         float topY = slotY + (slotH - (line1H + gapY + line2H)) / 2.0f;
 
         g.DrawString(label, stripFontLabel, stripBrushLabel, textX, topY, stripFmt);
-
-        float line2Y = topY + line1H + gapY;
-        g.DrawString(valStr, stripFontVal, valBrush, textX, line2Y, stripFmt);
-
         if (tempC >= 0)
         {
-            float valW = MeasureGdiPlusWidth(g, stripFontVal, valStr);
-            float tempX = textX + valW + (float)Math.Max(2.0, 3.0 * scale);
-            float tempY = line2Y + Math.Max(0f, (line2H - stripFontLabel.Height) * 0.65f);
+            float lblW = MeasureGdiPlusWidth(g, stripFontLabel, label + " ");
             string tempTxt = tempC.ToString(CultureInfo.InvariantCulture) + "\u00B0C";
             System.Drawing.SolidBrush tempBrush = stripBrushLabel;
             if (tempC >= 85) tempBrush = stripBrushCritRed;
             else if (tempC >= 75) tempBrush = stripBrushWarnOrange;
-            g.DrawString(tempTxt, stripFontLabel, tempBrush, tempX, tempY, stripFmt);
+            g.DrawString(tempTxt, stripFontLabel, tempBrush, textX + lblW, topY, stripFmt);
         }
+
+        float line2Y = topY + line1H + gapY;
+        g.DrawString(valStr, stripFontVal, valBrush, textX, line2Y, stripFmt);
     }
 
     static string FormatIStatNetRate(long bps, string fallbackStr)

@@ -1238,7 +1238,7 @@ if (window.api) {
       cardGpuSub.textContent = vramInfo;
     }
     if (cardGpuTempBadge) {
-      if (showTemperatureEnabled && typeof data.gpu.temp === 'number' && data.gpu.temp >= 0) {
+      if (typeof data.gpu.temp === 'number' && data.gpu.temp >= 0) {
         const gt = Math.round(data.gpu.temp);
         const hasFan = (typeof data.gpu.fan === 'number' && data.gpu.fan >= 0);
         const gf = hasFan ? Math.round(data.gpu.fan) : -1;
