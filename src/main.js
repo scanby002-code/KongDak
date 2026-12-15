@@ -1015,6 +1015,26 @@ function startFullscreenWatcher() {
             }
             setFlyoutState(!isFlyoutOpen, 'strip');
           }
+        } else if (line.startsWith('STRIP_RCLICK:')) {
+          const parts = line.substring(13).trim().split('|');
+          const dipX = parseInt(parts[0], 10);
+          const dipY = parseInt(parts[1], 10);
+          logDebug(`STRIP_RCLICK received: ${dipX},${dipY}`);
+          if (typeof updateTrayContextMenu === 'function') {
+            try {
+              const menu = updateTrayContextMenu();
+              if (menu && typeof menu.popup === 'function') {
+                const pt = (Number.isFinite(dipX) && Number.isFinite(dipY) && (dipX > 0 || dipY > 0))
+                  ? { x: dipX, y: dipY }
+                  : ((screen.getCursorScreenPoint && screen.getCursorScreenPoint()) || undefined);
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                  menu.popup({ window: mainWindow, ...(pt ? { x: pt.x, y: pt.y } : {}) });
+                } else {
+                  menu.popup(pt ? { x: pt.x, y: pt.y } : {});
+                }
+              }
+            } catch (_) {}
+          }
         } else if (line.startsWith('TRAY_EDGE:')) {
           const edge = line.substring(10).trim().toLowerCase();
           if (['top', 'bottom', 'left', 'right'].includes(edge)) {
@@ -1655,7 +1675,7 @@ function createTray() {
       const isEn = config.lang === 'en';
       const contextMenu = Menu.buildFromTemplate([
         {
-          label: 'KongDak v1.0',
+          label: `KongDak v${app.getVersion()}`,
           enabled: false
         },
         { type: 'separator' },
@@ -1772,6 +1792,7 @@ function createTray() {
         }
       ]);
       tray.setContextMenu(contextMenu);
+      return contextMenu;
     };
 
     updateTrayContextMenu = updateContextMenu;
@@ -2004,6 +2025,22 @@ ipcMain.on('set-bg-mode', (event, mode) => {
       sendStripMetrics();
     }
   }
+});
+
+let lastManualWeatherMs = 0;
+ipcMain.on('refresh-weather', () => {
+  const now = Date.now();
+  if (now - lastManualWeatherMs < 1000) return;
+  lastManualWeatherMs = now;
+  try { fetchWeather(); } catch (_) {}
+});
+
+let lastManualPingMs = 0;
+ipcMain.on('refresh-ping', () => {
+  const now = Date.now();
+  if (now - lastManualPingMs < 1000) return;
+  lastManualPingMs = now;
+  try { measureLatency(); } catch (_) {}
 });
 
 ipcMain.on('set-side-pinned', (event, pinned) => {

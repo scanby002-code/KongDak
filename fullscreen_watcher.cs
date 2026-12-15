@@ -2238,6 +2238,7 @@ class FullscreenWatcher
     const uint WM_MOUSEMOVE = 0x0200;
     const uint WM_LBUTTONDOWN = 0x0201;
     const uint WM_LBUTTONUP = 0x0202;
+    const uint WM_RBUTTONUP = 0x0205;
     const uint WM_CAPTURECHANGED = 0x0215;
     const int MA_NOACTIVATE = 3;
     const uint WM_APP_STRIP_ON = 0x8001;
@@ -6100,6 +6101,26 @@ class FullscreenWatcher
                     try { AllowSetForegroundWindow(parentPid); } catch { }
                 }
                 StripLog("STRIP_CLICK");
+                return IntPtr.Zero;
+            }
+            case WM_RBUTTONUP:
+            {
+                if (parentPid > 0)
+                {
+                    try { AllowSetForegroundWindow(parentPid); } catch { }
+                }
+                POINT pt;
+                if (GetCursorPos(out pt))
+                {
+                    double dpiScale = GetPrimaryDpiScale();
+                    int dipX = (int)Math.Round(pt.X / dpiScale);
+                    int dipY = (int)Math.Round(pt.Y / dpiScale);
+                    WriteStdoutLine(string.Format(CultureInfo.InvariantCulture, "STRIP_RCLICK:{0}|{1}", dipX, dipY));
+                }
+                else
+                {
+                    WriteStdoutLine("STRIP_RCLICK:0|0");
+                }
                 return IntPtr.Zero;
             }
         }

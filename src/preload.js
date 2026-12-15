@@ -55,6 +55,8 @@ contextBridge.exposeInMainWorld('api', {
   addDrive: (drive) => ipcRenderer.send('add-drive', drive),
   removeDrive: (drive) => ipcRenderer.send('remove-drive', drive),
   refreshDriveList: () => ipcRenderer.send('refresh-drive-list'),
+  refreshWeather: () => ipcRenderer.send('refresh-weather'),
+  refreshPing: () => ipcRenderer.send('refresh-ping'),
   requestBrowserTabs: () => ipcRenderer.send('request-browser-tabs'),
   setLang: (lang) => ipcRenderer.send('set-lang', lang),
   setModalOpen: (isOpen) => ipcRenderer.send('set-modal-open', isOpen),

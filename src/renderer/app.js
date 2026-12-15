@@ -224,6 +224,59 @@ if (cardGpu) {
   });
 }
 
+function sortAndFlashTopProcesses(col) {
+  currentSortCol = col;
+  currentSortDir = 'desc';
+  updateSortHeaders();
+  if (displayedProcesses.length > 0) {
+    sortProcessArray(displayedProcesses, currentSortCol, currentSortDir);
+    renderProcessListTable();
+  }
+  const procCard = document.querySelector('.process-card') || document.querySelector('.table-container');
+  if (procCard) {
+    procCard.classList.remove('proc-table-flash');
+    void procCard.offsetWidth;
+    procCard.classList.add('proc-table-flash');
+  }
+}
+
+const cardCpu = document.getElementById('card-cpu');
+if (cardCpu) {
+  cardCpu.addEventListener('click', () => sortAndFlashTopProcesses('cpu'));
+}
+
+const cardMemory = document.getElementById('card-memory');
+if (cardMemory) {
+  cardMemory.addEventListener('click', () => sortAndFlashTopProcesses('mem'));
+}
+
+let lastWeatherClickMs = 0;
+const cardWeather = document.getElementById('card-weather');
+if (cardWeather) {
+  cardWeather.addEventListener('click', () => {
+    const now = Date.now();
+    if (now - lastWeatherClickMs < 1000) return;
+    lastWeatherClickMs = now;
+    if (window.api && window.api.refreshWeather) {
+      window.api.refreshWeather();
+    }
+  });
+}
+
+let lastPingClickMs = 0;
+const cardPing = document.getElementById('card-ping');
+if (cardPing) {
+  cardPing.addEventListener('click', (e) => {
+    if (e.target.closest('#card-net-ip')) return;
+    const now = Date.now();
+    if (now - lastPingClickMs < 1000) return;
+    lastPingClickMs = now;
+    if (window.api && window.api.refreshPing) {
+      window.api.refreshPing();
+    }
+  });
+}
+
 const cardPingVal = document.getElementById('card-ping-val');
 const cardPingDesc = document.getElementById('card-ping-desc');
 const pingDot = document.getElementById('ping-dot');

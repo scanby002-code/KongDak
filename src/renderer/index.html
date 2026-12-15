@@ -314,7 +314,7 @@
 
       <!-- Real-time Sparkline History Graphs (CPU, RAM, Network) -->
       <div class="chart-section">
-        <div class="chart-box">
+        <div class="chart-box clickable-card" id="card-cpu" data-i18n-title="cpuCardTitle" title="클릭하여 Top 10 프로세스를 CPU 점유율 순으로 정렬">
           <div class="chart-head">
             <div class="chart-head-left">
               <span class="chart-title" data-i18n="cpuChartTitle">CPU 부하 히스토리</span>
@@ -347,7 +347,7 @@
 
       <!-- Detailed Info Cards (Weather, GPU, Memory, Disk, Ping) -->
       <div class="cards-grid">
-        <div class="info-card weather-card">
+        <div class="info-card weather-card clickable-card" id="card-weather" data-i18n-title="weatherCardTitle" title="클릭하여 실시간 날씨 새로고침">
           <div class="card-title-row">
             <span class="card-icon" id="card-weather-icon-box">🌤️</span>
             <span class="card-name" id="card-weather-title" data-i18n="weatherTitle">실시간 지역 날씨</span>
@@ -371,7 +371,7 @@
           <div class="card-sub" id="card-gpu-sub">VRAM 2.7 / 12.0 GB</div>
         </div>
 
-        <div class="info-card clickable-card" id="card-gpu" data-i18n-title="gpuCardTitle" title="클릭하여 GPU 온도·팬 표시 켜기/끄기">
+        <div class="info-card clickable-card" id="card-memory" data-i18n-title="ramCardTitle" title="클릭하여 Top 10 프로세스를 메모리 점유율 순으로 정렬">
           <div class="card-title-row">
             <div style="display:flex; align-items:center; gap:6px; min-width:0;">
               <span class="card-icon">🧠</span>
@@ -416,7 +416,7 @@
           </div>
         </div>
 
-        <div class="info-card" style="grid-column: span 2;">
+        <div class="info-card clickable-card" id="card-ping" data-i18n-title="pingCardTitle" title="클릭하여 Ping 반응속도 즉시 재측정 (IP 배지 클릭 시 복사)" style="grid-column: span 2;">
           <div class="card-title-row">
             <div style="display:flex; align-items:center; gap:6px;">
               <span class="card-icon">⚡</span>
