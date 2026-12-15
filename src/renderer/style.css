@@ -991,6 +991,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding-bottom: 6px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
@@ -999,7 +1000,8 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 .brand {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .gem-pulse {
@@ -1050,13 +1052,14 @@ body.bg-light .brand-logo-light {
 }
 
 .brand-tag {
-  font-size: var(--fs-sm);
+  font-size: 10px;
   font-weight: 630;
-  padding: 1px 4px;
-  border-radius: 4px;
+  line-height: 1.1;
+  padding: 2px 6px;
+  border-radius: 5px;
   background: var(--accent-primary);
   color: #0b0f19;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.4px;
 }
 
 .brand-tag.homage-tag {
@@ -1115,7 +1118,9 @@ body.bg-light .brand-logo-light {
 .window-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .action-pill-btn {
