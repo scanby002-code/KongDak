@@ -2282,6 +2282,9 @@ const updateStatusText = document.getElementById('update-status-text');
 
 function applyUpdateInfoUI(info) {
   if (!info || !btnUpdate) return;
+  if (brandTagEl && info.currentVersion) {
+    brandTagEl.textContent = `v${info.currentVersion}`;
+  }
   if (info.hasUpdate && info.latestTag) {
     btnUpdate.textContent = `↑ ${info.latestTag}`;
     btnUpdate.style.display = 'inline-flex';
@@ -2293,6 +2296,14 @@ function applyUpdateInfoUI(info) {
     btnUpdate.style.display = 'none';
     if (brandTagEl) brandTagEl.style.display = '';
   }
+}
+
+if (brandTagEl && window.api && window.api.getAppVersion) {
+  window.api.getAppVersion().then((ver) => {
+    if (ver && !brandTagEl.textContent) {
+      brandTagEl.textContent = `v${ver}`;
+    }
+  }).catch(() => {});
 }
 
 if (btnUpdate) {

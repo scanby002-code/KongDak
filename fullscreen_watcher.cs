@@ -1839,6 +1839,10 @@ class FullscreenWatcher
     static readonly IntPtr TIMER_NET_ANIM = new IntPtr(2);
     static readonly IntPtr TIMER_SLIDE_HOVER = new IntPtr(3);
     static readonly IntPtr TIMER_SLIDE_ANIM = new IntPtr(4);
+    static readonly IntPtr TIMER_POWER_RESUME = new IntPtr(5);
+    const uint WM_POWERBROADCAST = 0x0218;
+    static readonly IntPtr PBT_APMRESUMESUSPEND = new IntPtr(0x0007);
+    static readonly IntPtr PBT_APMRESUMEAUTOMATIC = new IntPtr(0x0012);
     const int SLIDE_HIDDEN = 0;
     const int SLIDE_ANIM_IN = 1;
     const int SLIDE_SHOWN = 2;
@@ -4091,15 +4095,8 @@ class FullscreenWatcher
         {
             string rStr = FormatDiskCompactRate(drBps);
             string wStr = FormatDiskCompactRate(dwBps);
-            float rValW = MeasureGdiPlusWidth(g, stripFontLabel, rStr);
-            float wValW = MeasureGdiPlusWidth(g, stripFontLabel, wStr);
-            float xRVal = textX + stripDiskRLabelW + Math.Max(0f, stripDiskValBoxW - rValW);
-            float xSep = textX + stripDiskRLabelW + stripDiskValBoxW;
-            float xWVal = xSep + stripDiskSepW + Math.Max(0f, stripDiskValBoxW - wValW);
-            g.DrawString("R ", stripFontLabel, stripBrushLabel, textX, topY, stripFmt);
-            g.DrawString(rStr, stripFontLabel, stripBrushLabel, xRVal, topY, stripFmt);
-            g.DrawString(" \u00B7 W ", stripFontLabel, stripBrushLabel, xSep, topY, stripFmt);
-            g.DrawString(wStr, stripFontLabel, stripBrushLabel, xWVal, topY, stripFmt);
+            string speedLine = "R " + rStr + " \u00B7 W " + wStr;
+            g.DrawString(speedLine, stripFontLabel, stripBrushLabel, textX, topY, stripFmt);
         }
         else
         {
@@ -5546,7 +5543,28 @@ class FullscreenWatcher
                     }
                 }
                 return IntPtr.Zero;
+            case WM_POWERBROADCAST:
+            {
+                if (wParam == PBT_APMRESUMESUSPEND || wParam == PBT_APMRESUMEAUTOMATIC)
+                {
+                    SetTimer(hWnd, TIMER_POWER_RESUME, 1500, IntPtr.Zero);
+                }
+                return new IntPtr(1);
+            }
             case WM_TIMER:
+                if (wParam == TIMER_POWER_RESUME)
+                {
+                    KillTimer(hWnd, TIMER_POWER_RESUME);
+                    StripLog("POWER_RESUME:resync");
+                    RefreshStripTheme(true);
+                    stripLayoutDirty = true;
+                    stripTrayHwnd = IntPtr.Zero;
+                    if (stripEnabled)
+                    {
+                        CreateOrSyncStrip("power_resume");
+                    }
+                    return IntPtr.Zero;
+                }
                 if (wParam == TIMER_SLIDE_ANIM)
                 {
                     if (!stripEnabled || !IsDesktopVerticalMode() || stripFullscreen || stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd))

@@ -2051,6 +2051,10 @@ ipcMain.on('set-taskbar-align', (event, align) => {
   }
 });
 
+ipcMain.handle('get-app-version', () => {
+  return app.getVersion();
+});
+
 ipcMain.handle('get-update-info', async () => {
   if (process.env.PULSEDOCK_TEST_LATEST_TAG) {
     return checkForUpdates({ manual: false });
@@ -2756,6 +2760,13 @@ app.whenReady().then(() => {
     logDebug('powerMonitor: resume (restore disk)');
     syncWatcherDiskState();
     updateMetricsSchedule();
+    setTimeout(() => {
+      if (!isSystemSuspended && config.taskbarStrip) {
+        logDebug('powerMonitor: resume delayed resync (1500ms)');
+        sendWatcherCommand(`STRIP_POS:${config.stripPosition || 'auto'}`);
+        sendStripMetrics();
+      }
+    }, 1500);
   });
 
   // Run initial tick and start refresh interval

@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld('api', {
   onTaskbarAlignChanged: (callback) => {
     ipcRenderer.on('taskbar-align-changed', (event, align) => callback(align));
   },
+  getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   getUpdateInfo: () => ipcRenderer.invoke('get-update-info'),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   openReleasePage: () => ipcRenderer.send('open-release-page'),
