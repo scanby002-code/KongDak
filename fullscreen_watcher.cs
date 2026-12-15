@@ -202,6 +202,10 @@ class FullscreenWatcher
 
     public delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+    const int VK_LBUTTON = 0x01;
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     public struct WNDCLASSEXW
     {
@@ -1967,6 +1971,7 @@ class FullscreenWatcher
     static volatile bool stripHasStructuredData = false;
     static volatile bool stripLayoutDirty = false;
     static string stripSizeMode = "normal";
+    static volatile bool stripAutoCompactActive = false;
     static bool stripCacheCompact = false;
     static int stripCompactTier = 0;
     static int stripFixedW = 260;
@@ -2441,13 +2446,14 @@ class FullscreenWatcher
 
     static double GetStripVisualScale(double baseScale)
     {
-        return string.Equals(stripSizeMode, "compact", StringComparison.Ordinal) ? (baseScale * 0.85) : baseScale;
+        bool useCompact = stripAutoCompactActive || string.Equals(stripSizeMode, "compact", StringComparison.Ordinal);
+        return useCompact ? (baseScale * 0.85) : baseScale;
     }
 
     static void EnsureStripThemeResources(double scale)
     {
         double vScale = GetStripVisualScale(scale);
-        bool isCompact = string.Equals(stripSizeMode, "compact", StringComparison.Ordinal);
+        bool isCompact = stripAutoCompactActive || string.Equals(stripSizeMode, "compact", StringComparison.Ordinal);
         string themeNow = stripThemeName ?? "cyber-neon";
         bool effectiveLight = GetEffectiveStripLightTheme();
         if (stripThemeResourcesValid && Math.Abs(stripCacheScale - vScale) < 0.01 &&
@@ -3178,8 +3184,10 @@ class FullscreenWatcher
         int trackW = Math.Max(24, (w - padX - valW - trackGap) - trackX);
         sideOpacityTrackRect = new System.Drawing.Rectangle(trackX, sliderY, trackW, sliderRowH);
 
-        int edgeMargin = Math.Max(8, (int)Math.Round(10.0 * dpiScale));
         bool isLeft = string.Equals(stripPositionMode, "desktop-left", StringComparison.OrdinalIgnoreCase);
+        int edgeMargin = isLeft
+            ? Math.Max(8, (int)Math.Round(10.0 * dpiScale))
+            : Math.Max(16, (int)Math.Round(22.0 * dpiScale));
         slideShownX = isLeft ? (monRc.Left + edgeMargin) : (monRc.Right - w - edgeMargin);
         slideHiddenX = isLeft ? (monRc.Left - w - edgeMargin) : (monRc.Right + edgeMargin);
 
@@ -3514,6 +3522,27 @@ class FullscreenWatcher
         string orderKey;
         List<string> orderList = GetStripOrderSnapshot(out orderKey);
 
+        bool needAutoCompact = false;
+        if (!string.Equals(stripSizeMode, "compact", StringComparison.Ordinal))
+        {
+            if (stripAutoCompactActive)
+            {
+                stripAutoCompactActive = false;
+                EnsureStripThemeResources(scale);
+            }
+            List<StripSlotLayout> probeSlots;
+            int normalWcW = BuildWorstCaseTemplate(0, scale, orderList, out probeSlots);
+            if (normalWcW > maxW)
+            {
+                needAutoCompact = true;
+            }
+        }
+        if (stripAutoCompactActive != needAutoCompact)
+        {
+            stripAutoCompactActive = needAutoCompact;
+            EnsureStripThemeResources(scale);
+        }
+
         int chosenTier = 4;
         int worstCapW = maxW;
         List<StripSlotLayout> candSlots = new List<StripSlotLayout>();
@@ -3538,8 +3567,8 @@ class FullscreenWatcher
         ReadTaskbarAlignmentAndWidgets(out taskbarAlNow, out taskbarDaNow);
         string effPos = ResolveEffectiveStripPosition(taskbarAlNow);
 
-        string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}",
-            trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey, effPos);
+        string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}",
+            trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey, effPos, stripAutoCompactActive ? 1 : 0);
 
         bool structuralChange = (layoutKey != stripLayoutKey) || stripLayoutDirty || stripHeldW <= 0;
         bool slotsChanged = !SlotsLayoutEquals(stripSlots, candSlots);
@@ -5363,10 +5392,12 @@ class FullscreenWatcher
                         int maxBotY = Math.Max(minTopY, slideWorkAreaRc.Bottom - lastStripH - botProtect);
                         int nextY = Math.Max(minTopY, Math.Min(maxBotY, sideDragStartWinY + dy));
 
-                        int edgeMargin = Math.Max(8, (int)Math.Round(10.0 * dpiScale));
                         int rawX = sideDragStartWinX + dx;
                         int monMidX = (slideMonitorRc.Left + slideMonitorRc.Right) / 2;
                         bool snapLeft = (rawX + lastStripW / 2) < monMidX;
+                        int edgeMargin = snapLeft
+                            ? Math.Max(8, (int)Math.Round(10.0 * dpiScale))
+                            : Math.Max(16, (int)Math.Round(22.0 * dpiScale));
                         int nextX = snapLeft ? (slideMonitorRc.Left + edgeMargin) : (slideMonitorRc.Right - lastStripW - edgeMargin);
                         slideCurX = nextX;
                         slideY = nextY;
@@ -5430,8 +5461,11 @@ class FullscreenWatcher
                         int offsetYDip = Math.Max(0, (int)Math.Round((slideY - slideWorkAreaRc.Top) / dpiScale));
                         stripPositionMode = snapPos;
                         stripSideOffsetYDip = offsetYDip;
-                        slideShownX = (snapPos == "desktop-left") ? (slideMonitorRc.Left + Math.Max(8, (int)Math.Round(10.0 * dpiScale))) : (slideMonitorRc.Right - lastStripW - Math.Max(8, (int)Math.Round(10.0 * dpiScale)));
-                        slideHiddenX = (snapPos == "desktop-left") ? (slideMonitorRc.Left - lastStripW - Math.Max(8, (int)Math.Round(10.0 * dpiScale))) : (slideMonitorRc.Right + Math.Max(8, (int)Math.Round(10.0 * dpiScale)));
+                        int snapMargin = (snapPos == "desktop-left")
+                            ? Math.Max(8, (int)Math.Round(10.0 * dpiScale))
+                            : Math.Max(16, (int)Math.Round(22.0 * dpiScale));
+                        slideShownX = (snapPos == "desktop-left") ? (slideMonitorRc.Left + snapMargin) : (slideMonitorRc.Right - lastStripW - snapMargin);
+                        slideHiddenX = (snapPos == "desktop-left") ? (slideMonitorRc.Left - lastStripW - snapMargin) : (slideMonitorRc.Right + snapMargin);
                         EmitStripScreenBounds();
                         WriteStdoutLine(string.Format("SIDE_DRAG_END:{0}|{1}", snapPos, offsetYDip));
                         return IntPtr.Zero;
@@ -5628,11 +5662,12 @@ class FullscreenWatcher
                     int safeTop = slideMonitorRc.Top + (int)Math.Round(monH * 0.20);
                     int safeBot = slideMonitorRc.Bottom - (int)Math.Round(monH * 0.20);
                     bool inBandY = (curPt.Y >= safeTop && curPt.Y <= safeBot);
+                    bool lButtonDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
                     bool isLeftSide = string.Equals(stripPositionMode, "desktop-left", StringComparison.OrdinalIgnoreCase);
                     bool inEdgeX = isLeftSide
-                        ? (curPt.X >= slideMonitorRc.Left && curPt.X <= slideMonitorRc.Left + 3)
-                        : (curPt.X >= slideMonitorRc.Right - 4 && curPt.X <= slideMonitorRc.Right);
-                    bool inTriggerZone = inBandY && inEdgeX;
+                        ? (curPt.X >= slideMonitorRc.Left && curPt.X <= slideMonitorRc.Left + 2)
+                        : (curPt.X >= slideMonitorRc.Right - 2 && curPt.X <= slideMonitorRc.Right);
+                    bool inTriggerZone = inBandY && inEdgeX && !lButtonDown;
 
                     bool onWidget = (slideState != SLIDE_HIDDEN) &&
                                     (curPt.X >= slideCurX - 4 && curPt.X <= slideCurX + lastStripW + 4 &&
@@ -5665,8 +5700,9 @@ class FullscreenWatcher
                         }
                         else if (inTriggerZone)
                         {
+                            double dwellReqMs = isLeftSide ? 120.0 : 320.0;
                             if (slideEdgeDwellStartUtc == DateTime.MinValue) slideEdgeDwellStartUtc = nowUtc;
-                            else if ((nowUtc - slideEdgeDwellStartUtc).TotalMilliseconds >= 120.0)
+                            else if ((nowUtc - slideEdgeDwellStartUtc).TotalMilliseconds >= dwellReqMs)
                             {
                                 slideEdgeDwellStartUtc = DateTime.MinValue;
                                 StartSlideIn("hover");
