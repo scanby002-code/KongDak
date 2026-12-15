@@ -216,6 +216,16 @@
                   <button type="button" class="gear-preset-btn" data-strip-size="normal" data-i18n="gearStripSizeNormal">보통</button>
                   <button type="button" class="gear-preset-btn" data-strip-size="compact" data-i18n="gearStripSizeCompact">작게</button>
                 </div>
+                <div class="gear-section-label" style="margin-top:8px;" data-i18n="gearStripStyleLabel">작업줄 표시</div>
+                <div class="gear-size-row" id="strip-style-switcher">
+                  <button type="button" class="gear-preset-btn" data-strip-style="default" data-i18n="gearStripStyleDefault">게이지+숫자</button>
+                  <button type="button" class="gear-preset-btn" data-strip-style="text-only" data-i18n="gearStripStyleTextOnly">숫자 크게</button>
+                </div>
+                <div class="gear-section-label" style="margin-top:8px;" data-i18n="gearDiskModeLabel">저장공간 표기</div>
+                <div class="gear-size-row" id="disk-display-switcher">
+                  <button type="button" class="gear-preset-btn" data-disk-mode="gb" data-i18n="gearDiskModeGb">GB</button>
+                  <button type="button" class="gear-preset-btn" data-disk-mode="percent" data-i18n="gearDiskModePercent">%</button>
+                </div>
               </div>
               <div class="gear-divider"></div>
               <div class="gear-section" id="win10-tray-section" style="display:none;">
@@ -253,6 +263,13 @@
           </div>
         </div>
 
+        <div class="mini-pos-pills" id="mini-pos-switcher" data-i18n-title="miniPosGroupTitle" title="콩닥 표시창 위치 빠른 전환">
+          <button type="button" class="mini-pos-btn" data-pos-choice="desktop-left" data-i18n-title="gearPosDeskLeft" title="화면 왼쪽">◧</button>
+          <button type="button" class="mini-pos-btn" data-pos-choice="left" data-i18n-title="gearPosTaskLeft" title="작업줄 왼쪽">◀</button>
+          <button type="button" class="mini-pos-btn" data-pos-choice="right" data-i18n-title="gearPosTaskRight" title="작업줄 오른쪽">▶</button>
+          <button type="button" class="mini-pos-btn" data-pos-choice="desktop-right" data-i18n-title="gearPosDeskRight" title="화면 오른쪽">◨</button>
+        </div>
+
         <div class="time-range-bar">
           <span class="section-label" data-i18n="rangeLabel" data-i18n-title="rangeLabelTitle" title="아래 그래프가 보여주는 시간 범위">그래프 구간:</span>
           <div class="range-pills">
@@ -288,12 +305,16 @@
             <button class="range-pill" data-rate="2000" data-i18n="refresh2s" data-i18n-title="refresh2sTitle" title="2초 (균형 모드)">2초</button>
             <button class="range-pill" data-rate="3000" data-i18n="refresh3s" data-i18n-title="refresh3sTitle" title="3초 (초절전 모드)">3초</button>
           </div>
+          <div class="range-pills mini-style-pills" id="mini-strip-style-switcher" data-i18n-title="miniStyleGroupTitle" title="작업줄 표시 스타일 전환 (게이지+숫자 / 숫자 크게)">
+            <button type="button" class="range-pill mini-style-btn active" data-strip-style="default" data-i18n="miniStyleRing">링</button>
+            <button type="button" class="range-pill mini-style-btn" data-strip-style="text-only" data-i18n="miniStyleText">숫자</button>
+          </div>
         </div>
       </div>
 
       <!-- Real-time Sparkline History Graphs (CPU, RAM, Network) -->
       <div class="chart-section">
-        <div class="chart-box">
+        <div class="chart-box clickable-card" id="card-cpu" data-i18n-title="cpuCardTitle" title="클릭하여 Top 10 프로세스를 CPU 점유율 순으로 정렬">
           <div class="chart-head">
             <div class="chart-head-left">
               <span class="chart-title" data-i18n="cpuChartTitle">CPU 부하 히스토리</span>
@@ -326,7 +347,7 @@
 
       <!-- Detailed Info Cards (Weather, GPU, Memory, Disk, Ping) -->
       <div class="cards-grid">
-        <div class="info-card weather-card">
+        <div class="info-card weather-card clickable-card" id="card-weather" data-i18n-title="weatherCardTitle" title="클릭하여 실시간 날씨 새로고침">
           <div class="card-title-row">
             <span class="card-icon" id="card-weather-icon-box">🌤️</span>
             <span class="card-name" id="card-weather-title" data-i18n="weatherTitle">실시간 지역 날씨</span>
@@ -335,7 +356,7 @@
           <div class="card-sub" id="card-weather-sub">습도: 78% · 기상청 관측소 기준</div>
         </div>
 
-        <div class="info-card">
+        <div class="info-card clickable-card" id="card-gpu" data-i18n-title="gpuCardTitle" title="클릭하여 GPU 온도·팬 표시 켜기/끄기">
           <div class="card-title-row">
             <span class="card-icon">🎮</span>
             <span class="card-name" id="card-gpu-name">NVIDIA GeForce RTX 2060 (12 GB)</span>
@@ -350,7 +371,7 @@
           <div class="card-sub" id="card-gpu-sub">VRAM 2.7 / 12.0 GB</div>
         </div>
 
-        <div class="info-card">
+        <div class="info-card clickable-card" id="card-memory" data-i18n-title="ramCardTitle" title="클릭하여 Top 10 프로세스를 메모리 점유율 순으로 정렬">
           <div class="card-title-row">
             <div style="display:flex; align-items:center; gap:6px; min-width:0;">
               <span class="card-icon">🧠</span>
@@ -368,7 +389,7 @@
           <div class="card-sub" id="card-ram-sub">0% 점유 중 (15.8 GB 사용 가능)</div>
         </div>
 
-        <div class="info-card drive-card" id="card-storage" data-i18n-title="storageCardTitle" title="클릭하여 드라이브 선택">
+        <div class="info-card drive-card clickable-card" id="card-storage" data-i18n-title="storageCardTitle" title="클릭하여 저장공간 표기(GB / %) 전환 (드라이브 변경: 우측 ▾)">
           <div class="card-title-row">
             <div style="display:flex; align-items:center; gap:6px;">
               <span class="card-icon">💾</span>
@@ -395,7 +416,7 @@
           </div>
         </div>
 
-        <div class="info-card" style="grid-column: span 2;">
+        <div class="info-card clickable-card" id="card-ping" data-i18n-title="pingCardTitle" title="클릭하여 Ping 반응속도 즉시 재측정 (IP 배지 클릭 시 복사)" style="grid-column: span 2;">
           <div class="card-title-row">
             <div style="display:flex; align-items:center; gap:6px;">
               <span class="card-icon">⚡</span>
