@@ -23,14 +23,25 @@ contextBridge.exposeInMainWorld('api', {
   updateFlyoutWidth: (width) => ipcRenderer.send('update-flyout-width', width),
   setBgMode: (mode) => ipcRenderer.send('set-bg-mode', mode),
   setStripPosition: (pos) => ipcRenderer.send('set-strip-position', pos),
+  setStripSize: (size) => ipcRenderer.send('set-strip-size', size),
+  setSidePinned: (pinned) => ipcRenderer.send('set-side-pinned', !!pinned),
+  setSideOpacity: (opacity) => ipcRenderer.send('set-side-opacity', opacity),
+  moveWin10TaskbarEdge: (edge) => ipcRenderer.invoke('move-win10-taskbar-edge', edge),
   getTaskbarAlign: () => ipcRenderer.invoke('get-taskbar-align'),
   setTaskbarAlign: (align) => ipcRenderer.send('set-taskbar-align', align),
   onStripPositionChanged: (callback) => {
     ipcRenderer.on('strip-position-changed', (event, pos) => callback(pos));
   },
+  onSidePinnedChanged: (callback) => {
+    ipcRenderer.on('side-pinned-changed', (event, pinned) => callback(!!pinned));
+  },
+  onSideOpacityChanged: (callback) => {
+    ipcRenderer.on('side-opacity-changed', (event, opacity) => callback(opacity));
+  },
   onTaskbarAlignChanged: (callback) => {
     ipcRenderer.on('taskbar-align-changed', (event, align) => callback(align));
   },
+  getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   getUpdateInfo: () => ipcRenderer.invoke('get-update-info'),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   openReleasePage: () => ipcRenderer.send('open-release-page'),
@@ -39,6 +50,8 @@ contextBridge.exposeInMainWorld('api', {
   },
   setTheme: (theme) => ipcRenderer.send('set-theme', theme),
   setSelectedDrive: (drive) => ipcRenderer.send('set-selected-drive', drive),
+  addDrive: (drive) => ipcRenderer.send('add-drive', drive),
+  removeDrive: (drive) => ipcRenderer.send('remove-drive', drive),
   refreshDriveList: () => ipcRenderer.send('refresh-drive-list'),
   requestBrowserTabs: () => ipcRenderer.send('request-browser-tabs'),
   setLang: (lang) => ipcRenderer.send('set-lang', lang),
@@ -60,6 +73,7 @@ contextBridge.exposeInMainWorld('api', {
   setRefreshRate: (rate) => ipcRenderer.send('set-refresh-rate', rate),
   setModules: (modules) => ipcRenderer.send('set-modules', modules),
   setModuleOrder: (order) => ipcRenderer.send('set-module-order', order),
+  setShowTemperature: (enabled) => ipcRenderer.send('set-show-temperature', enabled),
   onStripModeChanged: (callback) => {
     ipcRenderer.on('strip-mode-changed', (event, enabled) => callback(!!enabled));
   },

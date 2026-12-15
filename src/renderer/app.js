@@ -77,6 +77,7 @@ const cardWeatherIconBox = document.getElementById('card-weather-icon-box');
 
 const cardGpuName = document.getElementById('card-gpu-name');
 const cardGpuPercent = document.getElementById('card-gpu-percent');
+const cardGpuTempBadge = document.getElementById('gpu-temp-badge');
 const barGpu = document.getElementById('bar-gpu');
 const cardGpuSub = document.getElementById('card-gpu-sub');
 
@@ -92,6 +93,7 @@ const cardStorageName = document.getElementById('card-storage-name');
 const drivePicker = document.getElementById('drive-picker');
 const drivePickerList = document.getElementById('drive-picker-list');
 let availableDisks = [];
+let candidateDrivesList = [];
 let currentSelectedDrive = 'C:';
 let latestOpenTabs = [];
 
@@ -113,10 +115,23 @@ function renderDrivePicker() {
       const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
       detailHtml = `<span>${d.usedGB} / ${d.sizeGB} GB <span style="font-size:var(--fs-sm); opacity:0.8;">(${freePct}% ${isEn ? 'free' : '여유'})</span></span>`;
     }
+    const removeTitle = typeof window.t === 'function' ? window.t('driveRemoveTitle') : '모니터링에서 제거';
+    const removeBtnHtml = d.mount.toUpperCase() !== 'C:'
+      ? `<button type="button" class="drive-remove-btn" data-remove-drive="${d.mount}" title="${removeTitle}">×</button>`
+      : '';
     item.innerHTML = `
       <span><strong>${d.mount}</strong> (${d.type || 'NTFS'})</span>
-      ${detailHtml}
+      <span style="display:flex; align-items:center;">${detailHtml}${removeBtnHtml}</span>
     `;
+    const rmBtn = item.querySelector('.drive-remove-btn');
+    if (rmBtn) {
+      rmBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (window.api && window.api.removeDrive) {
+          window.api.removeDrive(d.mount);
+        }
+      });
+    }
     item.addEventListener('click', (e) => {
       e.stopPropagation();
       currentSelectedDrive = d.mount;
@@ -133,6 +148,38 @@ function renderDrivePicker() {
     });
     drivePickerList.appendChild(item);
   });
+
+  const divider = document.createElement('div');
+  divider.className = 'drive-picker-divider';
+  divider.textContent = typeof window.t === 'function' ? window.t('driveAddSection') : '추가 가능한 로컬 드라이브';
+  drivePickerList.appendChild(divider);
+
+  if (candidateDrivesList.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'drive-empty-hint';
+    empty.textContent = typeof window.t === 'function' ? window.t('driveNoCandidates') : '추가 가능한 로컬 드라이브 없음';
+    drivePickerList.appendChild(empty);
+  } else {
+    const addLabel = typeof window.t === 'function' ? window.t('driveAddBtn') : '+ 추가';
+    candidateDrivesList.forEach(mount => {
+      const row = document.createElement('div');
+      row.className = 'drive-candidate-item';
+      row.innerHTML = `
+        <span><strong>${mount}</strong></span>
+        <button type="button" class="drive-add-btn">${addLabel}</button>
+      `;
+      const btn = row.querySelector('.drive-add-btn');
+      if (btn) {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (window.api && window.api.addDrive) {
+            window.api.addDrive(mount);
+          }
+        });
+      }
+      drivePickerList.appendChild(row);
+    });
+  }
 }
 
 if (cardStorage && drivePicker) {
@@ -993,6 +1040,37 @@ if (window.api) {
       cardRamSub.textContent = `${ramPercent}% 점유 중 (${freeRAM} GB 여유 / ${data.mem.totalGB} GB 사용 가능)`;
     }
 
+    const ramCardEl = cardRamUsage ? cardRamUsage.closest('.info-card') : null;
+    const nppValEl = document.getElementById('card-npp-val');
+    const nppBadgeEl = document.getElementById('card-npp-badge');
+    if (nppValEl && nppBadgeEl) {
+      const nppMB = data.mem && typeof data.mem.nonPagedMB === 'number' ? data.mem.nonPagedMB : null;
+      if (nppMB !== null && nppMB >= 0) {
+        const valText = nppMB >= 1024 ? `${(nppMB / 1024).toFixed(2)} GB` : `${nppMB} MB`;
+        nppValEl.textContent = typeof window.t === 'function'
+          ? window.t('nppLabel', { val: valText })
+          : `비페이지 풀: ${valText}`;
+        nppValEl.style.display = 'inline';
+        if (nppMB >= 2560) {
+          nppBadgeEl.textContent = typeof window.t === 'function' ? window.t('nppLeak') : '누수 의심';
+          nppBadgeEl.className = 'npp-badge danger';
+          nppBadgeEl.style.display = 'inline-flex';
+          if (ramCardEl) ramCardEl.title = typeof window.t === 'function' ? window.t('nppLeakTip') : '작업 관리자 → 성능 → 메모리 → 비페이지 풀 확인 권장';
+        } else if (nppMB >= 1536) {
+          nppBadgeEl.textContent = typeof window.t === 'function' ? window.t('nppHigh') : '높음';
+          nppBadgeEl.className = 'npp-badge warn';
+          nppBadgeEl.style.display = 'inline-flex';
+          if (ramCardEl) ramCardEl.title = '';
+        } else {
+          nppBadgeEl.style.display = 'none';
+          if (ramCardEl) ramCardEl.title = '';
+        }
+      } else {
+        nppValEl.style.display = 'none';
+        nppBadgeEl.style.display = 'none';
+      }
+    }
+
     // 3. Network
     const downFormatted = formatBytes(data.net.rx_sec);
     const upFormatted = formatBytes(data.net.tx_sec);
@@ -1079,7 +1157,22 @@ if (window.api) {
     if (cardGpuName) cardGpuName.textContent = data.gpu.model || 'NVIDIA GeForce RTX 2060 (12 GB)';
     if (cardGpuSub) {
       const vramInfo = `VRAM ${data.gpu.memUsedGB || '2.7'} / ${data.gpu.memTotalGB || '12.0'} GB`;
-      cardGpuSub.textContent = data.gpu.temp ? `${vramInfo} · ${data.gpu.temp}°C` : vramInfo;
+      cardGpuSub.textContent = vramInfo;
+    }
+    if (cardGpuTempBadge) {
+      if (showTemperatureEnabled && typeof data.gpu.temp === 'number' && data.gpu.temp >= 0) {
+        const gt = Math.round(data.gpu.temp);
+        const hasFan = (typeof data.gpu.fan === 'number' && data.gpu.fan >= 0);
+        const gf = hasFan ? Math.round(data.gpu.fan) : -1;
+        const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
+        cardGpuTempBadge.textContent = hasFan
+          ? (isEn ? `${gt}°C · Fan ${gf}%` : `${gt}°C · 팬 ${gf}%`)
+          : `${gt}°C`;
+        cardGpuTempBadge.className = 'gpu-temp-badge' + (gt >= 85 ? ' danger' : (gt >= 75 ? ' warn' : ''));
+        cardGpuTempBadge.style.display = 'inline-flex';
+      } else {
+        cardGpuTempBadge.style.display = 'none';
+      }
     }
 
     // 5. Disk
@@ -1165,6 +1258,9 @@ if (window.api) {
       }
     }
 
+    if (Array.isArray(data.candidateDrives)) {
+      candidateDrivesList = data.candidateDrives;
+    }
     if (data.allDisks && Array.isArray(data.allDisks)) {
       availableDisks = data.allDisks;
       renderDrivePicker();
@@ -2001,21 +2097,43 @@ document.querySelectorAll('.metric-chip').forEach(chip => {
   });
 });
 
-// Header Quick Settings Gear Menu (1-Click Paired Presets & Optional Start Keep)
+// Header Quick Settings Gear Menu (Unified 2x2 Position Grid & Optional Start Keep)
 const btnGear = document.getElementById('btn-gear');
 const gearPopover = document.getElementById('gear-popover');
-const stripPresetBtns = document.querySelectorAll('#strip-preset-switcher .gear-preset-btn');
+const posGridBtns = document.querySelectorAll('#kongdak-pos-grid .gear-preset-btn');
 const chkKeepStart = document.getElementById('chk-keep-start');
+const chkSidePin = document.getElementById('chk-side-pin');
+const rngSideOpacity = document.getElementById('rng-side-opacity');
+const sideOpacityValEl = document.getElementById('side-opacity-val');
+const chkShowTemp = document.getElementById('chk-show-temp');
+const stripSizeBtns = document.querySelectorAll('#strip-size-switcher .gear-preset-btn');
+const win10TraySection = document.getElementById('win10-tray-section');
+const win10TrayDivider = document.getElementById('win10-tray-divider');
+const win10TrayEdgeBtns = document.querySelectorAll('#win10-tray-edge-switcher .gear-preset-btn');
 
 let currentStripPos = 'auto';
 let currentTaskbarAlign = 'center';
+let showTemperatureEnabled = false;
+let currentStripSize = 'normal';
+let currentSidePinned = false;
+let currentSideOpacity = 95;
+
+function updateStripSizeUI() {
+  stripSizeBtns.forEach(b => b.classList.toggle('active', b.dataset.stripSize === currentStripSize));
+}
+
+function updateSideOpacityUI() {
+  if (rngSideOpacity) rngSideOpacity.value = String(currentSideOpacity);
+  if (sideOpacityValEl) sideOpacityValEl.textContent = `${currentSideOpacity}%`;
+}
 
 function updatePresetUI() {
-  const effectivePos = (currentStripPos === 'auto')
-    ? (currentTaskbarAlign === 'left' ? 'right' : 'left')
-    : currentStripPos;
-  const activePreset = (effectivePos === 'right') ? 'right-left' : 'left-center';
-  stripPresetBtns.forEach(b => b.classList.toggle('active', b.dataset.preset === activePreset));
+  const activeChoice = (currentStripPos === 'desktop-left' || currentStripPos === 'desktop-right')
+    ? currentStripPos
+    : ((currentStripPos === 'auto')
+        ? (currentTaskbarAlign === 'left' ? 'right' : 'left')
+        : currentStripPos);
+  posGridBtns.forEach(b => b.classList.toggle('active', b.dataset.posChoice === activeChoice));
 }
 
 if (btnGear && gearPopover) {
@@ -2040,21 +2158,22 @@ if (btnGear && gearPopover) {
   });
 }
 
-stripPresetBtns.forEach(btn => {
+posGridBtns.forEach(btn => {
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
-    const preset = btn.dataset.preset;
-    const nextPos = (preset === 'right-left') ? 'right' : 'left';
-    const nextAlign = (preset === 'right-left') ? 'left' : 'center';
-    currentStripPos = nextPos;
+    const choice = btn.dataset.posChoice;
+    if (!['left', 'right', 'desktop-left', 'desktop-right'].includes(choice)) return;
+    currentStripPos = choice;
+    const isTaskbarSide = (choice === 'left' || choice === 'right');
     const keepStart = chkKeepStart && chkKeepStart.checked;
-    if (!keepStart) {
+    const nextAlign = (choice === 'right') ? 'left' : 'center';
+    if (isTaskbarSide && !keepStart) {
       currentTaskbarAlign = nextAlign;
     }
     updatePresetUI();
     if (window.api) {
-      if (window.api.setStripPosition) window.api.setStripPosition(nextPos);
-      if (!keepStart && window.api.setTaskbarAlign) window.api.setTaskbarAlign(nextAlign);
+      if (window.api.setStripPosition) window.api.setStripPosition(choice);
+      if (isTaskbarSide && !keepStart && window.api.setTaskbarAlign) window.api.setTaskbarAlign(nextAlign);
     }
   });
 });
@@ -2066,7 +2185,80 @@ if (window.api) {
         currentStripPos = cfg.stripPosition;
         updatePresetUI();
       }
+      showTemperatureEnabled = !!(cfg && cfg.showTemperature);
+      if (chkShowTemp) chkShowTemp.checked = showTemperatureEnabled;
+      currentStripSize = (cfg && cfg.stripSize === 'compact') ? 'compact' : 'normal';
+      updateStripSizeUI();
+      currentSidePinned = !!(cfg && cfg.sidePinned);
+      if (chkSidePin) chkSidePin.checked = currentSidePinned;
+      currentSideOpacity = (cfg && typeof cfg.sideOpacity === 'number') ? Math.max(55, Math.min(100, Math.round(cfg.sideOpacity))) : 95;
+      updateSideOpacityUI();
+      if (cfg && cfg.isWin10 === true) {
+        if (win10TraySection) win10TraySection.style.display = '';
+        if (win10TrayDivider) win10TrayDivider.style.display = '';
+      }
     }).catch(() => {});
+  }
+  win10TrayEdgeBtns.forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const targetEdge = btn.dataset.trayEdge;
+      if (window.api && window.api.moveWin10TaskbarEdge && targetEdge) {
+        window.api.moveWin10TaskbarEdge(targetEdge).catch(() => {});
+      }
+    });
+  });
+  stripSizeBtns.forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const nextSize = btn.dataset.stripSize === 'compact' ? 'compact' : 'normal';
+      currentStripSize = nextSize;
+      updateStripSizeUI();
+      if (window.api && window.api.setStripSize) {
+        window.api.setStripSize(nextSize);
+      }
+    });
+  });
+  if (chkShowTemp) {
+    chkShowTemp.addEventListener('change', () => {
+      showTemperatureEnabled = !!chkShowTemp.checked;
+      if (window.api && window.api.setShowTemperature) {
+        window.api.setShowTemperature(showTemperatureEnabled);
+      }
+    });
+  }
+  if (chkSidePin) {
+    chkSidePin.addEventListener('change', () => {
+      currentSidePinned = !!chkSidePin.checked;
+      if (window.api && window.api.setSidePinned) {
+        window.api.setSidePinned(currentSidePinned);
+      }
+    });
+  }
+  if (rngSideOpacity) {
+    rngSideOpacity.addEventListener('input', () => {
+      const val = Math.max(55, Math.min(100, parseInt(rngSideOpacity.value, 10) || 95));
+      currentSideOpacity = val;
+      updateSideOpacityUI();
+      if (window.api && window.api.setSideOpacity) {
+        window.api.setSideOpacity(val);
+      }
+    });
+  }
+  if (window.api.onSidePinnedChanged) {
+    window.api.onSidePinnedChanged((pinned) => {
+      currentSidePinned = !!pinned;
+      if (chkSidePin) chkSidePin.checked = currentSidePinned;
+    });
+  }
+  if (window.api.onSideOpacityChanged) {
+    window.api.onSideOpacityChanged((op) => {
+      const val = parseInt(op, 10);
+      if (!isNaN(val)) {
+        currentSideOpacity = Math.max(55, Math.min(100, val));
+        updateSideOpacityUI();
+      }
+    });
   }
   if (window.api.onStripPositionChanged) {
     window.api.onStripPositionChanged((pos) => {
@@ -2090,6 +2282,9 @@ const updateStatusText = document.getElementById('update-status-text');
 
 function applyUpdateInfoUI(info) {
   if (!info || !btnUpdate) return;
+  if (brandTagEl && info.currentVersion) {
+    brandTagEl.textContent = `v${info.currentVersion}`;
+  }
   if (info.hasUpdate && info.latestTag) {
     btnUpdate.textContent = `↑ ${info.latestTag}`;
     btnUpdate.style.display = 'inline-flex';
@@ -2101,6 +2296,14 @@ function applyUpdateInfoUI(info) {
     btnUpdate.style.display = 'none';
     if (brandTagEl) brandTagEl.style.display = '';
   }
+}
+
+if (brandTagEl && window.api && window.api.getAppVersion) {
+  window.api.getAppVersion().then((ver) => {
+    if (ver && !brandTagEl.textContent) {
+      brandTagEl.textContent = `v${ver}`;
+    }
+  }).catch(() => {});
 }
 
 if (btnUpdate) {

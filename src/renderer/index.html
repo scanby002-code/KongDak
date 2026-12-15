@@ -111,9 +111,12 @@
       <!-- Drawer Header Bar -->
       <div class="drawer-header">
         <div class="brand">
-          <img src="./assets/logo.png" width="20" height="20" class="brand-gauge-icon" alt="KongDak Logo" style="border-radius: 50%; box-shadow: 0 0 10px rgba(0, 242, 254, 0.45); flex-shrink: 0;">
+          <span class="brand-logo-wrap">
+            <img src="./assets/logo-dark.png" width="22" height="22" class="brand-logo-img brand-logo-dark" alt="KongDak">
+            <img src="./assets/logo-light.png" width="22" height="22" class="brand-logo-img brand-logo-light" alt="KongDak">
+          </span>
           <span class="brand-name">KongDak</span>
-          <span class="brand-tag">PRO</span>
+          <span class="brand-tag" id="brand-version-tag"></span>
           <button type="button" class="update-badge-btn" id="btn-update" style="display:none;" data-i18n-title="updateBadgeTitle" title="새 버전이 있습니다 (클릭하여 다운로드)">v1.1.0</button>
         </div>
 
@@ -181,17 +184,50 @@
             </button>
             <div class="gear-popover" id="gear-popover">
               <div class="gear-section">
-                <div class="gear-section-label" data-i18n="gearPresetLabel">작업표시줄 배치 프리셋</div>
-                <div class="gear-preset-list" id="strip-preset-switcher">
-                  <button type="button" class="gear-preset-btn" data-preset="left-center" data-i18n="gearPresetLeftCenter">콩닥 왼쪽 · 시작 가운데</button>
-                  <button type="button" class="gear-preset-btn" data-preset="right-left" data-i18n="gearPresetRightLeft">콩닥 오른쪽 · 시작 왼쪽</button>
+                <div class="gear-section-label" data-i18n="gearPosLabel">콩닥 위치</div>
+                <div class="gear-pos-grid" id="kongdak-pos-grid">
+                  <button type="button" class="gear-preset-btn" data-pos-choice="left" data-i18n="gearPosTaskbarLeft">작업줄 왼쪽</button>
+                  <button type="button" class="gear-preset-btn" data-pos-choice="right" data-i18n="gearPosTaskbarRight">작업줄 오른쪽</button>
+                  <button type="button" class="gear-preset-btn" data-pos-choice="desktop-left" data-i18n="gearPosScreenLeft">화면 왼쪽</button>
+                  <button type="button" class="gear-preset-btn" data-pos-choice="desktop-right" data-i18n="gearPosScreenRight">화면 오른쪽</button>
                 </div>
-                <label class="gear-keep-label">
+                <label class="gear-keep-label" style="margin-top:6px;">
                   <input type="checkbox" id="chk-keep-start">
                   <span data-i18n="gearKeepStart">시작 버튼은 그대로 두기</span>
                 </label>
+                <label class="gear-keep-label" style="margin-top:5px;">
+                  <input type="checkbox" id="chk-side-pin">
+                  <span data-i18n="gearSidePin">위젯 화면 고정</span>
+                </label>
+                <div class="gear-opacity-row">
+                  <span class="gear-opacity-label" data-i18n="gearSideOpacityLabel">카드 불투명도</span>
+                  <input type="range" class="gear-opacity-slider" id="rng-side-opacity" min="55" max="100" step="1" value="95">
+                  <span class="gear-opacity-val" id="side-opacity-val">95%</span>
+                </div>
+                <label class="gear-keep-label" style="margin-top:5px;">
+                  <input type="checkbox" id="chk-show-temp">
+                  <span data-i18n="gearShowTemp">GPU 온도 · 팬 표시</span>
+                </label>
               </div>
               <div class="gear-divider"></div>
+              <div class="gear-section">
+                <div class="gear-section-label" data-i18n="gearStripSizeLabel">표시창 크기</div>
+                <div class="gear-size-row" id="strip-size-switcher">
+                  <button type="button" class="gear-preset-btn" data-strip-size="normal" data-i18n="gearStripSizeNormal">보통</button>
+                  <button type="button" class="gear-preset-btn" data-strip-size="compact" data-i18n="gearStripSizeCompact">작게</button>
+                </div>
+              </div>
+              <div class="gear-divider"></div>
+              <div class="gear-section" id="win10-tray-section" style="display:none;">
+                <div class="gear-section-label" data-i18n="gearWin10TrayLabel">작업표시줄 위치 (Win10)</div>
+                <div class="gear-edge-row" id="win10-tray-edge-switcher">
+                  <button type="button" class="gear-preset-btn" data-tray-edge="top" data-i18n="gearEdgeTop">상</button>
+                  <button type="button" class="gear-preset-btn" data-tray-edge="bottom" data-i18n="gearEdgeBottom">하</button>
+                  <button type="button" class="gear-preset-btn" data-tray-edge="left" data-i18n="gearEdgeLeft">좌</button>
+                  <button type="button" class="gear-preset-btn" data-tray-edge="right" data-i18n="gearEdgeRight">우</button>
+                </div>
+              </div>
+              <div class="gear-divider" id="win10-tray-divider" style="display:none;"></div>
               <div class="gear-section">
                 <button type="button" class="gear-update-btn" id="btn-check-update" data-i18n="gearCheckUpdate">업데이트 확인</button>
                 <div class="gear-update-status" id="update-status-text"></div>
@@ -304,7 +340,10 @@
             <span class="card-icon">🎮</span>
             <span class="card-name" id="card-gpu-name">NVIDIA GeForce RTX 2060 (12 GB)</span>
           </div>
-          <div class="card-main-val" id="card-gpu-percent">0%</div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <div class="card-main-val" id="card-gpu-percent">0%</div>
+            <span class="gpu-temp-badge" id="gpu-temp-badge" style="display:none;"></span>
+          </div>
           <div class="progress-bar-bg">
             <div class="progress-bar-fill fill-gpu" id="bar-gpu" style="width: 0%"></div>
           </div>
@@ -313,10 +352,16 @@
 
         <div class="info-card">
           <div class="card-title-row">
-            <span class="card-icon">🧠</span>
-            <span class="card-name" id="card-ram-name">시스템 메모리 (15.8 GB)</span>
+            <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+              <span class="card-icon">🧠</span>
+              <span class="card-name" id="card-ram-name">시스템 메모리 (15.8 GB)</span>
+            </div>
+            <span class="npp-badge" id="card-npp-badge" style="display:none; margin-left:auto;"></span>
           </div>
-          <div class="card-main-val" id="card-ram-usage">0 GB / 15.8 GB</div>
+          <div class="card-main-row" style="display:flex; align-items:baseline; justify-content:space-between; gap:6px; min-width:0;">
+            <div class="card-main-val" id="card-ram-usage">0 GB / 15.8 GB</div>
+            <span class="npp-text" id="card-npp-val" style="display:none;">비페이지 풀: --</span>
+          </div>
           <div class="progress-bar-bg">
             <div class="progress-bar-fill fill-ram" id="bar-ram" style="width: 0%"></div>
           </div>
