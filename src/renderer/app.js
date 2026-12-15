@@ -185,16 +185,41 @@ function renderDrivePicker() {
 if (cardStorage && drivePicker) {
   cardStorage.addEventListener('click', (e) => {
     if (e.target.closest('.drive-picker-popover')) return;
-    const willOpen = !drivePicker.classList.contains('open');
-    drivePicker.classList.toggle('open');
-    if (willOpen && window.api && window.api.refreshDriveList) {
-      window.api.refreshDriveList();
+    if (e.target.closest('#drive-trigger')) {
+      e.stopPropagation();
+      const willOpen = !drivePicker.classList.contains('open');
+      drivePicker.classList.toggle('open');
+      if (willOpen && window.api && window.api.refreshDriveList) {
+        window.api.refreshDriveList();
+      }
+      return;
+    }
+    if (drivePicker.classList.contains('open')) {
+      drivePicker.classList.remove('open');
+      return;
+    }
+    const nextMode = (currentDiskMode === 'percent') ? 'gb' : 'percent';
+    currentDiskMode = nextMode;
+    updateDiskModeUI();
+    if (window.api && window.api.setDiskDisplayMode) {
+      window.api.setDiskDisplayMode(nextMode);
     }
   });
 
   window.addEventListener('click', (e) => {
     if (!e.target.closest('#card-storage')) {
       drivePicker.classList.remove('open');
+    }
+  });
+}
+
+const cardGpu = document.getElementById('card-gpu');
+if (cardGpu) {
+  cardGpu.addEventListener('click', () => {
+    showTemperatureEnabled = !showTemperatureEnabled;
+    if (chkShowTemp) chkShowTemp.checked = showTemperatureEnabled;
+    if (window.api && window.api.setShowTemperature) {
+      window.api.setShowTemperature(showTemperatureEnabled);
     }
   });
 }
@@ -2108,6 +2133,8 @@ const sideOpacityValEl = document.getElementById('side-opacity-val');
 const chkShowTemp = document.getElementById('chk-show-temp');
 const stripSizeBtns = document.querySelectorAll('#strip-size-switcher .gear-preset-btn');
 const stripStyleBtns = document.querySelectorAll('#strip-style-switcher .gear-preset-btn');
+const miniStripStyleBtns = document.querySelectorAll('#mini-strip-style-switcher .mini-style-btn');
+const miniPosBtns = document.querySelectorAll('#mini-pos-switcher .mini-pos-btn');
 const diskModeBtns = document.querySelectorAll('#disk-display-switcher .gear-preset-btn');
 const win10TraySection = document.getElementById('win10-tray-section');
 const win10TrayDivider = document.getElementById('win10-tray-divider');
@@ -2128,6 +2155,7 @@ function updateStripSizeUI() {
 
 function updateStripStyleUI() {
   stripStyleBtns.forEach(b => b.classList.toggle('active', b.dataset.stripStyle === currentStripStyle));
+  miniStripStyleBtns.forEach(b => b.classList.toggle('active', b.dataset.stripStyle === currentStripStyle));
 }
 
 function updateDiskModeUI() {
@@ -2146,6 +2174,7 @@ function updatePresetUI() {
         ? (currentTaskbarAlign === 'left' ? 'right' : 'left')
         : currentStripPos);
   posGridBtns.forEach(b => b.classList.toggle('active', b.dataset.posChoice === activeChoice));
+  miniPosBtns.forEach(b => b.classList.toggle('active', b.dataset.posChoice === activeChoice));
 }
 
 if (btnGear && gearPopover) {
@@ -2170,23 +2199,33 @@ if (btnGear && gearPopover) {
   });
 }
 
+function applyStripPosChoice(choice) {
+  if (!['left', 'right', 'desktop-left', 'desktop-right'].includes(choice)) return;
+  currentStripPos = choice;
+  const isTaskbarSide = (choice === 'left' || choice === 'right');
+  const keepStart = chkKeepStart && chkKeepStart.checked;
+  const nextAlign = (choice === 'right') ? 'left' : 'center';
+  if (isTaskbarSide && !keepStart) {
+    currentTaskbarAlign = nextAlign;
+  }
+  updatePresetUI();
+  if (window.api) {
+    if (window.api.setStripPosition) window.api.setStripPosition(choice);
+    if (isTaskbarSide && !keepStart && window.api.setTaskbarAlign) window.api.setTaskbarAlign(nextAlign);
+  }
+}
+
 posGridBtns.forEach(btn => {
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
-    const choice = btn.dataset.posChoice;
-    if (!['left', 'right', 'desktop-left', 'desktop-right'].includes(choice)) return;
-    currentStripPos = choice;
-    const isTaskbarSide = (choice === 'left' || choice === 'right');
-    const keepStart = chkKeepStart && chkKeepStart.checked;
-    const nextAlign = (choice === 'right') ? 'left' : 'center';
-    if (isTaskbarSide && !keepStart) {
-      currentTaskbarAlign = nextAlign;
-    }
-    updatePresetUI();
-    if (window.api) {
-      if (window.api.setStripPosition) window.api.setStripPosition(choice);
-      if (isTaskbarSide && !keepStart && window.api.setTaskbarAlign) window.api.setTaskbarAlign(nextAlign);
-    }
+    applyStripPosChoice(btn.dataset.posChoice);
+  });
+});
+
+miniPosBtns.forEach(btn => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    applyStripPosChoice(btn.dataset.posChoice);
   });
 });
 
@@ -2235,15 +2274,24 @@ if (window.api) {
       }
     });
   });
+  function applyStripStyleChoice(styleChoice) {
+    const nextStyle = styleChoice === 'text-only' ? 'text-only' : 'default';
+    currentStripStyle = nextStyle;
+    updateStripStyleUI();
+    if (window.api && window.api.setStripStyle) {
+      window.api.setStripStyle(nextStyle);
+    }
+  }
   stripStyleBtns.forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const nextStyle = btn.dataset.stripStyle === 'text-only' ? 'text-only' : 'default';
-      currentStripStyle = nextStyle;
-      updateStripStyleUI();
-      if (window.api && window.api.setStripStyle) {
-        window.api.setStripStyle(nextStyle);
-      }
+      applyStripStyleChoice(btn.dataset.stripStyle);
+    });
+  });
+  miniStripStyleBtns.forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      applyStripStyleChoice(btn.dataset.stripStyle);
     });
   });
   diskModeBtns.forEach(btn => {
