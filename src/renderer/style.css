@@ -991,7 +991,9 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  gap: 5px;
   padding-bottom: 6px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
@@ -1092,7 +1094,7 @@ body.bg-light .brand-logo-light {
   line-height: 1;
   text-box-trim: trim-both;
   text-box-edge: cap alphabetic;
-  padding: 3px 8px;
+  padding: 3px 7px;
   font-size: var(--fs-md);
   font-weight: 540;
   border: none;
@@ -1118,7 +1120,7 @@ body.bg-light .brand-logo-light {
 .window-actions {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   flex-wrap: nowrap;
   flex-shrink: 0;
 }
@@ -1130,7 +1132,7 @@ body.bg-light .brand-logo-light {
   line-height: 1;
   text-box-trim: trim-both;
   text-box-edge: cap alphabetic;
-  padding: 3px 6px;
+  padding: 3px 5px;
   font-size: var(--fs-md);
   font-weight: 630;
   border-radius: 12px;
