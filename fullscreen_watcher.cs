@@ -1972,6 +1972,8 @@ class FullscreenWatcher
     static volatile bool stripLayoutDirty = false;
     static string stripSizeMode = "normal";
     static volatile bool stripAutoCompactActive = false;
+    static long lastUiaTrayScanTickMs = 0;
+    static int cachedUiaRightObstacleX = int.MaxValue;
     static bool stripCacheCompact = false;
     static int stripCompactTier = 0;
     static int stripFixedW = 260;
@@ -3402,6 +3404,102 @@ class FullscreenWatcher
         return true;
     }
 
+    static int DetectRightTaskbarObstacleX(IntPtr hTray, RECT trayRc, int trayW, int initialAnchorX)
+    {
+        int rightObstacleL = initialAnchorX;
+        int minAllowedX = trayW / 2;
+
+        // 1) Fast Win32 child window scan (News & Interests, DynamicContentHost, Feeds, TrayButton, IME, etc.)
+        try
+        {
+            IntPtr ch = GetTopWindow(hTray);
+            int guard = 0;
+            while (ch != IntPtr.Zero && guard < 64)
+            {
+                guard++;
+                if (ch != stripHwnd && IsWindowVisible(ch))
+                {
+                    StringBuilder cs = new StringBuilder(128);
+                    GetClassName(ch, cs, 128);
+                    string cls = cs.ToString();
+                    if (!string.Equals(cls, "Start", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(cls, "ReBarWindow32", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(cls, "TrayDummySearchControl", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(cls, "PulseDockStrip", StringComparison.OrdinalIgnoreCase) &&
+                        cls.IndexOf("DesktopWindowContentBridge", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        cls.IndexOf("CoreWindow", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        RECT cr;
+                        if (GetWindowRect(ch, out cr))
+                        {
+                            int cw = cr.Right - cr.Left;
+                            int chH = cr.Bottom - cr.Top;
+                            if (cw > 4 && chH > 4 && cw < (int)(trayW * 0.5))
+                            {
+                                POINT pt = new POINT { X = cr.Left, Y = cr.Top };
+                                MapWindowPoints(IntPtr.Zero, hTray, ref pt, 1);
+                                if (pt.X > minAllowedX && pt.X < rightObstacleL)
+                                {
+                                    rightObstacleL = pt.X;
+                                }
+                            }
+                        }
+                    }
+                }
+                ch = GetWindow(ch, GW_HWNDNEXT);
+            }
+        }
+        catch { }
+
+        // 2) Throttled UIA scan (every 3000ms) for XAML/News/Copilot/Widget elements hosted inside full-width bridges
+        long nowMs = (Stopwatch.GetTimestamp() * 1000L) / Stopwatch.Frequency;
+        if (lastUiaTrayScanTickMs == 0 || (nowMs - lastUiaTrayScanTickMs) >= 3000)
+        {
+            lastUiaTrayScanTickMs = nowMs;
+            int uiaBest = int.MaxValue;
+            try
+            {
+                AutomationElement trayEl = AutomationElement.FromHandle(hTray);
+                if (trayEl != null)
+                {
+                    AutomationElementCollection children = trayEl.FindAll(TreeScope.Children, Condition.TrueCondition);
+                    foreach (AutomationElement el in children)
+                    {
+                        try
+                        {
+                            if (el.Current.IsOffscreen) continue;
+                            System.Windows.Rect br = el.Current.BoundingRectangle;
+                            if (br.IsEmpty || br.Width <= 4 || br.Height <= 4) continue;
+                            string cls = el.Current.ClassName ?? "";
+                            string aid = el.Current.AutomationId ?? "";
+                            if (string.Equals(cls, "PulseDockStrip", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(cls, "Start", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(cls, "ReBarWindow32", StringComparison.OrdinalIgnoreCase) ||
+                                aid.IndexOf("TaskbarFrame", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                continue;
+                            }
+                            if (br.Width >= trayW * 0.45) continue;
+                            int localL = (int)Math.Floor(br.Left - trayRc.Left);
+                            if (localL > minAllowedX && localL < uiaBest)
+                            {
+                                uiaBest = localL;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            cachedUiaRightObstacleX = uiaBest;
+        }
+        if (cachedUiaRightObstacleX > minAllowedX && cachedUiaRightObstacleX < rightObstacleL)
+        {
+            rightObstacleL = cachedUiaRightObstacleX;
+        }
+        return rightObstacleL;
+    }
+
     static string DetectTrayEdge(IntPtr hTray, int trayW, int trayH)
     {
         if (testTrayEdge == "top" || testTrayEdge == "left" || testTrayEdge == "right" || testTrayEdge == "bottom")
@@ -3495,6 +3593,7 @@ class FullscreenWatcher
                 }
             }
         }
+        anchorX = DetectRightTaskbarObstacleX(hTray, rTrayScreen, trayW, anchorX);
 
         int maxW = Math.Max(minW, (int)Math.Floor(trayW * 0.35));
         int rebarGuardX = 4;
