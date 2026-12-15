@@ -283,6 +283,8 @@ let config = {
   moduleOrder: [...DEFAULT_MODULE_ORDER],
   showTemperature: false,
   stripSize: 'normal',
+  stripStyle: 'default',
+  diskDisplayMode: 'gb',
   sidePinned: false,
   sideAlignY: 'middle',
   sideOffsetY: null,
@@ -314,6 +316,12 @@ try {
     }
     if (!['normal', 'compact'].includes(config.stripSize)) {
       config.stripSize = 'normal';
+    }
+    if (!['default', 'text-only'].includes(config.stripStyle)) {
+      config.stripStyle = 'default';
+    }
+    if (!['gb', 'percent'].includes(config.diskDisplayMode)) {
+      config.diskDisplayMode = 'gb';
     }
     if (!['auto', 'left', 'right', 'desktop-left', 'desktop-right'].includes(config.stripPosition)) {
       config.stripPosition = 'auto';
@@ -1848,6 +1856,8 @@ function sendStripMetrics() {
     : ((cachedGpu && typeof cachedGpu.temp === 'number') ? Math.round(cachedGpu.temp) : -1);
   const stripGpuTemp = (config.showTemperature === true && !isNaN(gpuTempEffective) && gpuTempEffective >= 0) ? gpuTempEffective : -1;
   const stripSize = config.stripSize === 'compact' ? 'compact' : 'normal';
+  const stripStyle = config.stripStyle === 'text-only' ? 'text-only' : 'default';
+  const diskDisplayMode = config.diskDisplayMode === 'percent' ? 'percent' : 'gb';
   const effectiveSideBg = (config.bgMode === 'light')
     ? 'light'
     : (config.bgMode === 'dark' ? 'dark' : (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'));
@@ -1859,7 +1869,7 @@ function sendStripMetrics() {
   const sideOffsetY = (typeof config.sideOffsetY === 'number' && !isNaN(config.sideOffsetY) && config.sideOffsetY >= 0)
     ? Math.round(config.sideOffsetY)
     : -1;
-  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|rxb=${Math.round(rxNum)}|txb=${Math.round(txNum)}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}|sbg=${effectiveSideBg}|spin=${sidePinnedFlag}|say=${sideAlignY}|so=${sideOpacity}|soy=${sideOffsetY}`;
+  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|rxb=${Math.round(rxNum)}|txb=${Math.round(txNum)}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}|st=${stripStyle}|ddm=${diskDisplayMode}|sbg=${effectiveSideBg}|spin=${sidePinnedFlag}|say=${sideAlignY}|so=${sideOpacity}|soy=${sideOffsetY}`;
   if (diskModOn) {
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     const dc = diskCache.get(selMount);
@@ -1874,7 +1884,18 @@ function sendStripMetrics() {
       if (process.env.PULSEDOCK_STRIP_TEST_DR !== undefined) dr = parseInt(process.env.PULSEDOCK_STRIP_TEST_DR, 10);
       if (process.env.PULSEDOCK_STRIP_TEST_DW !== undefined) dw = parseInt(process.env.PULSEDOCK_STRIP_TEST_DW, 10);
     }
-    cmd += `|dk=${selMount}|dtot=${dtot}|dused=${dused}|dr=${dr}|dw=${dw}|dok=${dok}`;
+    const orderedMounts = [selMount, ...((Array.isArray(config.addedDrives) ? config.addedDrives : []).filter(m => m && m !== selMount && !isDriveExcluded(m)))];
+    const dkAllTokens = [];
+    for (const m of orderedMounts) {
+      const mNorm = normalizeDriveMount(m);
+      const mdc = diskCache.get(mNorm);
+      if (mdc && mdc.ok && mdc.sizeGB > 0) {
+        const letter = mNorm.slice(0, 1).toUpperCase();
+        const mpct = Math.min(100, Math.max(0, Math.round((mdc.usedGB || 0) * 100 / mdc.sizeGB)));
+        dkAllTokens.push(`${letter}:${mpct}`);
+      }
+    }
+    cmd += `|dk=${selMount}|dtot=${dtot}|dused=${dused}|dr=${dr}|dw=${dw}|dok=${dok}|dkall=${dkAllTokens.join(',')}`;
   }
   sendWatcherCommand(cmd);
 }
@@ -2017,6 +2038,26 @@ ipcMain.on('set-side-opacity', (event, opacity) => {
 ipcMain.on('set-strip-size', (event, size) => {
   if (size === 'normal' || size === 'compact') {
     config.stripSize = size;
+    saveConfig();
+    if (config.taskbarStrip) {
+      sendStripMetrics();
+    }
+  }
+});
+
+ipcMain.on('set-strip-style', (event, style) => {
+  if (style === 'default' || style === 'text-only') {
+    config.stripStyle = style;
+    saveConfig();
+    if (config.taskbarStrip) {
+      sendStripMetrics();
+    }
+  }
+});
+
+ipcMain.on('set-disk-display-mode', (event, mode) => {
+  if (mode === 'gb' || mode === 'percent') {
+    config.diskDisplayMode = mode;
     saveConfig();
     if (config.taskbarStrip) {
       sendStripMetrics();

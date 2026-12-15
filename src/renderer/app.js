@@ -2107,6 +2107,8 @@ const rngSideOpacity = document.getElementById('rng-side-opacity');
 const sideOpacityValEl = document.getElementById('side-opacity-val');
 const chkShowTemp = document.getElementById('chk-show-temp');
 const stripSizeBtns = document.querySelectorAll('#strip-size-switcher .gear-preset-btn');
+const stripStyleBtns = document.querySelectorAll('#strip-style-switcher .gear-preset-btn');
+const diskModeBtns = document.querySelectorAll('#disk-display-switcher .gear-preset-btn');
 const win10TraySection = document.getElementById('win10-tray-section');
 const win10TrayDivider = document.getElementById('win10-tray-divider');
 const win10TrayEdgeBtns = document.querySelectorAll('#win10-tray-edge-switcher .gear-preset-btn');
@@ -2115,11 +2117,21 @@ let currentStripPos = 'auto';
 let currentTaskbarAlign = 'center';
 let showTemperatureEnabled = false;
 let currentStripSize = 'normal';
+let currentStripStyle = 'default';
+let currentDiskMode = 'gb';
 let currentSidePinned = false;
 let currentSideOpacity = 95;
 
 function updateStripSizeUI() {
   stripSizeBtns.forEach(b => b.classList.toggle('active', b.dataset.stripSize === currentStripSize));
+}
+
+function updateStripStyleUI() {
+  stripStyleBtns.forEach(b => b.classList.toggle('active', b.dataset.stripStyle === currentStripStyle));
+}
+
+function updateDiskModeUI() {
+  diskModeBtns.forEach(b => b.classList.toggle('active', b.dataset.diskMode === currentDiskMode));
 }
 
 function updateSideOpacityUI() {
@@ -2189,6 +2201,10 @@ if (window.api) {
       if (chkShowTemp) chkShowTemp.checked = showTemperatureEnabled;
       currentStripSize = (cfg && cfg.stripSize === 'compact') ? 'compact' : 'normal';
       updateStripSizeUI();
+      currentStripStyle = (cfg && cfg.stripStyle === 'text-only') ? 'text-only' : 'default';
+      updateStripStyleUI();
+      currentDiskMode = (cfg && cfg.diskDisplayMode === 'percent') ? 'percent' : 'gb';
+      updateDiskModeUI();
       currentSidePinned = !!(cfg && cfg.sidePinned);
       if (chkSidePin) chkSidePin.checked = currentSidePinned;
       currentSideOpacity = (cfg && typeof cfg.sideOpacity === 'number') ? Math.max(55, Math.min(100, Math.round(cfg.sideOpacity))) : 95;
@@ -2216,6 +2232,28 @@ if (window.api) {
       updateStripSizeUI();
       if (window.api && window.api.setStripSize) {
         window.api.setStripSize(nextSize);
+      }
+    });
+  });
+  stripStyleBtns.forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const nextStyle = btn.dataset.stripStyle === 'text-only' ? 'text-only' : 'default';
+      currentStripStyle = nextStyle;
+      updateStripStyleUI();
+      if (window.api && window.api.setStripStyle) {
+        window.api.setStripStyle(nextStyle);
+      }
+    });
+  });
+  diskModeBtns.forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const nextMode = btn.dataset.diskMode === 'percent' ? 'percent' : 'gb';
+      currentDiskMode = nextMode;
+      updateDiskModeUI();
+      if (window.api && window.api.setDiskDisplayMode) {
+        window.api.setDiskDisplayMode(nextMode);
       }
     });
   });

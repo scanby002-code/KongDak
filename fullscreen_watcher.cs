@@ -708,6 +708,16 @@ class FullscreenWatcher
     [DllImport("pdh.dll")]
     static extern uint PdhCloseQuery(IntPtr hQuery);
 
+    [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+    static extern uint PdhGetFormattedCounterArrayW(IntPtr hCounter, uint dwFormat, ref uint lpdwBufferSize, ref uint lpdwItemCount, IntPtr ItemBuffer);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PDH_FMT_COUNTERVALUE_ITEM_W
+    {
+        public IntPtr szName;
+        public PDH_FMT_COUNTERVALUE FmtValue;
+    }
+
     static string monitoredDrive = "C:";
     static IntPtr pdhQuery = IntPtr.Zero;
     static IntPtr pdhCounterRead = IntPtr.Zero;
@@ -1203,6 +1213,311 @@ class FullscreenWatcher
     static ADL2_OverdriveN_FanControl_Get_Delegate adl2OdNFanGet = null;
     static ADL2_Overdrive5_FanSpeed_Get_Delegate adl2Od5FanGet = null;
 
+    // ADL1 fallback delegates (without context)
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL_Main_Control_Create_Delegate(AdlMallocDelegate callback, int enumConnectedAdapters);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL_Adapter_NumberOfAdapters_Get_Delegate(out int numAdapters);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL_Adapter_AdapterInfo_Get_Delegate(IntPtr info, int inputSize);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL_Adapter_Active_Get_Delegate(int adapterIndex, out int status);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL_Overdrive5_Temperature_Get_Delegate(int adapterIndex, int thermalControllerIndex, ref ADLTemperature temp);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL_Overdrive5_FanSpeed_Get_Delegate(int adapterIndex, int thermalControllerIndex, ref ADLFanSpeedValue lpFanSpeedValue);
+    static bool adlIsV1 = false;
+    static ADL_Overdrive5_Temperature_Get_Delegate adl1Od5TempGet = null;
+    static ADL_Overdrive5_FanSpeed_Get_Delegate adl1Od5FanGet = null;
+
+    // DXGI + PDH fallback for AMD / Intel / non-NVML GPUs
+    [DllImport("dxgi.dll")]
+    static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr ppFactory);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct DXGI_LUID
+    {
+        public uint LowPart;
+        public int HighPart;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DXGI_ADAPTER_DESC1
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string Description;
+        public uint VendorId;
+        public uint DeviceId;
+        public uint SubSysId;
+        public uint Revision;
+        public UIntPtr DedicatedVideoMemory;
+        public UIntPtr DedicatedSystemMemory;
+        public UIntPtr SharedSystemMemory;
+        public DXGI_LUID AdapterLuid;
+        public uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct DXGI_QUERY_VIDEO_MEMORY_INFO
+    {
+        public ulong Budget;
+        public ulong CurrentUsage;
+        public ulong AvailableForReservation;
+        public ulong CurrentReservation;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate uint ComReleaseDelegate(IntPtr pThis);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int ComQueryInterfaceDelegate(IntPtr pThis, ref Guid riid, out IntPtr ppv);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int DxgiEnumAdapters1Delegate(IntPtr pFactory, uint adapter, out IntPtr ppAdapter);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int DxgiGetDesc1Delegate(IntPtr pAdapter, out DXGI_ADAPTER_DESC1 pDesc);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int DxgiQueryVideoMemoryInfoDelegate(IntPtr pAdapter3, uint nodeIndex, uint memorySegmentGroup, out DXGI_QUERY_VIDEO_MEMORY_INFO pInfo);
+
+    static bool dxgiLoaded = false;
+    static bool dxgiIsIntegratedOnly = false;
+    static IntPtr dxgiAdapter3Ptr = IntPtr.Zero;
+    static string dxgiAdapterLuidTag = "";
+    static IntPtr gpuPdhQuery = IntPtr.Zero;
+    static IntPtr gpuPdhCounter = IntPtr.Zero;
+    static IntPtr gpuMemPdhCounter = IntPtr.Zero;
+    static bool gpuPdhPrimed = false;
+    static readonly bool forceDxgiGpuTest = (Environment.GetEnvironmentVariable("PULSEDOCK_TEST_FORCE_DXGI_GPU") == "1");
+
+    static void ReleaseComPtr(ref IntPtr ptr)
+    {
+        if (ptr != IntPtr.Zero)
+        {
+            try
+            {
+                IntPtr vtbl = Marshal.ReadIntPtr(ptr);
+                var rel = (ComReleaseDelegate)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vtbl, 2 * IntPtr.Size), typeof(ComReleaseDelegate));
+                rel(ptr);
+            }
+            catch { }
+            ptr = IntPtr.Zero;
+        }
+    }
+
+    static void InitDXGIAndGpuPdh()
+    {
+        try
+        {
+            Guid iidFactory1 = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+            Guid iidAdapter3 = new Guid("645967A4-1392-4310-A798-8053CE3E93FD");
+            IntPtr factoryPtr = IntPtr.Zero;
+            if (CreateDXGIFactory1(ref iidFactory1, out factoryPtr) != 0 || factoryPtr == IntPtr.Zero) return;
+
+            IntPtr bestAdapter = IntPtr.Zero;
+            DXGI_ADAPTER_DESC1 bestDesc = new DXGI_ADAPTER_DESC1();
+            bool hasBest = false;
+            ulong bestScore = 0;
+
+            try
+            {
+                IntPtr fVtbl = Marshal.ReadIntPtr(factoryPtr);
+                var enumFn = (DxgiEnumAdapters1Delegate)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(fVtbl, 12 * IntPtr.Size), typeof(DxgiEnumAdapters1Delegate));
+                for (uint i = 0; i < 16; i++)
+                {
+                    IntPtr adPtr = IntPtr.Zero;
+                    if (enumFn(factoryPtr, i, out adPtr) != 0 || adPtr == IntPtr.Zero) break;
+                    DXGI_ADAPTER_DESC1 d;
+                    IntPtr aVtbl = Marshal.ReadIntPtr(adPtr);
+                    var descFn = (DxgiGetDesc1Delegate)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(aVtbl, 10 * IntPtr.Size), typeof(DxgiGetDesc1Delegate));
+                    if (descFn(adPtr, out d) == 0)
+                    {
+                        bool isSoftware = ((d.Flags & 2u) != 0) || d.VendorId == 0x1414;
+                        if (!isSoftware && !string.IsNullOrEmpty(d.Description))
+                        {
+                            ulong vram = d.DedicatedVideoMemory.ToUInt64();
+                            ulong shared = d.SharedSystemMemory.ToUInt64();
+                            // Prefer discrete / high dedicated VRAM GPU, fallback to iGPU shared memory
+                            ulong score = (vram > 0) ? (vram + 1024UL * 1024UL * 1024UL * 1024UL) : shared;
+                            if (!hasBest || score > bestScore)
+                            {
+                                ReleaseComPtr(ref bestAdapter);
+                                bestAdapter = adPtr;
+                                bestDesc = d;
+                                bestScore = score;
+                                hasBest = true;
+                                continue;
+                            }
+                        }
+                    }
+                    ReleaseComPtr(ref adPtr);
+                }
+            }
+            finally
+            {
+                ReleaseComPtr(ref factoryPtr);
+            }
+
+            if (hasBest && bestAdapter != IntPtr.Zero)
+            {
+                string rawName = (bestDesc.Description ?? "GPU").Trim();
+                ulong totalVramBytes = bestDesc.DedicatedVideoMemory.ToUInt64();
+                dxgiIsIntegratedOnly = (totalVramBytes == 0);
+                if (dxgiIsIntegratedOnly)
+                {
+                    totalVramBytes = bestDesc.SharedSystemMemory.ToUInt64();
+                }
+                gpuVramTotalMB = totalVramBytes / (1024UL * 1024UL);
+                if (gpuVramTotalMB >= 512)
+                {
+                    double gb = Math.Round(gpuVramTotalMB / 1024.0, 1);
+                    string gbTxt = (Math.Abs(gb - Math.Round(gb)) < 0.05) ? Math.Round(gb).ToString(CultureInfo.InvariantCulture) : gb.ToString("0.0", CultureInfo.InvariantCulture);
+                    gpuModelName = string.Format("{0} ({1} GB)", rawName, gbTxt);
+                }
+                else
+                {
+                    gpuModelName = rawName;
+                }
+                dxgiAdapterLuidTag = string.Format(CultureInfo.InvariantCulture, "luid_0x{0:X8}_0x{1:X8}", (uint)bestDesc.AdapterLuid.HighPart, bestDesc.AdapterLuid.LowPart);
+
+                IntPtr aVtbl = Marshal.ReadIntPtr(bestAdapter);
+                var qiFn = (ComQueryInterfaceDelegate)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(aVtbl, 0), typeof(ComQueryInterfaceDelegate));
+                IntPtr p3 = IntPtr.Zero;
+                if (qiFn(bestAdapter, ref iidAdapter3, out p3) == 0 && p3 != IntPtr.Zero)
+                {
+                    dxgiAdapter3Ptr = p3;
+                }
+                ReleaseComPtr(ref bestAdapter);
+                dxgiLoaded = true;
+                WriteStdoutLine(string.Format("GPU_STATIC:{0}|{1}", gpuModelName, gpuVramTotalMB));
+            }
+        }
+        catch
+        {
+            dxgiLoaded = false;
+        }
+
+        try
+        {
+            uint rc = PdhOpenQuery(null, IntPtr.Zero, out gpuPdhQuery);
+            if (rc == 0 && gpuPdhQuery != IntPtr.Zero)
+            {
+                rc = PdhAddEnglishCounterW(gpuPdhQuery, @"\GPU Engine(*engtype_3D)\Utilization Percentage", IntPtr.Zero, out gpuPdhCounter);
+                if (rc != 0 || gpuPdhCounter == IntPtr.Zero)
+                {
+                    rc = PdhAddEnglishCounterW(gpuPdhQuery, @"\GPU Engine(*)\Utilization Percentage", IntPtr.Zero, out gpuPdhCounter);
+                }
+                string memCounterPath = dxgiIsIntegratedOnly
+                    ? @"\GPU Adapter Memory(*)\Shared Usage"
+                    : @"\GPU Adapter Memory(*)\Dedicated Usage";
+                uint memRc = PdhAddEnglishCounterW(gpuPdhQuery, memCounterPath, IntPtr.Zero, out gpuMemPdhCounter);
+                if ((memRc != 0 || gpuMemPdhCounter == IntPtr.Zero) && !dxgiIsIntegratedOnly)
+                {
+                    PdhAddEnglishCounterW(gpuPdhQuery, @"\GPU Adapter Memory(*)\Shared Usage", IntPtr.Zero, out gpuMemPdhCounter);
+                }
+                if ((rc == 0 && gpuPdhCounter != IntPtr.Zero) || gpuMemPdhCounter != IntPtr.Zero)
+                {
+                    if (PdhCollectQueryData(gpuPdhQuery) == 0) gpuPdhPrimed = true;
+                }
+            }
+        }
+        catch { }
+    }
+
+    static ulong ReadPdhGpuVramUsedMB()
+    {
+        if (gpuPdhQuery == IntPtr.Zero || gpuMemPdhCounter == IntPtr.Zero) return 0;
+        try
+        {
+            if (gpuPdhCounter == IntPtr.Zero && PdhCollectQueryData(gpuPdhQuery) != 0) return 0;
+            uint bufSize = 0, itemCount = 0;
+            PdhGetFormattedCounterArrayW(gpuMemPdhCounter, PDH_FMT_DOUBLE, ref bufSize, ref itemCount, IntPtr.Zero);
+            if (bufSize == 0 || itemCount == 0) return 0;
+
+            IntPtr buf = Marshal.AllocHGlobal((int)bufSize);
+            try
+            {
+                if (PdhGetFormattedCounterArrayW(gpuMemPdhCounter, PDH_FMT_DOUBLE, ref bufSize, ref itemCount, buf) != 0) return 0;
+
+                int itemStride = Marshal.SizeOf(typeof(PDH_FMT_COUNTERVALUE_ITEM_W));
+                double maxAll = 0.0, matchedVal = 0.0;
+                bool matchedAdapter = false;
+                for (uint i = 0; i < itemCount; i++)
+                {
+                    IntPtr ptr = new IntPtr(buf.ToInt64() + (long)i * itemStride);
+                    PDH_FMT_COUNTERVALUE_ITEM_W item = (PDH_FMT_COUNTERVALUE_ITEM_W)Marshal.PtrToStructure(ptr, typeof(PDH_FMT_COUNTERVALUE_ITEM_W));
+                    if (item.FmtValue.CStatus != PDH_CSTATUS_VALID_DATA && item.FmtValue.CStatus != PDH_CSTATUS_NEW_DATA) continue;
+                    double v = item.FmtValue.doubleValue;
+                    if (double.IsNaN(v) || double.IsInfinity(v) || v < 0) continue;
+                    if (v > maxAll) maxAll = v;
+                    if (!string.IsNullOrEmpty(dxgiAdapterLuidTag) && item.szName != IntPtr.Zero)
+                    {
+                        string iName = Marshal.PtrToStringUni(item.szName) ?? "";
+                        if (iName.IndexOf(dxgiAdapterLuidTag, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            matchedAdapter = true;
+                            if (v > matchedVal) matchedVal = v;
+                        }
+                    }
+                }
+                double bytesUsed = matchedAdapter ? matchedVal : maxAll;
+                return (ulong)(bytesUsed / (1024.0 * 1024.0));
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buf);
+            }
+        }
+        catch { return 0; }
+    }
+
+    static int ReadPdhGpuUsagePct()
+    {
+        if (gpuPdhQuery == IntPtr.Zero || gpuPdhCounter == IntPtr.Zero) return 0;
+        try
+        {
+            if (PdhCollectQueryData(gpuPdhQuery) != 0) return 0;
+            if (!gpuPdhPrimed) { gpuPdhPrimed = true; return 0; }
+
+            uint bufSize = 0, itemCount = 0;
+            uint rc = PdhGetFormattedCounterArrayW(gpuPdhCounter, PDH_FMT_DOUBLE, ref bufSize, ref itemCount, IntPtr.Zero);
+            if (bufSize == 0 || itemCount == 0) return 0;
+
+            IntPtr buf = Marshal.AllocHGlobal((int)bufSize);
+            try
+            {
+                rc = PdhGetFormattedCounterArrayW(gpuPdhCounter, PDH_FMT_DOUBLE, ref bufSize, ref itemCount, buf);
+                if (rc != 0) return 0;
+
+                int itemStride = Marshal.SizeOf(typeof(PDH_FMT_COUNTERVALUE_ITEM_W));
+                double sumAdapter = 0.0, sumAll = 0.0;
+                bool matchedAdapter = false;
+                for (uint i = 0; i < itemCount; i++)
+                {
+                    IntPtr ptr = new IntPtr(buf.ToInt64() + (long)i * itemStride);
+                    PDH_FMT_COUNTERVALUE_ITEM_W item = (PDH_FMT_COUNTERVALUE_ITEM_W)Marshal.PtrToStructure(ptr, typeof(PDH_FMT_COUNTERVALUE_ITEM_W));
+                    if (item.FmtValue.CStatus != PDH_CSTATUS_VALID_DATA && item.FmtValue.CStatus != PDH_CSTATUS_NEW_DATA) continue;
+                    double v = item.FmtValue.doubleValue;
+                    if (double.IsNaN(v) || double.IsInfinity(v) || v < 0) continue;
+                    sumAll += v;
+                    if (!string.IsNullOrEmpty(dxgiAdapterLuidTag) && item.szName != IntPtr.Zero)
+                    {
+                        string iName = Marshal.PtrToStringUni(item.szName) ?? "";
+                        if (iName.IndexOf(dxgiAdapterLuidTag, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            matchedAdapter = true;
+                            sumAdapter += v;
+                        }
+                    }
+                }
+                double finalPct = matchedAdapter ? sumAdapter : sumAll;
+                return (int)Math.Max(0, Math.Min(100, Math.Round(finalPct)));
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buf);
+            }
+        }
+        catch { return 0; }
+    }
+
     static void InitADL()
     {
         try
@@ -1220,8 +1535,60 @@ class FullscreenWatcher
             IntPtr pOdNFan = GetProcAddress(adlModule, "ADL2_OverdriveN_FanControl_Get");
             IntPtr pOd5Fan = GetProcAddress(adlModule, "ADL2_Overdrive5_FanSpeed_Get");
 
-            if (pCreate == IntPtr.Zero || pNumAdapters == IntPtr.Zero || pAdapterInfo == IntPtr.Zero) return;
-            if (pOdNTemp == IntPtr.Zero && pOd5Temp == IntPtr.Zero) return;
+            if (pCreate == IntPtr.Zero || pNumAdapters == IntPtr.Zero || pAdapterInfo == IntPtr.Zero || (pOdNTemp == IntPtr.Zero && pOd5Temp == IntPtr.Zero))
+            {
+                // ADL1 fallback (ADL_Main_Control_Create without context)
+                IntPtr p1Create = GetProcAddress(adlModule, "ADL_Main_Control_Create");
+                IntPtr p1Num = GetProcAddress(adlModule, "ADL_Adapter_NumberOfAdapters_Get");
+                IntPtr p1Info = GetProcAddress(adlModule, "ADL_Adapter_AdapterInfo_Get");
+                IntPtr p1Act = GetProcAddress(adlModule, "ADL_Adapter_Active_Get");
+                IntPtr p1Temp = GetProcAddress(adlModule, "ADL_Overdrive5_Temperature_Get");
+                IntPtr p1Fan = GetProcAddress(adlModule, "ADL_Overdrive5_FanSpeed_Get");
+                if (p1Create != IntPtr.Zero && p1Num != IntPtr.Zero && p1Info != IntPtr.Zero && p1Temp != IntPtr.Zero)
+                {
+                    var c1 = (ADL_Main_Control_Create_Delegate)Marshal.GetDelegateForFunctionPointer(p1Create, typeof(ADL_Main_Control_Create_Delegate));
+                    if (c1(adlMallocCallback, 1) == 0)
+                    {
+                        var n1 = (ADL_Adapter_NumberOfAdapters_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Num, typeof(ADL_Adapter_NumberOfAdapters_Get_Delegate));
+                        int nAd = 0;
+                        if (n1(out nAd) == 0 && nAd > 0)
+                        {
+                            const int aSize = 1564;
+                            IntPtr b1 = Marshal.AllocHGlobal(aSize * nAd);
+                            try
+                            {
+                                var i1 = (ADL_Adapter_AdapterInfo_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Info, typeof(ADL_Adapter_AdapterInfo_Get_Delegate));
+                                if (i1(b1, aSize * nAd) == 0)
+                                {
+                                    ADL_Adapter_Active_Get_Delegate a1 = p1Act != IntPtr.Zero
+                                        ? (ADL_Adapter_Active_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Act, typeof(ADL_Adapter_Active_Get_Delegate))
+                                        : null;
+                                    for (int i = 0; i < nAd; i++)
+                                    {
+                                        IntPtr itemPtr = new IntPtr(b1.ToInt64() + (long)i * aSize);
+                                        int idx = Marshal.ReadInt32(itemPtr, 4);
+                                        int vendorId = Marshal.ReadInt32(itemPtr, 276);
+                                        if (vendorId != 1002 && vendorId != 0x1002) continue;
+                                        if (a1 != null) { int st = 0; if (a1(idx, out st) != 0 || st == 0) continue; }
+                                        adlAdapterIndex = idx;
+                                        break;
+                                    }
+                                }
+                            }
+                            finally { Marshal.FreeHGlobal(b1); }
+                            if (adlAdapterIndex >= 0)
+                            {
+                                adl1Od5TempGet = (ADL_Overdrive5_Temperature_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Temp, typeof(ADL_Overdrive5_Temperature_Get_Delegate));
+                                if (p1Fan != IntPtr.Zero)
+                                    adl1Od5FanGet = (ADL_Overdrive5_FanSpeed_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Fan, typeof(ADL_Overdrive5_FanSpeed_Get_Delegate));
+                                adlIsV1 = true;
+                                adlLoaded = true;
+                            }
+                        }
+                    }
+                }
+                return;
+            }
 
             var createFn = (ADL2_Main_Control_Create_Delegate)Marshal.GetDelegateForFunctionPointer(pCreate, typeof(ADL2_Main_Control_Create_Delegate));
             if (createFn(adlMallocCallback, 1, out adlContext) != 0 || adlContext == IntPtr.Zero) return;
@@ -1281,9 +1648,20 @@ class FullscreenWatcher
 
     static int ReadAmdGpuTemp()
     {
-        if (!adlLoaded || adlContext == IntPtr.Zero || adlAdapterIndex < 0) return -1;
+        if (!adlLoaded || adlAdapterIndex < 0) return -1;
         try
         {
+            if (adlIsV1 && adl1Od5TempGet != null)
+            {
+                ADLTemperature t1 = new ADLTemperature();
+                t1.iSize = Marshal.SizeOf(typeof(ADLTemperature));
+                if (adl1Od5TempGet(adlAdapterIndex, 0, ref t1) == 0 && t1.iTemperature > 0)
+                {
+                    return t1.iTemperature / 1000;
+                }
+                return -1;
+            }
+            if (adlContext == IntPtr.Zero) return -1;
             if (adl2OdNTempGet != null)
             {
                 int milliC = 0;
@@ -1308,9 +1686,21 @@ class FullscreenWatcher
 
     static int ReadAmdGpuFan()
     {
-        if (!adlLoaded || adlContext == IntPtr.Zero || adlAdapterIndex < 0) return -1;
+        if (!adlLoaded || adlAdapterIndex < 0) return -1;
         try
         {
+            if (adlIsV1 && adl1Od5FanGet != null)
+            {
+                ADLFanSpeedValue fs1 = new ADLFanSpeedValue();
+                fs1.iSize = Marshal.SizeOf(typeof(ADLFanSpeedValue));
+                fs1.iSpeedType = 1;
+                if (adl1Od5FanGet(adlAdapterIndex, 0, ref fs1) == 0 && fs1.iFanSpeed >= 0 && fs1.iFanSpeed <= 100)
+                {
+                    return fs1.iFanSpeed;
+                }
+                return -1;
+            }
+            if (adlContext == IntPtr.Zero) return -1;
             if (adl2Od5FanGet != null)
             {
                 ADLFanSpeedValue fs = new ADLFanSpeedValue();
@@ -1336,7 +1726,7 @@ class FullscreenWatcher
 
     static void ReadGpuStats()
     {
-        if (nvmlLoaded && nvmlDeviceHandle != IntPtr.Zero)
+        if (!forceDxgiGpuTest && nvmlLoaded && nvmlDeviceHandle != IntPtr.Zero)
         {
             try
             {
@@ -1366,6 +1756,34 @@ class FullscreenWatcher
                 }
             }
             catch { }
+        }
+        else if (dxgiLoaded)
+        {
+            int utilPct = ReadPdhGpuUsagePct();
+            ulong memUsedMB = ReadPdhGpuVramUsedMB();
+            if (memUsedMB == 0 && dxgiAdapter3Ptr != IntPtr.Zero)
+            {
+                try
+                {
+                    IntPtr vtbl = Marshal.ReadIntPtr(dxgiAdapter3Ptr);
+                    var qFn = (DxgiQueryVideoMemoryInfoDelegate)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vtbl, 14 * IntPtr.Size), typeof(DxgiQueryVideoMemoryInfoDelegate));
+                    DXGI_QUERY_VIDEO_MEMORY_INFO mi;
+                    if (qFn(dxgiAdapter3Ptr, 0, 0, out mi) == 0)
+                    {
+                        memUsedMB = mi.CurrentUsage / (1024UL * 1024UL);
+                    }
+                }
+                catch { }
+            }
+            int amdTemp = adlLoaded ? ReadAmdGpuTemp() : -1;
+            int amdFan = adlLoaded ? ReadAmdGpuFan() : -1;
+            WriteStdoutLine(string.Format(CultureInfo.InvariantCulture, "GPU_STATS:{0}|{1}|{2}|{3}|{4}|{5}",
+                utilPct,
+                amdTemp,
+                memUsedMB,
+                gpuVramTotalMB,
+                gpuModelName,
+                amdFan));
         }
         else if (adlLoaded)
         {
@@ -1968,9 +2386,12 @@ class FullscreenWatcher
     static long stripDiskReadBps = -1;
     static long stripDiskWriteBps = -1;
     static volatile bool stripDiskOk = false;
+    static volatile string stripDiskDisplayMode = "gb";
+    static volatile string stripDiskMultiPct = "";
     static volatile bool stripHasStructuredData = false;
     static volatile bool stripLayoutDirty = false;
     static string stripSizeMode = "normal";
+    static string stripStyleMode = "default";
     static volatile bool stripAutoCompactActive = false;
     static long lastUiaTrayScanTickMs = 0;
     static int cachedUiaRightObstacleX = int.MaxValue;
@@ -2030,6 +2451,8 @@ class FullscreenWatcher
     static System.Drawing.Font stripFontVal = null;
     static System.Drawing.Font stripFontNet = null;
     static System.Drawing.Font stripFontBadge = null;
+    static System.Drawing.Font stripFontBigLabel = null;
+    static System.Drawing.Font stripFontBigVal = null;
     static System.Drawing.StringFormat stripFmt = null;
     static System.Drawing.StringFormat stripNarrowFmt = null;
 
@@ -2206,6 +2629,8 @@ class FullscreenWatcher
         if (stripFontVal != null) { stripFontVal.Dispose(); stripFontVal = null; }
         if (stripFontNet != null) { stripFontNet.Dispose(); stripFontNet = null; }
         if (stripFontBadge != null) { stripFontBadge.Dispose(); stripFontBadge = null; }
+        if (stripFontBigLabel != null) { stripFontBigLabel.Dispose(); stripFontBigLabel = null; }
+        if (stripFontBigVal != null) { stripFontBigVal.Dispose(); stripFontBigVal = null; }
         if (stripFmt != null) { stripFmt.Dispose(); stripFmt = null; }
         if (stripNarrowFmt != null) { stripNarrowFmt.Dispose(); stripNarrowFmt = null; }
         if (stripClearBrush != null) { stripClearBrush.Dispose(); stripClearBrush = null; }
@@ -2481,6 +2906,8 @@ class FullscreenWatcher
         stripFontVal = new System.Drawing.Font("Segoe UI", (float)(11.0 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFontNet = new System.Drawing.Font("Segoe UI", (float)(9.5 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFontBadge = new System.Drawing.Font("Segoe UI", (float)(8.0 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        stripFontBigLabel = new System.Drawing.Font("Segoe UI", (float)(9.8 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        stripFontBigVal = new System.Drawing.Font("Segoe UI", (float)(13.4 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFmt = new System.Drawing.StringFormat(System.Drawing.StringFormat.GenericTypographic);
         stripFmt.FormatFlags |= System.Drawing.StringFormatFlags.NoWrap | System.Drawing.StringFormatFlags.MeasureTrailingSpaces;
         stripFmt.Trimming = System.Drawing.StringTrimming.None;
@@ -2639,9 +3066,42 @@ class FullscreenWatcher
         return ((width + quant - 1) / quant) * quant;
     }
 
+    static string GetFormattedDiskDisplayLine(bool withDrivePrefix)
+    {
+        string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
+        if (string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal))
+        {
+            string multi = stripDiskMultiPct ?? "";
+            if (!string.IsNullOrEmpty(multi) && multi.IndexOf(',') >= 0)
+            {
+                string[] items = multi.Split(',');
+                List<string> fmt = new List<string>();
+                foreach (string it in items)
+                {
+                    int colon = it.IndexOf(':');
+                    if (colon > 0 && colon < it.Length - 1)
+                    {
+                        fmt.Add(it.Substring(0, colon + 1) + it.Substring(colon + 1) + "%");
+                    }
+                }
+                if (fmt.Count > 0) return string.Join(" ", fmt.ToArray());
+            }
+            if (stripDiskOk && stripDiskTotGB > 0)
+            {
+                int pct = Math.Min(100, Math.Max(0, (int)Math.Round(stripDiskUsedGB * 100.0 / stripDiskTotGB)));
+                return withDrivePrefix ? (driveChar + ": " + pct + "%") : (pct + "%");
+            }
+            return driveChar + ": --";
+        }
+        return (stripDiskOk && stripDiskTotGB > 0)
+            ? (stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G")
+            : (driveChar + ": --");
+    }
+
     static bool TryMeasureSlotRawWidth(System.Drawing.Graphics mg, string kind, int tier, double scale, bool dynamic, out int rawWidth)
     {
         rawWidth = 0;
+        bool isTextOnly = string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal);
         int inner = (tier >= 2) ? Math.Max(2, (int)Math.Round(3.0 * scale)) : stripInnerGap;
         bool shortLbl = (tier >= 3);
         bool includeUpload = (tier < 4);
@@ -2654,6 +3114,12 @@ class FullscreenWatcher
         if (kind == "cpu" && stripModCpu)
         {
             string lbl = shortLbl ? "C" : "CPU";
+            if (isTextOnly)
+            {
+                int tw = (int)Math.Ceiling(MeasureGdiPlusWidth(mg, stripFontBigLabel, lbl + " ") + MeasureGdiPlusWidth(mg, stripFontBigVal, "100%")) + textExtra;
+                rawWidth = RoundUpQuant(tw, quant);
+                return true;
+            }
             int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
             rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
             return true;
@@ -2663,6 +3129,13 @@ class FullscreenWatcher
             string lbl = shortLbl ? "G" : "GPU";
             int gTemp = stripGpuTempVal;
             string sampleVal = (gTemp >= 0) ? (gTemp.ToString() + "\u00B0C") : "";
+            if (isTextOnly)
+            {
+                float gw = MeasureGdiPlusWidth(mg, stripFontBigLabel, lbl + " ") + MeasureGdiPlusWidth(mg, stripFontBigVal, "100%");
+                if (gTemp >= 0) gw += (float)Math.Max(2.0, 3.0 * scale) + MeasureGdiPlusWidth(mg, stripFontBigLabel, sampleVal);
+                rawWidth = RoundUpQuant((int)Math.Ceiling(gw) + textExtra, quant);
+                return true;
+            }
             float valW = MeasureGdiPlusWidth(mg, stripFontVal, "100%");
             if (gTemp >= 0)
             {
@@ -2675,6 +3148,12 @@ class FullscreenWatcher
         if (kind == "ram" && stripModRam)
         {
             string lbl = shortLbl ? "R" : "RAM";
+            if (isTextOnly)
+            {
+                int tw = (int)Math.Ceiling(MeasureGdiPlusWidth(mg, stripFontBigLabel, lbl + " ") + MeasureGdiPlusWidth(mg, stripFontBigVal, "100%")) + textExtra;
+                rawWidth = RoundUpQuant(tw, quant);
+                return true;
+            }
             int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
             rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
             return true;
@@ -2716,6 +3195,16 @@ class FullscreenWatcher
         if (kind == "disk" && stripModDisk)
         {
             string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
+            bool isPct = string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal);
+            if (isTextOnly)
+            {
+                string disp = GetFormattedDiskDisplayLine(true);
+                string sample = isPct ? (string.IsNullOrEmpty(stripDiskMultiPct) ? "C: 100%" : disp) : "9999/9999G";
+                float mw = dynamic ? MeasureGdiPlusWidth(mg, stripFontBigVal, disp) : MeasureGdiPlusWidth(mg, stripFontBigVal, sample);
+                if (!isPct) mw = Math.Max(mw, MeasureGdiPlusWidth(mg, stripFontBigVal, disp));
+                rawWidth = RoundUpQuant((int)Math.Ceiling(mw) + textExtra, quant);
+                return true;
+            }
             float line1W;
             float line2W;
             if (tier >= 2)
@@ -2724,20 +3213,15 @@ class FullscreenWatcher
                 line2W = MeasureGdiPlusWidth(mg, stripFontVal, "C: 100%");
                 if (dynamic)
                 {
-                    int pct = (stripDiskOk && stripDiskTotGB > 0)
-                        ? Math.Min(100, Math.Max(0, (int)Math.Round(stripDiskUsedGB * 100.0 / stripDiskTotGB)))
-                        : -1;
-                    string actualCap = (pct >= 0) ? (driveChar + ": " + pct + "%") : (driveChar + ": --");
+                    string actualCap = GetFormattedDiskDisplayLine(true);
                     line2W = Math.Max(line2W, MeasureGdiPlusWidth(mg, stripFontVal, actualCap));
                 }
             }
             else
             {
+                string capLine = GetFormattedDiskDisplayLine(isPct);
                 if (dynamic)
                 {
-                    string capLine = (stripDiskOk && stripDiskTotGB > 0)
-                        ? (stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G")
-                        : (driveChar + ": --");
                     line1W = (tier == 0)
                         ? stripDiskSpeedFixedW
                         : MeasureGdiPlusWidth(mg, stripFontLabel, "DISK");
@@ -2748,7 +3232,7 @@ class FullscreenWatcher
                     line1W = (tier == 0)
                         ? stripDiskSpeedFixedW
                         : MeasureGdiPlusWidth(mg, stripFontLabel, "DISK");
-                    line2W = MeasureGdiPlusWidth(mg, stripFontVal, "9999/9999G");
+                    line2W = MeasureGdiPlusWidth(mg, stripFontVal, isPct ? Math.Max(capLine.Length, 7) == 7 ? "C: 100%" : capLine : "9999/9999G");
                 }
             }
             int txtW = (int)Math.Ceiling(Math.Max(line1W, line2W)) + Math.Max(1, (int)Math.Round(1.0 * scale));
@@ -3666,8 +4150,8 @@ class FullscreenWatcher
         ReadTaskbarAlignmentAndWidgets(out taskbarAlNow, out taskbarDaNow);
         string effPos = ResolveEffectiveStripPosition(taskbarAlNow);
 
-        string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}",
-            trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey, effPos, stripAutoCompactActive ? 1 : 0);
+        string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}",
+            trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey, effPos, stripAutoCompactActive ? 1 : 0, stripStyleMode, stripDiskDisplayMode);
 
         bool structuralChange = (layoutKey != stripLayoutKey) || stripLayoutDirty || stripHeldW <= 0;
         bool slotsChanged = !SlotsLayoutEquals(stripSlots, candSlots);
@@ -3785,6 +4269,35 @@ class FullscreenWatcher
     {
         int slotY = slot.Y;
         int slotH = (slot.RowH > 0) ? slot.RowH : h;
+        string valStr = valPct >= 0 ? (valPct.ToString() + "%") : "--%";
+        System.Drawing.SolidBrush valBrush = stripBrushVal;
+        if (useWarnColor)
+        {
+            if (valPct >= 95) valBrush = stripBrushCritRed;
+            else if (valPct >= 85) valBrush = stripBrushWarnOrange;
+        }
+
+        if (string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal))
+        {
+            string lblTxt = label + " ";
+            float lblW = MeasureGdiPlusWidth(g, stripFontBigLabel, lblTxt);
+            float lblY = slotY + (slotH - stripFontBigLabel.Height) / 2.0f + 1.0f;
+            float valY = slotY + (slotH - stripFontBigVal.Height) / 2.0f;
+            g.DrawString(lblTxt, stripFontBigLabel, stripBrushLabel, slot.X, lblY, stripFmt);
+            float vx = slot.X + lblW;
+            g.DrawString(valStr, stripFontBigVal, valBrush, vx, valY, stripFmt);
+            if (tempC >= 0)
+            {
+                float vw = MeasureGdiPlusWidth(g, stripFontBigVal, valStr);
+                string tempTxt = tempC.ToString(CultureInfo.InvariantCulture) + "\u00B0C";
+                System.Drawing.SolidBrush tempBrush = stripBrushLabel;
+                if (tempC >= 85) tempBrush = stripBrushCritRed;
+                else if (tempC >= 75) tempBrush = stripBrushWarnOrange;
+                g.DrawString(tempTxt, stripFontBigLabel, tempBrush, vx + vw + (float)Math.Max(2.0, 3.0 * scale), lblY, stripFmt);
+            }
+            return;
+        }
+
         int bmpY = slotY + (slotH - stripRingBoxSize) / 2;
         if (trackBmp != null)
         {
@@ -3811,13 +4324,6 @@ class FullscreenWatcher
 
         g.DrawString(label, stripFontLabel, stripBrushLabel, textX, topY, stripFmt);
 
-        string valStr = valPct >= 0 ? (valPct.ToString() + "%") : "--%";
-        System.Drawing.SolidBrush valBrush = stripBrushVal;
-        if (useWarnColor)
-        {
-            if (valPct >= 95) valBrush = stripBrushCritRed;
-            else if (valPct >= 85) valBrush = stripBrushWarnOrange;
-        }
         float line2Y = topY + line1H + gapY;
         g.DrawString(valStr, stripFontVal, valBrush, textX, line2Y, stripFmt);
 
@@ -4169,6 +4675,21 @@ class FullscreenWatcher
         int slotY = slot.Y;
         int slotH = (slot.RowH > 0) ? slot.RowH : h;
         string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
+        double exactPct = (stripDiskOk && stripDiskTotGB > 0)
+            ? Math.Min(100.0, Math.Max(0.0, stripDiskUsedGB * 100.0 / stripDiskTotGB))
+            : -1.0;
+        int pct = (exactPct >= 0.0) ? (int)Math.Round(exactPct) : -1;
+
+        if (string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal))
+        {
+            string disp = GetFormattedDiskDisplayLine(true);
+            float valY = slotY + (slotH - stripFontBigVal.Height) / 2.0f;
+            System.Drawing.SolidBrush db = stripBrushVal;
+            if (string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal) && pct >= 95) db = stripBrushCritRed;
+            g.DrawString(disp, stripFontBigVal, db, slot.X, valY, stripFmt);
+            return;
+        }
+
         if (stripTrackDiskBmp == null || !string.Equals(stripCacheDiskBadge, driveChar, StringComparison.Ordinal))
         {
             if (stripTrackDiskBmp != null) stripTrackDiskBmp.Dispose();
@@ -4182,10 +4703,6 @@ class FullscreenWatcher
             g.DrawImageUnscaled(stripTrackDiskBmp, slot.X, bmpY);
         }
 
-        double exactPct = (stripDiskOk && stripDiskTotGB > 0)
-            ? Math.Min(100.0, Math.Max(0.0, stripDiskUsedGB * 100.0 / stripDiskTotGB))
-            : -1.0;
-        int pct = (exactPct >= 0.0) ? (int)Math.Round(exactPct) : -1;
         if (exactPct > 0.0 && stripPenDisk != null)
         {
             System.Drawing.Color usageCol = GetDiskUsageColor(exactPct);
@@ -4206,7 +4723,7 @@ class FullscreenWatcher
 
         if (stripCompactTier >= 2)
         {
-            string shortCap = (pct >= 0) ? (driveChar + ": " + pct + "%") : (driveChar + ": --");
+            string shortCap = GetFormattedDiskDisplayLine(true);
             float topSingle = slotY + (slotH - line2H) / 2.0f;
             g.DrawString(shortCap, stripFontVal, stripBrushVal, textX, topSingle, stripFmt);
             return;
@@ -4215,9 +4732,8 @@ class FullscreenWatcher
         float topY = slotY + (slotH - (line1H + gapY + line2H)) / 2.0f;
         long drBps = Interlocked.Read(ref stripDiskReadBps);
         long dwBps = Interlocked.Read(ref stripDiskWriteBps);
-        string capLine = (stripDiskOk && stripDiskTotGB > 0)
-            ? (stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G")
-            : (driveChar + ": --");
+        bool isPctMode = string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal);
+        string capLine = GetFormattedDiskDisplayLine(isPctMode);
 
         if (stripCompactTier == 0)
         {
@@ -4577,12 +5093,7 @@ class FullscreenWatcher
             string ioTxt = "R " + FormatDiskCompactRate(drBps) + " W " + FormatDiskCompactRate(dwBps);
             DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, ioTxt, textX, topY, textW, false);
 
-            string capTxt = (pct >= 0) ? (driveChar + ": " + pct + "%") : (driveChar + ": --");
-            if (stripDiskOk && stripDiskTotGB > 0)
-            {
-                string fullCap = stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G";
-                if (MeasureGdiPlusWidth(g, stripFontVal, fullCap) <= textW) capTxt = fullCap;
-            }
+            string capTxt = GetFormattedDiskDisplayLine(true);
             DrawNarrowClipped(g, stripFontVal, stripBrushVal, capTxt, textX, topY + line1H + gapY, textW, false);
         }
         else if (slot.Kind == "weather")
@@ -4905,13 +5416,13 @@ class FullscreenWatcher
         System.Drawing.Graphics g = stripDibGraphics;
 
         bool shortLbl = (stripCompactTier >= 3);
-        string curCpuSig = stripCpuVal.ToString() + "|" + (shortLbl ? 1 : 0);
-        string curGpuSig = stripGpuVal.ToString() + "|" + stripGpuTempVal.ToString() + "|" + (shortLbl ? 1 : 0);
-        string curRamSig = stripRamVal.ToString() + "|" + (shortLbl ? 1 : 0);
+        string curCpuSig = stripCpuVal.ToString() + "|" + (shortLbl ? 1 : 0) + "|" + stripStyleMode;
+        string curGpuSig = stripGpuVal.ToString() + "|" + stripGpuTempVal.ToString() + "|" + (shortLbl ? 1 : 0) + "|" + stripStyleMode;
+        string curRamSig = stripRamVal.ToString() + "|" + (shortLbl ? 1 : 0) + "|" + stripStyleMode;
         string curNetSig = FormatIStatNetRate(stripNetRxBps, stripRxStr) + "|" + FormatIStatNetRate(stripNetTxBps, stripTxStr) + "|" + stripCompactTier + "|" + ((int)Math.Round(CalcNetLedIntensity(stripNetRxBps) * 10.0f)).ToString() + "|" + ((int)Math.Round(CalcNetLedIntensity(stripNetTxBps) * 10.0f)).ToString() + "|" + stripNetSampleGen.ToString();
         string curWthSig = (stripWeatherIconKind ?? "") + "|" + (stripWeatherCondStr ?? "") + "|" + (stripTempStr ?? "");
         string curDiskSig = (stripDiskMount ?? "C:") + "|" + (stripDiskOk ? 1 : 0) + "|" + stripDiskUsedGB + "|" + stripDiskTotGB + "|" +
-            FormatDiskCompactRate(Interlocked.Read(ref stripDiskReadBps)) + "|" + FormatDiskCompactRate(Interlocked.Read(ref stripDiskWriteBps)) + "|" + stripCompactTier;
+            FormatDiskCompactRate(Interlocked.Read(ref stripDiskReadBps)) + "|" + FormatDiskCompactRate(Interlocked.Read(ref stripDiskWriteBps)) + "|" + stripCompactTier + "|" + stripStyleMode + "|" + stripDiskDisplayMode + "|" + (stripDiskMultiPct ?? "");
 
         bool anySlotDirty = doFull;
         if (!anySlotDirty)
@@ -6063,9 +6574,10 @@ class FullscreenWatcher
 
         EmitDrivesIfChanged(true);
         WriteStdoutLine("TRAY_THEME:light=" + (ReadSystemUsesLightTheme() ? "1" : "0"));
-        InitNVML();
-        if (!nvmlLoaded)
+        if (!forceDxgiGpuTest) InitNVML();
+        if (!nvmlLoaded || forceDxgiGpuTest)
         {
+            InitDXGIAndGpuPdh();
             InitADL();
         }
 
@@ -6326,6 +6838,33 @@ class FullscreenWatcher
                                 if (!string.Equals(stripSizeMode, normSize, StringComparison.Ordinal))
                                 {
                                     stripSizeMode = normSize;
+                                    stripLayoutDirty = true;
+                                }
+                            }
+                            else if (k == "st")
+                            {
+                                string normSt = (v == "text-only") ? "text-only" : "default";
+                                if (!string.Equals(stripStyleMode, normSt, StringComparison.Ordinal))
+                                {
+                                    stripStyleMode = normSt;
+                                    stripLayoutDirty = true;
+                                    stripForceFullRedraw = true;
+                                }
+                            }
+                            else if (k == "ddm")
+                            {
+                                string normDdm = (v == "percent") ? "percent" : "gb";
+                                if (!string.Equals(stripDiskDisplayMode, normDdm, StringComparison.Ordinal))
+                                {
+                                    stripDiskDisplayMode = normDdm;
+                                    stripLayoutDirty = true;
+                                }
+                            }
+                            else if (k == "dkall")
+                            {
+                                if (!string.Equals(stripDiskMultiPct, v, StringComparison.Ordinal))
+                                {
+                                    stripDiskMultiPct = v;
                                     stripLayoutDirty = true;
                                 }
                             }
