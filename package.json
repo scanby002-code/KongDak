@@ -1,7 +1,7 @@
 {
   "name": "pulsedock",
   "productName": "KongDak",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "description": "KongDak - Premium Windows Taskbar & System Status Monitor",
   "main": "src/main.js",
   "scripts": {

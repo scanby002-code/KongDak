@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>KongDak v1.1.4 이토랜드 게시물 미리보기</title>
+</head>
+<body style="background:#f1f5f9; padding:24px; margin:0;">
+  <div style="background:#ffffff; border-radius:14px; padding:24px; max-width:760px; margin:0 auto; border:1px solid #cbd5e1;">
+    <div style="font-family:'Pretendard','Malgun Gothic',sans-serif; max-width:760px; margin:0 auto; line-height:1.7; color:#1e293b; font-size:15px;">
+      <div style="background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%); color:#f8fafc; padding:24px 28px; border-radius:14px; margin-bottom:20px;">
+        <div style="font-size:12px; font-weight:700; color:#38bdf8; letter-spacing:0.8px; margin-bottom:6px;">KONGDAK v1.1.4 RELEASE</div>
+        <h2 style="margin:0 0 8px 0; font-size:22px; color:#ffffff;">콩닥 (KongDak) v1.1.4 — 우클릭 메뉴 · 업데이트 확인 완성 &amp; 위젯 겹침 해결 · 멀티 모니터 지원</h2>
+        <p style="margin:0; font-size:14px; color:#cbd5e1;">초저부하(평균 CPU 0.1% 미만 · 자식 프로세스 0개) 작업표시줄 &amp; 바탕화면 시스템 모니터 <strong>콩닥</strong>의 v1.1.4 정식 업데이트를 공개합니다.</p>
+      </div>
+
+      <h3 style="font-size:17px; border-bottom:2px solid #e2e8f0; padding-bottom:6px; margin-top:22px;">✨ v1.1.4 주요 개선 사항</h3>
+      <ul style="padding-left:20px; margin:10px 0 18px 0;">
+        <li><strong>콩닥 본체 우클릭 메뉴 위치 &amp; 바깥 클릭 즉시 닫힘 완성</strong>: 작업줄·사이드 위젯 우클릭 시 메뉴 왼쪽 기준이 마우스 클릭 지점에 정확히 맞춰 열리며, 바탕화면·작업줄·다른 창을 클릭하거나 <code>Esc</code>를 누르면 즉시 깔끔하게 닫힙니다.</li>
+        <li><strong>윈도우 업데이트 알림 클릭 &amp; <code>⚙️ 업데이트 확인</code> 즉시 반응</strong>: 알림 클릭 시 GitHub 최신 릴리즈가 즉시 열리고, <code>⚙️ 업데이트 확인</code> 클릭 시 확인 중·최신 버전·새 버전 다운로드 페이지 열기·네트워크 오류 안내가 바로 표시됩니다.</li>
+        <li><strong>작업줄 우측 날씨/위젯(<code>6°C 흐림</code> 등) 겹침 해결</strong>: Windows 10/11 환경에서 트레이 왼쪽 날씨·뉴스 위젯 위를 콩닥이 덮지 않고 그 왼쪽에 안전하게 배치됩니다.</li>
+        <li><strong>멀티 모니터(서브 모니터) 선택 지원</strong>: 모니터가 2대 이상 연결된 경우 ⚙ 설정 및 우클릭 메뉴에 <strong>모니터 선택</strong>(<code>주 모니터 (1)</code>, <code>모니터 2</code> ...)이 표시됩니다. (단일 모니터 PC에서는 숨김)</li>
+      </ul>
+
+      <div style="margin:14px 0 18px 0; text-align:center;">
+        <img src="captures_v112_guide/04_context_menu.png" alt="콩닥 본체 우클릭 메뉴" style="max-width:340px; width:100%; border-radius:12px; border:1px solid #cbd5e1;">
+      </div>
+
+      <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:12px; padding:16px 20px; margin-bottom:20px;">
+        <strong style="color:#b45309;">🛡️ 백신 오진 없는 안전 설계</strong>
+        <p style="margin:8px 0 0 0; font-size:14px; color:#475569;">
+          KongDak은 <strong>WinRing0 같은 커널 드라이버나 관리자 권한을 일절 사용하지 않으며</strong>, Windows 및 그래픽 드라이버에 기본 내장된 공식 API(DXGI, PDH, NVML, ADL)만 사용하므로 백신 오진 걱정 없이 안심하고 쓰실 수 있습니다.
+        </p>
+      </div>
+
+      <h3 style="font-size:17px; border-bottom:2px solid #e2e8f0; padding-bottom:6px;">📥 다운로드 (GitHub 공식 릴리즈 v1.1.4)</h3>
+      <div style="display:flex; flex-wrap:wrap; gap:10px; margin:12px 0 14px 0;">
+        <a href="https://github.com/scanby002-code/KongDak/releases/download/v1.1.4/KongDak-Setup-1.1.4.exe" style="display:inline-block; background:#0284c7; color:#ffffff; text-decoration:none; padding:10px 18px; border-radius:8px; font-weight:700;">설치형 다운로드 (KongDak-Setup-1.1.4.exe)</a>
+        <a href="https://github.com/scanby002-code/KongDak/releases/download/v1.1.4/KongDak-Portable-1.1.4.exe" style="display:inline-block; background:#334155; color:#ffffff; text-decoration:none; padding:10px 18px; border-radius:8px; font-weight:700;">포터블 다운로드 (KongDak-Portable-1.1.4.exe)</a>
+      </div>
+      <p style="font-size:13px; color:#64748b; margin:0 0 10px 0;">
+        ※ 릴리즈 전체 보기: <a href="https://github.com/scanby002-code/KongDak/releases/tag/v1.1.4" style="color:#0284c7;">https://github.com/scanby002-code/KongDak/releases/tag/v1.1.4</a><br>
+        ※ 개인 개발 배포본이므로 첫 실행 시 <em>"Windows의 PC 보호"</em> 창이 뜨면 <strong>[추가 정보] → [실행]</strong>을 눌러 주세요.
+      </p>
+    </div>
+  </div>
+</body>
+</html>
