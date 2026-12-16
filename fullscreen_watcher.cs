@@ -2168,26 +2168,20 @@ class FullscreenWatcher
                         RECT r;
                         if (GetWindowRect(fg, out r))
                         {
-                            if (r.Left <= 5 && r.Top <= 5 && r.Right >= primaryW - 5 && r.Bottom >= primaryH - 5)
-                            {
-                                return true;
-                            }
-
                             IntPtr targetMon = GetTargetMonitorHandle();
                             IntPtr hMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
                             MONITORINFO mi = new MONITORINFO();
                             mi.cbSize = Marshal.SizeOf(mi);
                             if (GetMonitorInfo(hMon, ref mi))
                             {
-                                if (r.Left <= mi.rcMonitor.Left + 5 &&
+                                bool onTargetMon = (targetMon != IntPtr.Zero) ? (hMon == targetMon) : (mi.rcMonitor.Left == 0 && mi.rcMonitor.Top == 0);
+                                if (onTargetMon &&
+                                    r.Left <= mi.rcMonitor.Left + 5 &&
                                     r.Top <= mi.rcMonitor.Top + 5 &&
                                     r.Right >= mi.rcMonitor.Right - 5 &&
                                     r.Bottom >= mi.rcMonitor.Bottom - 5)
                                 {
-                                    if (targetMon != IntPtr.Zero ? (hMon == targetMon) : (mi.rcMonitor.Left == 0 && mi.rcMonitor.Top == 0))
-                                    {
-                                        return true;
-                                    }
+                                    return true;
                                 }
                             }
                         }
@@ -2209,16 +2203,27 @@ class FullscreenWatcher
                         RECT r;
                         if (GetWindowRect(fg, out r))
                         {
-                            if (r.Bottom >= primaryH - 5)
+                            IntPtr targetMon = GetTargetMonitorHandle();
+                            IntPtr hMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+                            MONITORINFO mi = new MONITORINFO();
+                            mi.cbSize = Marshal.SizeOf(mi);
+                            if (GetMonitorInfo(hMon, ref mi))
                             {
-                                return true;
+                                bool onTargetMon = (targetMon != IntPtr.Zero) ? (hMon == targetMon) : (mi.rcMonitor.Left == 0 && mi.rcMonitor.Top == 0);
+                                if (onTargetMon && r.Bottom >= mi.rcMonitor.Bottom - 5)
+                                {
+                                    return true;
+                                }
                             }
                         }
                     }
                 }
                 else
                 {
-                    return true;
+                    if (stripTargetMonitorIndex == 0)
+                    {
+                        return true;
+                    }
                 }
             }
         }
@@ -2472,6 +2477,10 @@ class FullscreenWatcher
     static System.Drawing.SolidBrush stripClearBrush = null;
     static System.Drawing.SolidBrush stripBrushLabel = null;
     static System.Drawing.SolidBrush stripBrushVal = null;
+    static System.Drawing.SolidBrush stripBrushModCpu = null;
+    static System.Drawing.SolidBrush stripBrushModGpu = null;
+    static System.Drawing.SolidBrush stripBrushModRam = null;
+    static System.Drawing.SolidBrush stripBrushModDisk = null;
     static System.Drawing.SolidBrush stripBrushWarnOrange = null;
     static System.Drawing.SolidBrush stripBrushCritRed = null;
     static System.Drawing.SolidBrush stripBrushNetDownArrow = null;
@@ -2649,6 +2658,10 @@ class FullscreenWatcher
         if (stripClearBrush != null) { stripClearBrush.Dispose(); stripClearBrush = null; }
         if (stripBrushLabel != null) { stripBrushLabel.Dispose(); stripBrushLabel = null; }
         if (stripBrushVal != null) { stripBrushVal.Dispose(); stripBrushVal = null; }
+        if (stripBrushModCpu != null) { stripBrushModCpu.Dispose(); stripBrushModCpu = null; }
+        if (stripBrushModGpu != null) { stripBrushModGpu.Dispose(); stripBrushModGpu = null; }
+        if (stripBrushModRam != null) { stripBrushModRam.Dispose(); stripBrushModRam = null; }
+        if (stripBrushModDisk != null) { stripBrushModDisk.Dispose(); stripBrushModDisk = null; }
         if (stripBrushWarnOrange != null) { stripBrushWarnOrange.Dispose(); stripBrushWarnOrange = null; }
         if (stripBrushCritRed != null) { stripBrushCritRed.Dispose(); stripBrushCritRed = null; }
         if (stripBrushNetDownArrow != null) { stripBrushNetDownArrow.Dispose(); stripBrushNetDownArrow = null; }
@@ -2919,7 +2932,7 @@ class FullscreenWatcher
         stripFontVal = new System.Drawing.Font("Segoe UI", (float)(11.0 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFontNet = new System.Drawing.Font("Segoe UI", (float)(9.5 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFontBadge = new System.Drawing.Font("Segoe UI", (float)(8.0 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
-        stripFontBigLabel = new System.Drawing.Font("Segoe UI", (float)(9.8 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        stripFontBigLabel = new System.Drawing.Font("Segoe UI", (float)(13.4 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFontBigVal = new System.Drawing.Font("Segoe UI", (float)(13.4 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFmt = new System.Drawing.StringFormat(System.Drawing.StringFormat.GenericTypographic);
         stripFmt.FormatFlags |= System.Drawing.StringFormatFlags.NoWrap | System.Drawing.StringFormatFlags.MeasureTrailingSpaces;
@@ -2957,6 +2970,10 @@ class FullscreenWatcher
 
         stripBrushLabel = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(51, 65, 85) : System.Drawing.Color.FromArgb(148, 163, 184));
         stripBrushVal = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(15, 23, 42) : System.Drawing.Color.FromArgb(255, 255, 255));
+        stripBrushModCpu = new System.Drawing.SolidBrush(cCpu);
+        stripBrushModGpu = new System.Drawing.SolidBrush(cGpu);
+        stripBrushModRam = new System.Drawing.SolidBrush(cRam);
+        stripBrushModDisk = new System.Drawing.SolidBrush(cDisk);
         stripBrushWarnOrange = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(194, 90, 0) : System.Drawing.Color.FromArgb(245, 158, 11));
         stripBrushCritRed = new System.Drawing.SolidBrush(lt ? System.Drawing.Color.FromArgb(220, 38, 38) : System.Drawing.Color.FromArgb(239, 68, 68));
         // iStat-style Vivid Blue (Download) & Vivid Red (Upload)
@@ -3145,7 +3162,7 @@ class FullscreenWatcher
             if (isTextOnly)
             {
                 float gw = MeasureGdiPlusWidth(mg, stripFontBigLabel, lbl + " ") + MeasureGdiPlusWidth(mg, stripFontBigVal, "100%");
-                if (gTemp >= 0) gw += (float)Math.Max(2.0, 2.5 * scale) + MeasureGdiPlusWidth(mg, stripFontLabel, sampleVal);
+                if (gTemp >= 0) gw += (float)Math.Max(2.0, 2.5 * scale) + MeasureGdiPlusWidth(mg, stripFontBigLabel, sampleVal);
                 rawWidth = RoundUpQuant((int)Math.Ceiling(gw) + textExtra, quant);
                 return true;
             }
@@ -4386,20 +4403,24 @@ class FullscreenWatcher
         {
             string lblTxt = label + " ";
             float lblW = MeasureGdiPlusWidth(g, stripFontBigLabel, lblTxt);
-            float lblY = slotY + (slotH - stripFontBigLabel.Height) / 2.0f + 1.0f;
+            float lblY = slotY + (slotH - stripFontBigLabel.Height) / 2.0f;
             float valY = slotY + (slotH - stripFontBigVal.Height) / 2.0f;
-            g.DrawString(lblTxt, stripFontBigLabel, stripBrushLabel, slot.X, lblY, stripFmt);
+            System.Drawing.SolidBrush modBrush = stripBrushLabel;
+            if (label == "CPU" || label == "C") modBrush = stripBrushModCpu ?? stripBrushLabel;
+            else if (label == "GPU" || label == "G") modBrush = stripBrushModGpu ?? stripBrushLabel;
+            else if (label == "RAM" || label == "R") modBrush = stripBrushModRam ?? stripBrushLabel;
+            g.DrawString(lblTxt, stripFontBigLabel, modBrush, slot.X, lblY, stripFmt);
             float vx = slot.X + lblW;
-            g.DrawString(valStr, stripFontBigVal, valBrush, vx, valY, stripFmt);
+            // B-plan color rule: numbers use default contrast color (white on dark, dark on light)
+            g.DrawString(valStr, stripFontBigVal, stripBrushVal, vx, valY, stripFmt);
             if (tempC >= 0)
             {
                 float vw = MeasureGdiPlusWidth(g, stripFontBigVal, valStr);
                 string tempTxt = tempC.ToString(CultureInfo.InvariantCulture) + "\u00B0C";
-                System.Drawing.SolidBrush tempBrush = stripBrushLabel;
+                System.Drawing.SolidBrush tempBrush = stripBrushVal;
                 if (tempC >= 85) tempBrush = stripBrushCritRed;
                 else if (tempC >= 75) tempBrush = stripBrushWarnOrange;
-                float tY = slotY + (slotH - stripFontLabel.Height) / 2.0f + 1.0f;
-                g.DrawString(tempTxt, stripFontLabel, tempBrush, vx + vw + (float)Math.Max(2.0, 2.5 * scale), tY, stripFmt);
+                g.DrawString(tempTxt, stripFontBigLabel, tempBrush, vx + vw + (float)Math.Max(2.0, 2.5 * scale), lblY, stripFmt);
             }
             return;
         }
@@ -4787,9 +4808,36 @@ class FullscreenWatcher
         {
             string disp = GetFormattedDiskDisplayLine(true);
             float valY = slotY + (slotH - stripFontBigVal.Height) / 2.0f;
-            System.Drawing.SolidBrush db = stripBrushVal;
-            if (string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal) && pct >= 95) db = stripBrushCritRed;
-            g.DrawString(disp, stripFontBigVal, db, slot.X, valY, stripFmt);
+            System.Drawing.SolidBrush diskLblBrush = stripBrushModDisk ?? stripBrushLabel;
+            float curX = slot.X;
+            string[] parts = disp.Split(' ');
+            for (int pi = 0; pi < parts.Length; pi++)
+            {
+                string part = parts[pi];
+                if (string.IsNullOrEmpty(part)) continue;
+                int colonIdx = part.IndexOf(':');
+                if (colonIdx > 0)
+                {
+                    string pfx = part.Substring(0, colonIdx + 1);
+                    string rest = part.Substring(colonIdx + 1);
+                    g.DrawString(pfx, stripFontBigLabel, diskLblBrush, curX, valY, stripFmt);
+                    curX += MeasureGdiPlusWidth(g, stripFontBigLabel, pfx);
+                    if (!string.IsNullOrEmpty(rest))
+                    {
+                        g.DrawString(rest, stripFontBigVal, stripBrushVal, curX, valY, stripFmt);
+                        curX += MeasureGdiPlusWidth(g, stripFontBigVal, rest);
+                    }
+                }
+                else
+                {
+                    g.DrawString(part, stripFontBigVal, stripBrushVal, curX, valY, stripFmt);
+                    curX += MeasureGdiPlusWidth(g, stripFontBigVal, part);
+                }
+                if (pi < parts.Length - 1)
+                {
+                    curX += MeasureGdiPlusWidth(g, stripFontBigVal, " ");
+                }
+            }
             return;
         }
 
