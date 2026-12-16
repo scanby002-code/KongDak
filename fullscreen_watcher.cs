@@ -2410,9 +2410,16 @@ class FullscreenWatcher
     static string stripStyleMode = "default";
     static volatile int stripTargetMonitorIndex = 0;
     static volatile bool stripAutoCompactActive = false;
-    static long lastUiaTrayScanTickMs = 0;
-    static int cachedUiaRightObstacleX = int.MaxValue;
+    static volatile int cachedUiaRightObstacleX = int.MaxValue;
     static IntPtr lastUiaTrayHwnd = IntPtr.Zero;
+    static IntPtr uiaTargetTrayHwnd = IntPtr.Zero;
+    static RECT uiaTargetTrayRc = new RECT();
+    static volatile int uiaTargetTrayW = 0;
+    static volatile int uiaMinAllowedX = 0;
+    static readonly object uiaLock = new object();
+    static readonly AutoResetEvent uiaWakeEvent = new AutoResetEvent(false);
+    static volatile bool uiaWorkerStarted = false;
+    static volatile bool uiaStopRequested = false;
     static bool stripCacheCompact = false;
     static int stripCompactTier = 0;
     static int stripFixedW = 260;
@@ -3271,7 +3278,15 @@ class FullscreenWatcher
 
     static int ResolveSlotReservedWidth(string kind, int neededW, int tier, double scale, DateTime nowUtc)
     {
-        string ctxKey = string.Format(CultureInfo.InvariantCulture, "{0}|{1:0.00}", tier, scale);
+        string ctxKey = string.Format(CultureInfo.InvariantCulture, "{0}|{1:0.00}|{2}|{3}|{4}|{5}|{6}|{7}",
+            tier,
+            scale,
+            stripStyleMode ?? "default",
+            stripSizeMode ?? "normal",
+            stripDiskDisplayMode ?? "gb",
+            (stripGpuTempVal >= 0) ? 1 : 0,
+            stripTargetMonitorIndex,
+            stripActiveOrderKey ?? "");
         SlotWidthState st;
         if (!slotWidthStates.TryGetValue(kind, out st))
         {
@@ -3280,6 +3295,7 @@ class FullscreenWatcher
         }
         if (st.ReservedW <= 0 || !string.Equals(st.ContextKey, ctxKey, StringComparison.Ordinal))
         {
+            // Layout/module/style/monitor config changed: allow clean recalculation (grow or shrink)
             st.ReservedW = neededW;
             st.ContextKey = ctxKey;
             st.UnderSinceUtc = DateTime.MinValue;
@@ -3288,39 +3304,11 @@ class FullscreenWatcher
         }
         else if (neededW > st.ReservedW)
         {
-            // Grow slot immediately when text exceeds current reserved width
+            // Upward ratchet only during normal metric updates (prevents SetWindowPos churn)
             st.ReservedW = neededW;
             st.UnderSinceUtc = DateTime.MinValue;
             st.UnderPeakW = 0;
             st.LastIncreaseUtc = nowUtc;
-        }
-        else if (neededW < st.ReservedW)
-        {
-            // Hold smaller target width before shrinking once (25s hold + 25s post-increase hysteresis for disk, 60s for others)
-            bool isDisk = string.Equals(kind, "disk", StringComparison.Ordinal);
-            double holdSec = isDisk ? 25.0 : 60.0;
-            double hystSec = isDisk ? 25.0 : 0.0;
-            if (st.UnderSinceUtc == DateTime.MinValue)
-            {
-                st.UnderSinceUtc = nowUtc;
-                st.UnderPeakW = neededW;
-            }
-            else
-            {
-                if (neededW > st.UnderPeakW) st.UnderPeakW = neededW;
-                bool hystOk = (hystSec <= 0.0) || (st.LastIncreaseUtc == DateTime.MinValue) || ((nowUtc - st.LastIncreaseUtc).TotalSeconds >= hystSec);
-                if ((nowUtc - st.UnderSinceUtc).TotalSeconds >= holdSec && hystOk)
-                {
-                    st.ReservedW = st.UnderPeakW;
-                    st.UnderSinceUtc = DateTime.MinValue;
-                    st.UnderPeakW = 0;
-                }
-            }
-        }
-        else
-        {
-            st.UnderSinceUtc = DateTime.MinValue;
-            st.UnderPeakW = 0;
         }
         return st.ReservedW;
     }
@@ -3998,12 +3986,113 @@ class FullscreenWatcher
         return true;
     }
 
+    static int ScanTaskbarUiaObstacleWithCache(IntPtr hTray, RECT trayRc, int trayW, int minAllowedX)
+    {
+        int uiaBest = int.MaxValue;
+        try
+        {
+            AutomationElement trayEl = AutomationElement.FromHandle(hTray);
+            if (trayEl != null)
+            {
+                Condition widgetCond = new OrCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Pane),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Custom)
+                );
+                CacheRequest cr = new CacheRequest();
+                cr.TreeScope = TreeScope.Element;
+                cr.Add(AutomationElement.IsOffscreenProperty);
+                cr.Add(AutomationElement.BoundingRectangleProperty);
+                cr.Add(AutomationElement.ClassNameProperty);
+                cr.Add(AutomationElement.AutomationIdProperty);
+                using (cr.Activate())
+                {
+                    AutomationElementCollection items = trayEl.FindAll(TreeScope.Descendants, widgetCond);
+                    foreach (AutomationElement el in items)
+                    {
+                        try
+                        {
+                            if (el.Cached.IsOffscreen) continue;
+                            System.Windows.Rect br = el.Cached.BoundingRectangle;
+                            if (br.IsEmpty || br.Width <= 4 || br.Height <= 4) continue;
+                            if (br.Width >= trayW * 0.35) continue;
+                            string cls = el.Cached.ClassName ?? "";
+                            string aid = el.Cached.AutomationId ?? "";
+                            if (string.Equals(cls, "PulseDockStrip", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(cls, "Start", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(cls, "ReBarWindow32", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(cls, "MSTaskListWClass", StringComparison.OrdinalIgnoreCase) ||
+                                cls.IndexOf("TaskList", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                aid.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase) ||
+                                aid.IndexOf("TaskbarFrame", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                continue;
+                            }
+                            int localL = (int)Math.Floor(br.Left - trayRc.Left);
+                            if (localL > minAllowedX && localL < uiaBest)
+                            {
+                                uiaBest = localL;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+        }
+        catch { }
+        return uiaBest;
+    }
+
+    static void EnsureUiaWorkerStarted()
+    {
+        if (uiaWorkerStarted) return;
+        uiaWorkerStarted = true;
+        Thread t = new Thread(delegate()
+        {
+            while (!uiaStopRequested)
+            {
+                try
+                {
+                    IntPtr hTray;
+                    RECT trayRc;
+                    int trayW, minX;
+                    lock (uiaLock)
+                    {
+                        hTray = uiaTargetTrayHwnd;
+                        trayRc = uiaTargetTrayRc;
+                        trayW = uiaTargetTrayW;
+                        minX = uiaMinAllowedX;
+                    }
+                    if (hTray != IntPtr.Zero && trayW > 0 && IsWindow(hTray))
+                    {
+                        int nextBest = ScanTaskbarUiaObstacleWithCache(hTray, trayRc, trayW, minX);
+                        if (nextBest != cachedUiaRightObstacleX)
+                        {
+                            cachedUiaRightObstacleX = nextBest;
+                            stripLayoutDirty = true;
+                            if (stripHostHwnd != IntPtr.Zero)
+                            {
+                                PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
+                            }
+                        }
+                    }
+                }
+                catch { }
+                uiaWakeEvent.WaitOne(45000);
+            }
+        });
+        t.IsBackground = true;
+        t.Priority = ThreadPriority.BelowNormal;
+        t.SetApartmentState(ApartmentState.MTA);
+        t.Start();
+    }
+
     static int DetectRightTaskbarObstacleX(IntPtr hTray, RECT trayRc, int trayW, int initialAnchorX)
     {
         int rightObstacleL = initialAnchorX;
         int minAllowedX = (int)(trayW * 0.68);
 
-        // 1) Win32 EnumChildWindows scan (covers Shell_TrayWnd, ReBarWindow32, and sub-bands on Win10/Win11)
+        // 1) Fast Win32 EnumChildWindows scan (in-process/user32 only, 0ms)
         try
         {
             EnumChildWindows(hTray, delegate(IntPtr ch, IntPtr lParam)
@@ -4043,65 +4132,29 @@ class FullscreenWatcher
         }
         catch { }
 
-        // 2) Throttled UIA Descendants scan (10s cache or on tray/monitor change) for XAML weather/news/widgets inside bridges
-        long nowMs = (Stopwatch.GetTimestamp() * 1000L) / Stopwatch.Frequency;
-        if (lastUiaTrayHwnd != hTray)
+        // 2) Zero UIA COM calls on UI thread: read volatile cache updated by background MTA thread
+        bool trayChanged = (lastUiaTrayHwnd != hTray);
+        if (trayChanged)
         {
             lastUiaTrayHwnd = hTray;
-            lastUiaTrayScanTickMs = 0;
             cachedUiaRightObstacleX = int.MaxValue;
         }
-        if (lastUiaTrayScanTickMs == 0 || (nowMs - lastUiaTrayScanTickMs) >= 10000)
+        lock (uiaLock)
         {
-            lastUiaTrayScanTickMs = nowMs;
-            int uiaBest = int.MaxValue;
-            try
-            {
-                AutomationElement trayEl = AutomationElement.FromHandle(hTray);
-                if (trayEl != null)
-                {
-                    Condition widgetCond = new OrCondition(
-                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Pane),
-                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Custom)
-                    );
-                    AutomationElementCollection items = trayEl.FindAll(TreeScope.Descendants, widgetCond);
-                    foreach (AutomationElement el in items)
-                    {
-                        try
-                        {
-                            if (el.Current.IsOffscreen) continue;
-                            System.Windows.Rect br = el.Current.BoundingRectangle;
-                            if (br.IsEmpty || br.Width <= 4 || br.Height <= 4) continue;
-                            if (br.Width >= trayW * 0.35) continue;
-                            string cls = el.Current.ClassName ?? "";
-                            string aid = el.Current.AutomationId ?? "";
-                            if (string.Equals(cls, "PulseDockStrip", StringComparison.OrdinalIgnoreCase) ||
-                                string.Equals(cls, "Start", StringComparison.OrdinalIgnoreCase) ||
-                                string.Equals(cls, "ReBarWindow32", StringComparison.OrdinalIgnoreCase) ||
-                                string.Equals(cls, "MSTaskListWClass", StringComparison.OrdinalIgnoreCase) ||
-                                cls.IndexOf("TaskList", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                aid.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase) ||
-                                aid.IndexOf("TaskbarFrame", StringComparison.OrdinalIgnoreCase) >= 0)
-                            {
-                                continue;
-                            }
-                            int localL = (int)Math.Floor(br.Left - trayRc.Left);
-                            if (localL > minAllowedX && localL < uiaBest)
-                            {
-                                uiaBest = localL;
-                            }
-                        }
-                        catch { }
-                    }
-                }
-            }
-            catch { }
-            cachedUiaRightObstacleX = uiaBest;
+            uiaTargetTrayHwnd = hTray;
+            uiaTargetTrayRc = trayRc;
+            uiaTargetTrayW = trayW;
+            uiaMinAllowedX = minAllowedX;
         }
-        if (cachedUiaRightObstacleX > minAllowedX && cachedUiaRightObstacleX < rightObstacleL)
+        EnsureUiaWorkerStarted();
+        if (trayChanged)
         {
-            rightObstacleL = cachedUiaRightObstacleX;
+            uiaWakeEvent.Set();
+        }
+        int uiaX = cachedUiaRightObstacleX;
+        if (uiaX > minAllowedX && uiaX < rightObstacleL)
+        {
+            rightObstacleL = uiaX;
         }
         return rightObstacleL;
     }
@@ -7032,8 +7085,8 @@ class FullscreenWatcher
                                     if (stripTargetMonitorIndex != monIdx)
                                     {
                                         stripTargetMonitorIndex = monIdx;
-                                        lastUiaTrayScanTickMs = 0;
                                         cachedUiaRightObstacleX = int.MaxValue;
+                                        uiaWakeEvent.Set();
                                         stripLayoutDirty = true;
                                         stripForceFullRedraw = true;
                                     }
