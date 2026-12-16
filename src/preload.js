@@ -26,6 +26,11 @@ contextBridge.exposeInMainWorld('api', {
   setStripSize: (size) => ipcRenderer.send('set-strip-size', size),
   setStripStyle: (style) => ipcRenderer.send('set-strip-style', style),
   setDiskDisplayMode: (mode) => ipcRenderer.send('set-disk-display-mode', mode),
+  getMonitors: () => ipcRenderer.invoke('get-monitors'),
+  setTargetMonitor: (index) => ipcRenderer.send('set-target-monitor', index),
+  onTargetMonitorChanged: (callback) => {
+    ipcRenderer.on('target-monitor-changed', (event, index) => callback(index));
+  },
   setSidePinned: (pinned) => ipcRenderer.send('set-side-pinned', !!pinned),
   setSideOpacity: (opacity) => ipcRenderer.send('set-side-opacity', opacity),
   moveWin10TaskbarEdge: (edge) => ipcRenderer.invoke('move-win10-taskbar-edge', edge),

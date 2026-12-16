@@ -285,6 +285,7 @@ let config = {
   stripSize: 'normal',
   stripStyle: 'default',
   diskDisplayMode: 'gb',
+  targetMonitorIndex: 0,
   sidePinned: false,
   sideAlignY: 'middle',
   sideOffsetY: null,
@@ -322,6 +323,9 @@ try {
     }
     if (!['gb', 'percent'].includes(config.diskDisplayMode)) {
       config.diskDisplayMode = 'gb';
+    }
+    if (typeof config.targetMonitorIndex !== 'number' || !Number.isInteger(config.targetMonitorIndex) || config.targetMonitorIndex < 0) {
+      config.targetMonitorIndex = 0;
     }
     if (!['auto', 'left', 'right', 'desktop-left', 'desktop-right'].includes(config.stripPosition)) {
       config.stripPosition = 'auto';
@@ -745,18 +749,46 @@ let cachedDiskSpeed = { drive: 'C:', readBytes: 0, writeBytes: 0 };
 let cachedBrowserTabs = [];
 let lastBrowserTabsScanAt = 0;
 
-function getTargetBounds(forFlyout = isFlyoutOpen) {
-  let currentPoint = { x: 0, y: 0 };
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    const curBounds = mainWindow.getBounds();
-    currentPoint = {
-      x: curBounds.x + Math.floor(curBounds.width / 2),
-      y: curBounds.y + Math.floor(curBounds.height / 2)
-    };
-  } else {
-    currentPoint = (screen.getCursorScreenPoint && screen.getCursorScreenPoint()) || { x: 0, y: 0 };
+function getOrderedDisplays() {
+  const all = (screen.getAllDisplays && screen.getAllDisplays()) || [screen.getPrimaryDisplay()];
+  const primary = screen.getPrimaryDisplay ? screen.getPrimaryDisplay() : all[0];
+  const primId = primary ? primary.id : null;
+  return [...all].sort((a, b) => {
+    const ap = (a.id === primId) ? 0 : 1;
+    const bp = (b.id === primId) ? 0 : 1;
+    if (ap !== bp) return ap - bp;
+    if (a.bounds.x !== b.bounds.x) return a.bounds.x - b.bounds.x;
+    return a.bounds.y - b.bounds.y;
+  });
+}
+
+function getTargetDisplay() {
+  const list = getOrderedDisplays();
+  const idx = (typeof config.targetMonitorIndex === 'number' && config.targetMonitorIndex >= 0 && config.targetMonitorIndex < list.length)
+    ? config.targetMonitorIndex
+    : 0;
+  return list[idx] || screen.getPrimaryDisplay();
+}
+
+function setTargetMonitorIndex(idx) {
+  const list = getOrderedDisplays();
+  const next = (typeof idx === 'number' && idx >= 0 && idx < list.length) ? idx : 0;
+  config.targetMonitorIndex = next;
+  saveConfig();
+  if (config.taskbarStrip) {
+    sendStripMetrics();
   }
-  const display = screen.getDisplayNearestPoint(currentPoint) || screen.getPrimaryDisplay();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
+    mainWindow.webContents.send('target-monitor-changed', next);
+  }
+  if (typeof updateTrayContextMenu === 'function') {
+    try { updateTrayContextMenu(); } catch (_) {}
+  }
+}
+
+function getTargetBounds(forFlyout = isFlyoutOpen) {
+  const display = getTargetDisplay() || screen.getPrimaryDisplay();
   const bounds = display.bounds;
   const workArea = display.workArea;
 
@@ -1742,6 +1774,22 @@ function createTray() {
             }
           ]
         },
+        ...(() => {
+          const dispList = getOrderedDisplays();
+          if (dispList.length < 2) return [];
+          const activeIdx = (typeof config.targetMonitorIndex === 'number' && config.targetMonitorIndex >= 0 && config.targetMonitorIndex < dispList.length) ? config.targetMonitorIndex : 0;
+          return [{
+            label: isEn ? 'Monitor' : '모니터 선택',
+            submenu: dispList.map((d, i) => ({
+              label: i === 0
+                ? (isEn ? `Primary Monitor (${i + 1})` : `주 모니터 (${i + 1})`)
+                : (isEn ? `Monitor ${i + 1}` : `모니터 ${i + 1}`),
+              type: 'radio',
+              checked: activeIdx === i,
+              click: () => setTargetMonitorIndex(i)
+            }))
+          }];
+        })(),
         {
           label: isEn ? 'Position Fine-Tuning' : '툴바 위치 미세 조정',
           submenu: [
@@ -1910,7 +1958,11 @@ function sendStripMetrics() {
   const sideOffsetY = (typeof config.sideOffsetY === 'number' && !isNaN(config.sideOffsetY) && config.sideOffsetY >= 0)
     ? Math.round(config.sideOffsetY)
     : -1;
-  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|rxb=${Math.round(rxNum)}|txb=${Math.round(txNum)}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}|st=${stripStyle}|ddm=${diskDisplayMode}|sbg=${effectiveSideBg}|spin=${sidePinnedFlag}|say=${sideAlignY}|so=${sideOpacity}|soy=${sideOffsetY}`;
+  const dispList = getOrderedDisplays();
+  const monIdx = (typeof config.targetMonitorIndex === 'number' && config.targetMonitorIndex >= 0 && config.targetMonitorIndex < dispList.length)
+    ? config.targetMonitorIndex
+    : 0;
+  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|rxb=${Math.round(rxNum)}|txb=${Math.round(txNum)}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}|st=${stripStyle}|ddm=${diskDisplayMode}|sbg=${effectiveSideBg}|spin=${sidePinnedFlag}|say=${sideAlignY}|so=${sideOpacity}|soy=${sideOffsetY}|mon=${monIdx}`;
   if (diskModOn) {
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     const dc = diskCache.get(selMount);
@@ -2334,6 +2386,25 @@ ipcMain.on('request-browser-tabs', () => {
 
 ipcMain.handle('get-config', () => {
   return { ...config, isWin10 };
+});
+
+ipcMain.handle('get-monitors', () => {
+  const list = getOrderedDisplays();
+  const activeIdx = (typeof config.targetMonitorIndex === 'number' && config.targetMonitorIndex >= 0 && config.targetMonitorIndex < list.length) ? config.targetMonitorIndex : 0;
+  return {
+    count: list.length,
+    currentIndex: activeIdx,
+    items: list.map((d, i) => ({
+      index: i,
+      isPrimary: i === 0,
+      width: d.bounds.width,
+      height: d.bounds.height
+    }))
+  };
+});
+
+ipcMain.on('set-target-monitor', (event, idx) => {
+  setTargetMonitorIndex(parseInt(idx, 10));
 });
 
 ipcMain.handle('move-win10-taskbar-edge', async (event, edge) => {

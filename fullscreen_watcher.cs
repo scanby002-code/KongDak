@@ -84,6 +84,14 @@ class FullscreenWatcher
     public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
     [DllImport("user32.dll")]
+    public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    public delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
+
+    [DllImport("user32.dll")]
+    public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
+
+    [DllImport("user32.dll")]
     static extern IntPtr GetTopWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -1995,7 +2003,8 @@ class FullscreenWatcher
     {
         try
         {
-            IntPtr hTray = FindWindow("Shell_TrayWnd", null);
+            IntPtr targetMon;
+        IntPtr hTray = FindTargetTrayWindow(out targetMon);
             if (hTray != IntPtr.Zero)
             {
                 IntPtr hNotify = FindWindowEx(hTray, IntPtr.Zero, "TrayNotifyWnd", null);
@@ -2164,6 +2173,7 @@ class FullscreenWatcher
                                 return true;
                             }
 
+                            IntPtr targetMon = GetTargetMonitorHandle();
                             IntPtr hMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
                             MONITORINFO mi = new MONITORINFO();
                             mi.cbSize = Marshal.SizeOf(mi);
@@ -2174,7 +2184,7 @@ class FullscreenWatcher
                                     r.Right >= mi.rcMonitor.Right - 5 &&
                                     r.Bottom >= mi.rcMonitor.Bottom - 5)
                                 {
-                                    if (mi.rcMonitor.Left == 0 && mi.rcMonitor.Top == 0)
+                                    if (targetMon != IntPtr.Zero ? (hMon == targetMon) : (mi.rcMonitor.Left == 0 && mi.rcMonitor.Top == 0))
                                     {
                                         return true;
                                     }
@@ -2393,9 +2403,11 @@ class FullscreenWatcher
     static volatile bool stripLayoutDirty = false;
     static string stripSizeMode = "normal";
     static string stripStyleMode = "default";
+    static volatile int stripTargetMonitorIndex = 0;
     static volatile bool stripAutoCompactActive = false;
     static long lastUiaTrayScanTickMs = 0;
     static int cachedUiaRightObstacleX = int.MaxValue;
+    static IntPtr lastUiaTrayHwnd = IntPtr.Zero;
     static bool stripCacheCompact = false;
     static int stripCompactTier = 0;
     static int stripFixedW = 260;
@@ -3545,11 +3557,94 @@ class FullscreenWatcher
         return 1.0;
     }
 
+    class OrderedMonitorEntry
+    {
+        public IntPtr Handle;
+        public RECT MonitorRc;
+        public RECT WorkRc;
+        public bool IsPrimary;
+    }
+
+    static List<OrderedMonitorEntry> GetOrderedMonitors()
+    {
+        var list = new List<OrderedMonitorEntry>();
+        try
+        {
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr hMon, IntPtr hdc, ref RECT rc, IntPtr data)
+            {
+                MONITORINFO mi = new MONITORINFO();
+                mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+                if (GetMonitorInfo(hMon, ref mi))
+                {
+                    list.Add(new OrderedMonitorEntry
+                    {
+                        Handle = hMon,
+                        MonitorRc = mi.rcMonitor,
+                        WorkRc = mi.rcWork,
+                        IsPrimary = ((mi.dwFlags & 1) != 0)
+                    });
+                }
+                return true;
+            }, IntPtr.Zero);
+            list.Sort((a, b) =>
+            {
+                int ap = a.IsPrimary ? 0 : 1;
+                int bp = b.IsPrimary ? 0 : 1;
+                if (ap != bp) return ap.CompareTo(bp);
+                int cx = a.MonitorRc.Left.CompareTo(b.MonitorRc.Left);
+                return (cx != 0) ? cx : a.MonitorRc.Top.CompareTo(b.MonitorRc.Top);
+            });
+        }
+        catch { }
+        return list;
+    }
+
+    static IntPtr GetTargetMonitorHandle()
+    {
+        var mons = GetOrderedMonitors();
+        if (mons.Count == 0) return IntPtr.Zero;
+        int idx = stripTargetMonitorIndex;
+        if (idx < 0 || idx >= mons.Count) idx = 0;
+        return mons[idx].Handle;
+    }
+
+    static IntPtr FindTargetTrayWindow(out IntPtr targetMon)
+    {
+        targetMon = GetTargetMonitorHandle();
+        var mons = GetOrderedMonitors();
+        int idx = stripTargetMonitorIndex;
+        if (idx <= 0 || idx >= mons.Count || mons.Count <= 1)
+        {
+            return FindWindow("Shell_TrayWnd", null);
+        }
+        IntPtr secondaryTray = IntPtr.Zero;
+        IntPtr wantedMon = targetMon;
+        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+        {
+            if (!IsWindowVisible(hWnd)) return true;
+            StringBuilder cs = new StringBuilder(64);
+            GetClassName(hWnd, cs, 64);
+            if (string.Equals(cs.ToString(), "Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase))
+            {
+                IntPtr hMon = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+                if (hMon == wantedMon)
+                {
+                    secondaryTray = hWnd;
+                    return false;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (secondaryTray != IntPtr.Zero) return secondaryTray;
+        return FindWindow("Shell_TrayWnd", null);
+    }
+
     static bool ComputeDesktopVerticalRect(IntPtr hTray, out int x, out int y, out int w, out int h)
     {
         RECT monRc = new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
         RECT waRc = new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
-        IntPtr hMon = MonitorFromWindow(hTray != IntPtr.Zero ? hTray : stripHostHwnd, MONITOR_DEFAULTTOPRIMARY);
+        IntPtr hMon = GetTargetMonitorHandle();
+        if (hMon == IntPtr.Zero) hMon = MonitorFromWindow(hTray != IntPtr.Zero ? hTray : stripHostHwnd, MONITOR_DEFAULTTOPRIMARY);
         MONITORINFO mi = new MONITORINFO();
         mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
         if (hMon != IntPtr.Zero && GetMonitorInfo(hMon, ref mi))
@@ -3889,53 +3984,57 @@ class FullscreenWatcher
     static int DetectRightTaskbarObstacleX(IntPtr hTray, RECT trayRc, int trayW, int initialAnchorX)
     {
         int rightObstacleL = initialAnchorX;
-        int minAllowedX = trayW / 2;
+        int minAllowedX = (int)(trayW * 0.68);
 
-        // 1) Fast Win32 child window scan (News & Interests, DynamicContentHost, Feeds, TrayButton, IME, etc.)
+        // 1) Win32 EnumChildWindows scan (covers Shell_TrayWnd, ReBarWindow32, and sub-bands on Win10/Win11)
         try
         {
-            IntPtr ch = GetTopWindow(hTray);
-            int guard = 0;
-            while (ch != IntPtr.Zero && guard < 64)
+            EnumChildWindows(hTray, delegate(IntPtr ch, IntPtr lParam)
             {
-                guard++;
-                if (ch != stripHwnd && IsWindowVisible(ch))
+                if (ch == stripHwnd || !IsWindowVisible(ch)) return true;
+                StringBuilder cs = new StringBuilder(128);
+                GetClassName(ch, cs, 128);
+                string cls = cs.ToString();
+                if (string.Equals(cls, "Start", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cls, "ReBarWindow32", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cls, "MSTaskSwWClass", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cls, "MSTaskListWClass", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cls, "TrayDummySearchControl", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cls, "PulseDockStrip", StringComparison.OrdinalIgnoreCase) ||
+                    cls.IndexOf("DesktopWindowContentBridge", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    cls.IndexOf("CoreWindow", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    StringBuilder cs = new StringBuilder(128);
-                    GetClassName(ch, cs, 128);
-                    string cls = cs.ToString();
-                    if (!string.Equals(cls, "Start", StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(cls, "ReBarWindow32", StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(cls, "TrayDummySearchControl", StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(cls, "PulseDockStrip", StringComparison.OrdinalIgnoreCase) &&
-                        cls.IndexOf("DesktopWindowContentBridge", StringComparison.OrdinalIgnoreCase) < 0 &&
-                        cls.IndexOf("CoreWindow", StringComparison.OrdinalIgnoreCase) < 0)
+                    return true;
+                }
+                RECT cr;
+                if (GetWindowRect(ch, out cr))
+                {
+                    int cw = cr.Right - cr.Left;
+                    int chH = cr.Bottom - cr.Top;
+                    if (cw > 4 && chH > 4 && cw < (int)(trayW * 0.45))
                     {
-                        RECT cr;
-                        if (GetWindowRect(ch, out cr))
+                        POINT pt = new POINT { X = cr.Left, Y = cr.Top };
+                        MapWindowPoints(IntPtr.Zero, hTray, ref pt, 1);
+                        if (pt.X > minAllowedX && pt.X < rightObstacleL)
                         {
-                            int cw = cr.Right - cr.Left;
-                            int chH = cr.Bottom - cr.Top;
-                            if (cw > 4 && chH > 4 && cw < (int)(trayW * 0.5))
-                            {
-                                POINT pt = new POINT { X = cr.Left, Y = cr.Top };
-                                MapWindowPoints(IntPtr.Zero, hTray, ref pt, 1);
-                                if (pt.X > minAllowedX && pt.X < rightObstacleL)
-                                {
-                                    rightObstacleL = pt.X;
-                                }
-                            }
+                            rightObstacleL = pt.X;
                         }
                     }
                 }
-                ch = GetWindow(ch, GW_HWNDNEXT);
-            }
+                return true;
+            }, IntPtr.Zero);
         }
         catch { }
 
-        // 2) Throttled UIA scan (every 3000ms) for XAML/News/Copilot/Widget elements hosted inside full-width bridges
+        // 2) Throttled UIA Descendants scan (10s cache or on tray/monitor change) for XAML weather/news/widgets inside bridges
         long nowMs = (Stopwatch.GetTimestamp() * 1000L) / Stopwatch.Frequency;
-        if (lastUiaTrayScanTickMs == 0 || (nowMs - lastUiaTrayScanTickMs) >= 3000)
+        if (lastUiaTrayHwnd != hTray)
+        {
+            lastUiaTrayHwnd = hTray;
+            lastUiaTrayScanTickMs = 0;
+            cachedUiaRightObstacleX = int.MaxValue;
+        }
+        if (lastUiaTrayScanTickMs == 0 || (nowMs - lastUiaTrayScanTickMs) >= 10000)
         {
             lastUiaTrayScanTickMs = nowMs;
             int uiaBest = int.MaxValue;
@@ -3944,24 +4043,32 @@ class FullscreenWatcher
                 AutomationElement trayEl = AutomationElement.FromHandle(hTray);
                 if (trayEl != null)
                 {
-                    AutomationElementCollection children = trayEl.FindAll(TreeScope.Children, Condition.TrueCondition);
-                    foreach (AutomationElement el in children)
+                    Condition widgetCond = new OrCondition(
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Pane),
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Custom)
+                    );
+                    AutomationElementCollection items = trayEl.FindAll(TreeScope.Descendants, widgetCond);
+                    foreach (AutomationElement el in items)
                     {
                         try
                         {
                             if (el.Current.IsOffscreen) continue;
                             System.Windows.Rect br = el.Current.BoundingRectangle;
                             if (br.IsEmpty || br.Width <= 4 || br.Height <= 4) continue;
+                            if (br.Width >= trayW * 0.35) continue;
                             string cls = el.Current.ClassName ?? "";
                             string aid = el.Current.AutomationId ?? "";
                             if (string.Equals(cls, "PulseDockStrip", StringComparison.OrdinalIgnoreCase) ||
                                 string.Equals(cls, "Start", StringComparison.OrdinalIgnoreCase) ||
                                 string.Equals(cls, "ReBarWindow32", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(cls, "MSTaskListWClass", StringComparison.OrdinalIgnoreCase) ||
+                                cls.IndexOf("TaskList", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                aid.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase) ||
                                 aid.IndexOf("TaskbarFrame", StringComparison.OrdinalIgnoreCase) >= 0)
                             {
                                 continue;
                             }
-                            if (br.Width >= trayW * 0.45) continue;
                             int localL = (int)Math.Floor(br.Left - trayRc.Left);
                             if (localL > minAllowedX && localL < uiaBest)
                             {
@@ -5560,7 +5667,8 @@ class FullscreenWatcher
         if (!stripEnabled) return;
         bool isDesktop = IsDesktopVerticalMode();
         bool hasTestEdge = !isDesktop && (testTrayEdge == "top" || testTrayEdge == "left" || testTrayEdge == "right");
-        IntPtr hTray = FindWindow("Shell_TrayWnd", null);
+        IntPtr targetMon;
+        IntPtr hTray = FindTargetTrayWindow(out targetMon);
         if (!isDesktop && !hasTestEdge && (hTray == IntPtr.Zero || !IsWindow(hTray)))
         {
             DestroyStripWindowOnly();
@@ -6865,6 +6973,22 @@ class FullscreenWatcher
                                     stripStyleMode = normSt;
                                     stripLayoutDirty = true;
                                     stripForceFullRedraw = true;
+                                }
+                            }
+                            else if (k == "mon")
+                            {
+                                int monIdx;
+                                if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out monIdx))
+                                {
+                                    if (monIdx < 0) monIdx = 0;
+                                    if (stripTargetMonitorIndex != monIdx)
+                                    {
+                                        stripTargetMonitorIndex = monIdx;
+                                        lastUiaTrayScanTickMs = 0;
+                                        cachedUiaRightObstacleX = int.MaxValue;
+                                        stripLayoutDirty = true;
+                                        stripForceFullRedraw = true;
+                                    }
                                 }
                             }
                             else if (k == "ddm")

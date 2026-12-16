@@ -17,8 +17,12 @@
 ## 다운로드 및 설치 (Download & Install)
 GitHub **Releases** 페이지에서 원하는 버전을 다운로드해 바로 실행할 수 있습니다.
 
-- **설치 버전 (권장)**: `KongDak-Setup-1.1.2.exe` (NSIS 설치 마법사)
-- **무설치 포터블 버전**: `KongDak-Portable-1.1.2.exe` (단일 실행 파일)
+- **설치 버전 (권장)**: `KongDak-Setup-1.1.3.exe` (NSIS 설치 마법사)
+- **무설치 포터블 버전**: `KongDak-Portable-1.1.3.exe` (단일 실행 파일)
+
+### v1.1.3 주요 변경 사항 (What's New)
+- **작업표시줄 날씨/위젯(`6°C 흐림` 등) 겹침 방지 강화**: Windows 10/11 모든 환경에서 `EnumChildWindows` 및 10초 캐시 기반 UI Automation(`TreeScope.Descendants`) 폴백을 통해 XAML 위젯 버튼까지 감지하여, 콩닥 표시창이 트레이 왼쪽 날씨/뉴스 위젯을 덮지 않고 그 왼쪽에 안전하게 배치됩니다.
+- **멀티 모니터(서브 모니터) 선택 지원**: 모니터가 2대 이상 연결된 환경에서만 ⚙ 설정 및 우클릭 메뉴에 `모니터 선택`(`주 모니터 (1)`, `모니터 2` ...) 항목이 표시되며, 선택한 보조 모니터의 작업표시줄(`Shell_SecondaryTrayWnd`)·사이드 위젯·팝업 및 전체화면 감지가 함께 연동됩니다.
 
 ### v1.1.2 주요 변경 사항 (What's New)
 - **AMD 라데온(RX 6600 XT 등) · 인텔 내장 GPU 공식 지원**: 별도 커널 드라이버나 관리자 권한, 보안 프로그램 오진 없이 Windows 공식 API(`dxgi.dll`, PDH `\GPU Engine`·`\GPU Adapter Memory`, `atiadlxx.dll` ADL2/ADL1 폴백)만으로 모델명·작업 관리자 기준 사용률·VRAM·온도·팬 속도를 정확히 표시합니다.

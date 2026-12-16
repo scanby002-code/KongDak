@@ -2192,6 +2192,55 @@ const diskModeBtns = document.querySelectorAll('#disk-display-switcher .gear-pre
 const win10TraySection = document.getElementById('win10-tray-section');
 const win10TrayDivider = document.getElementById('win10-tray-divider');
 const win10TrayEdgeBtns = document.querySelectorAll('#win10-tray-edge-switcher .gear-preset-btn');
+const gearMonitorSection = document.getElementById('gear-monitor-section');
+const monitorSwitcher = document.getElementById('monitor-switcher');
+let currentTargetMonitor = 0;
+
+function renderMonitorSwitcher(monInfo) {
+  if (!gearMonitorSection || !monitorSwitcher) return;
+  if (!monInfo || !Array.isArray(monInfo.items) || monInfo.items.length < 2) {
+    gearMonitorSection.style.display = 'none';
+    monitorSwitcher.innerHTML = '';
+    return;
+  }
+  currentTargetMonitor = monInfo.currentIndex || 0;
+  gearMonitorSection.style.display = '';
+  monitorSwitcher.innerHTML = '';
+  monInfo.items.forEach(item => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gear-preset-btn' + (item.index === currentTargetMonitor ? ' active' : '');
+    btn.dataset.monitorIdx = String(item.index);
+    btn.textContent = item.isPrimary
+      ? (typeof window.t === 'function' ? window.t('gearMonitorPrimary') : '주 모니터 (1)')
+      : (typeof window.t === 'function' ? window.t('gearMonitorSecondary', { n: item.index + 1 }) : `모니터 ${item.index + 1}`);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      currentTargetMonitor = item.index;
+      monitorSwitcher.querySelectorAll('.gear-preset-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.monitorIdx === String(currentTargetMonitor));
+      });
+      if (window.api && window.api.setTargetMonitor) {
+        window.api.setTargetMonitor(currentTargetMonitor);
+      }
+    });
+    monitorSwitcher.appendChild(btn);
+  });
+}
+
+if (window.api && window.api.getMonitors) {
+  window.api.getMonitors().then(renderMonitorSwitcher).catch(() => {});
+  if (window.api.onTargetMonitorChanged) {
+    window.api.onTargetMonitorChanged((idx) => {
+      currentTargetMonitor = idx || 0;
+      if (monitorSwitcher) {
+        monitorSwitcher.querySelectorAll('.gear-preset-btn').forEach(b => {
+          b.classList.toggle('active', b.dataset.monitorIdx === String(currentTargetMonitor));
+        });
+      }
+    });
+  }
+}
 
 let currentStripPos = 'auto';
 let currentTaskbarAlign = 'center';
