@@ -944,8 +944,39 @@ app.on('will-quit', () => {
   logDebug('will-quit');
 });
 
+let menuHostWin = null;
+function ensureMenuHostWin() {
+  if (menuHostWin && !menuHostWin.isDestroyed()) return menuHostWin;
+  menuHostWin = new BrowserWindow({
+    width: 1,
+    height: 1,
+    x: -100,
+    y: -100,
+    frame: false,
+    transparent: true,
+    opacity: 0,
+    skipTaskbar: true,
+    hasShadow: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    show: false,
+    alwaysOnTop: true,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+  menuHostWin.on('closed', () => { menuHostWin = null; });
+  return menuHostWin;
+}
+
 app.on('before-quit', (e) => {
   logDebug('before-quit');
+  if (menuHostWin && !menuHostWin.isDestroyed()) {
+    try { menuHostWin.destroy(); } catch (_) {}
+    menuHostWin = null;
+  }
   if (!watcherQuitSent && fullscreenWatcherProcess) {
     watcherQuitSent = true;
     app.isQuitting = true;
@@ -1063,28 +1094,29 @@ function startFullscreenWatcher() {
                 const pt = (cursorPt && Number.isFinite(cursorPt.x) && Number.isFinite(cursorPt.y))
                   ? cursorPt
                   : ((Number.isFinite(dipX) && Number.isFinite(dipY) && (dipX > 0 || dipY > 0)) ? { x: dipX, y: dipY } : null);
-                if (pt) {
-                  const disp = (screen.getDisplayNearestPoint && screen.getDisplayNearestPoint(pt)) || screen.getPrimaryDisplay();
-                  const wa = disp.workArea || disp.bounds;
-                  const estMenuW = 355;
-                  const popupX = Math.max(wa.x, Math.min(Math.round(pt.x), wa.x + wa.width - estMenuW));
-                  let popupY = Math.round(pt.y);
-                  if (currentTrayEdge === 'bottom' && popupY > wa.y + wa.height) {
-                    popupY = wa.y + wa.height;
-                  }
-                  if (mainWindow && !mainWindow.isDestroyed()) {
-                    const wb = mainWindow.getBounds();
-                    const clientX = popupX - wb.x;
-                    const clientY = popupY - wb.y;
-                    logDebug(`STRIP_RCLICK popup: cursor=${pt.x},${pt.y} -> screen=${popupX},${popupY} (wb=${wb.x},${wb.y} client=${clientX},${clientY})`);
-                    menu.popup({ window: mainWindow, x: clientX, y: clientY });
-                  } else {
-                    logDebug(`STRIP_RCLICK popup(no-win): cursor=${pt.x},${pt.y} -> screen=${popupX},${popupY}`);
-                    menu.popup({ x: popupX, y: popupY });
-                  }
-                } else {
-                  menu.popup({});
+                const disp = (pt && screen.getDisplayNearestPoint && screen.getDisplayNearestPoint(pt)) || screen.getPrimaryDisplay();
+                const wa = disp.workArea || disp.bounds;
+                const estMenuW = 355;
+                const popupX = pt ? Math.max(wa.x, Math.min(Math.round(pt.x), wa.x + wa.width - estMenuW)) : (wa.x + wa.width - estMenuW);
+                let popupY = pt ? Math.round(pt.y) : (wa.y + wa.height);
+                if (currentTrayEdge === 'bottom' && popupY > wa.y + wa.height) {
+                  popupY = wa.y + wa.height;
                 }
+                const host = ensureMenuHostWin();
+                host.setBounds({ x: popupX, y: popupY, width: 1, height: 1 });
+                host.show();
+                host.focus();
+                logDebug(`STRIP_RCLICK popup(menuHostWin): cursor=${pt ? `${pt.x},${pt.y}` : 'none'} -> screen=${popupX},${popupY}`);
+                menu.popup({
+                  window: host,
+                  x: 0,
+                  y: 0,
+                  callback: () => {
+                    if (host && !host.isDestroyed()) {
+                      try { host.hide(); } catch (_) {}
+                    }
+                  }
+                });
               }
             } catch (err) {
               logDebug(`STRIP_RCLICK popup error: ${err && err.message ? err.message : err}`);
