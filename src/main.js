@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, clipboard, powerMonitor, net: electronNet, shell, dialog, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, Notification, nativeImage, clipboard, powerMonitor, net: electronNet, shell, dialog, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -8,6 +8,9 @@ const net = require('net');
 const { spawn } = require('child_process');
 
 // App identity & clean custom data directory
+if (process.platform === 'win32') {
+  try { app.setAppUserModelId('com.pulsedock.app'); } catch (_) {}
+}
 app.setName('PulseDock');
 const customUserData = path.join(app.getPath('appData'), 'PulseDock');
 const legacyUserData1 = path.join(app.getPath('appData'), 'wStat');
@@ -1866,6 +1869,10 @@ function createTray() {
     updateTrayContextMenu = updateContextMenu;
     updateContextMenu();
 
+    tray.on('balloon-click', () => {
+      openLatestReleasePage();
+    });
+
     tray.on('click', (_ev, bounds) => {
       logDebug(`tray.on(click): taskbarStrip=${!!config.taskbarStrip} isFlyoutOpen=${isFlyoutOpen} bounds=${JSON.stringify(bounds || null)}`);
       if (mainWindow) {
@@ -2216,11 +2223,22 @@ ipcMain.handle('check-for-updates', async () => {
   return checkForUpdates({ manual: true });
 });
 
+function openLatestReleasePage(customUrl) {
+  const candidate = (typeof customUrl === 'string' && customUrl.startsWith(`https://github.com/${GITHUB_REPO}/`))
+    ? customUrl
+    : ((latestUpdateInfo && typeof latestUpdateInfo.url === 'string' && latestUpdateInfo.url.startsWith(`https://github.com/${GITHUB_REPO}/`))
+        ? latestUpdateInfo.url
+        : GITHUB_RELEASES_PAGE);
+  try {
+    shell.openExternal(candidate);
+    logDebug(`OPEN_RELEASE_PAGE:${candidate}`);
+  } catch (e) {
+    logDebug(`OPEN_RELEASE_PAGE_ERR:${e && e.message ? e.message : e}`);
+  }
+}
+
 ipcMain.on('open-release-page', () => {
-  const targetUrl = (latestUpdateInfo && typeof latestUpdateInfo.url === 'string' && latestUpdateInfo.url.startsWith(`https://github.com/${GITHUB_REPO}/`))
-    ? latestUpdateInfo.url
-    : GITHUB_RELEASES_PAGE;
-  try { shell.openExternal(targetUrl); } catch (_) {}
+  openLatestReleasePage();
 });
 
 ipcMain.on('set-theme', (event, theme) => {
@@ -2662,13 +2680,17 @@ function compareSemver(a, b) {
 }
 
 async function checkForUpdates({ manual = false } = {}) {
-  const currentVersion = app.getVersion();
+  const currentVersion = process.env.PULSEDOCK_TEST_CURRENT_VERSION || app.getVersion();
   const testTag = process.env.PULSEDOCK_TEST_LATEST_TAG;
   if (testTag && typeof testTag === 'string') {
     const hasUpdate = compareSemver(testTag, currentVersion) > 0;
-    latestUpdateInfo = { hasUpdate, currentVersion, latestTag: testTag, url: `${GITHUB_RELEASES_PAGE}/tag/${encodeURIComponent(testTag)}` };
-    if (hasUpdate && mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('update-available', latestUpdateInfo);
+    const tagUrl = `${GITHUB_RELEASES_PAGE}/tag/${encodeURIComponent(testTag)}`;
+    latestUpdateInfo = { ok: true, error: false, hasUpdate, currentVersion, latestTag: testTag, url: tagUrl };
+    if (hasUpdate) {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('update-available', latestUpdateInfo);
+      }
+      if (manual) openLatestReleasePage(tagUrl);
     }
     return latestUpdateInfo;
   }
@@ -2679,43 +2701,66 @@ async function checkForUpdates({ manual = false } = {}) {
   }
   lastUpdateCheckAt = now;
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => {
+    try { controller.abort(); } catch (_) {}
+  }, 8000);
+
   try {
     const res = await electronNet.fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+      signal: controller.signal,
       headers: {
         'User-Agent': 'KongDak-Updater',
         'Accept': 'application/vnd.github+json'
       }
     });
-    if (!res || !res.ok) return latestUpdateInfo;
+    if (!res || !res.ok) {
+      const status = res ? res.status : 0;
+      logDebug(`UPDATE_CHECK_HTTP_ERR:${status}`);
+      return { ok: false, error: true, status, hasUpdate: false, currentVersion, latestTag: '', url: GITHUB_RELEASES_PAGE };
+    }
     const data = await res.json();
     const tag = data && data.tag_name ? String(data.tag_name).trim() : '';
     const htmlUrl = (data && typeof data.html_url === 'string' && data.html_url.startsWith(`https://github.com/${GITHUB_REPO}/`))
       ? data.html_url
       : GITHUB_RELEASES_PAGE;
     const hasUpdate = tag ? compareSemver(tag, currentVersion) > 0 : false;
-    latestUpdateInfo = { hasUpdate, currentVersion, latestTag: tag, url: htmlUrl };
+    latestUpdateInfo = { ok: true, error: false, hasUpdate, currentVersion, latestTag: tag, url: htmlUrl };
     if (hasUpdate) {
       logDebug(`UPDATE_AVAILABLE:${tag} (current=${currentVersion})`);
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('update-available', latestUpdateInfo);
       }
-      if (!updateBalloonShown && tray && !tray.isDestroyed()) {
+      if (manual) {
+        openLatestReleasePage(htmlUrl);
+      } else if (!updateBalloonShown) {
         updateBalloonShown = true;
+        const isEn = config.lang === 'en';
+        const nTitle = isEn ? `KongDak ${tag} Available` : `콩닥 (KongDak) ${tag} 출시`;
+        const nBody = isEn
+          ? 'Click to open GitHub Releases and download.'
+          : '클릭하면 GitHub 릴리즈 다운로드 페이지가 열립니다.';
+        let shown = false;
         try {
-          const isEn = config.lang === 'en';
-          tray.displayBalloon({
-            title: isEn ? `KongDak ${tag} Available` : `콩닥 (KongDak) ${tag} 출시`,
-            content: isEn
-              ? 'A new version is available on GitHub Releases.'
-              : 'GitHub Releases에 새 버전이 등록되었습니다.'
-          });
+          if (Notification && Notification.isSupported && Notification.isSupported()) {
+            const notif = new Notification({ title: nTitle, body: nBody });
+            notif.on('click', () => openLatestReleasePage(htmlUrl));
+            notif.show();
+            shown = true;
+          }
         } catch (_) {}
+        if (!shown && tray && !tray.isDestroyed()) {
+          try { tray.displayBalloon({ title: nTitle, content: nBody }); } catch (_) {}
+        }
       }
     }
-  } catch (_) {
-    // Offline or network error: ignore silently
+    return latestUpdateInfo;
+  } catch (err) {
+    logDebug(`UPDATE_CHECK_ERR:${err && err.message ? err.message : err}`);
+    return { ok: false, error: true, hasUpdate: false, currentVersion, latestTag: '', url: GITHUB_RELEASES_PAGE };
+  } finally {
+    clearTimeout(timeoutId);
   }
-  return latestUpdateInfo;
 }
 let metricsInterval = null;
 let currentMetricsIntervalMs = 1000;

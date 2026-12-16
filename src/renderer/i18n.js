@@ -155,9 +155,10 @@ const I18N = {
     gearEdgeLeft: '좌',
     gearEdgeRight: '우',
     gearCheckUpdate: '업데이트 확인',
-    gearUpdateChecking: '확인 중...',
-    gearUpdateLatest: '최신 버전입니다 (v{ver})',
-    gearUpdateFound: '새 버전 {tag} 출시! (클릭해 받기)',
+    gearUpdateChecking: '업데이트 확인 중...',
+    gearUpdateLatest: '현재 최신 버전(v{ver})을 사용 중입니다.',
+    gearUpdateFound: '새 버전 {tag} 출시! (다운로드 페이지 열기)',
+    gearUpdateFailed: '업데이트 확인에 실패했습니다. 네트워크를 확인해 주세요.',
     updateBadgeTitle: 'GitHub Releases에서 새 버전 내려받기'
   },
   en: {
@@ -313,9 +314,10 @@ const I18N = {
     gearEdgeLeft: 'Left',
     gearEdgeRight: 'Right',
     gearCheckUpdate: 'Check for Updates',
-    gearUpdateChecking: 'Checking...',
-    gearUpdateLatest: 'Up to date (v{ver})',
-    gearUpdateFound: 'New {tag} available! (Click to open)',
+    gearUpdateChecking: 'Checking for updates...',
+    gearUpdateLatest: 'You are using the latest version (v{ver}).',
+    gearUpdateFound: 'New {tag} available! (Open download page)',
+    gearUpdateFailed: 'Update check failed. Please check your network.',
     updateBadgeTitle: 'Download new version from GitHub Releases'
   }
 };

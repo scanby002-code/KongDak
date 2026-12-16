@@ -2494,8 +2494,28 @@ if (brandTagEl && window.api && window.api.getAppVersion) {
   }).catch(() => {});
 }
 
+if (brandTagEl) {
+  brandTagEl.style.cursor = 'pointer';
+  brandTagEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (window.api && window.api.openReleasePage) {
+      window.api.openReleasePage();
+    }
+  });
+}
+
 if (btnUpdate) {
   btnUpdate.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (window.api && window.api.openReleasePage) {
+      window.api.openReleasePage();
+    }
+  });
+}
+
+if (updateStatusText) {
+  updateStatusText.style.cursor = 'pointer';
+  updateStatusText.addEventListener('click', (e) => {
     e.stopPropagation();
     if (window.api && window.api.openReleasePage) {
       window.api.openReleasePage();
@@ -2509,14 +2529,27 @@ if (btnCheckUpdate) {
     if (updateStatusText && typeof window.t === 'function') {
       updateStatusText.textContent = window.t('gearUpdateChecking');
     }
-    if (window.api && window.api.checkForUpdates) {
-      try {
+    btnCheckUpdate.disabled = true;
+    try {
+      if (window.api && window.api.checkForUpdates) {
         const info = await window.api.checkForUpdates();
-        applyUpdateInfoUI(info);
-        if (info && !info.hasUpdate && updateStatusText && typeof window.t === 'function') {
-          updateStatusText.textContent = window.t('gearUpdateLatest', { ver: info.currentVersion || '1.0.0' });
+        if (!info || info.error) {
+          if (updateStatusText && typeof window.t === 'function') {
+            updateStatusText.textContent = window.t('gearUpdateFailed');
+          }
+        } else {
+          applyUpdateInfoUI(info);
+          if (!info.hasUpdate && updateStatusText && typeof window.t === 'function') {
+            updateStatusText.textContent = window.t('gearUpdateLatest', { ver: info.currentVersion || '1.1.3' });
+          }
         }
-      } catch (_) {}
+      }
+    } catch (_) {
+      if (updateStatusText && typeof window.t === 'function') {
+        updateStatusText.textContent = window.t('gearUpdateFailed');
+      }
+    } finally {
+      btnCheckUpdate.disabled = false;
     }
   });
 }
