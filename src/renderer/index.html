@@ -243,7 +243,18 @@
               </div>
               <div class="gear-divider" id="win10-tray-divider" style="display:none;"></div>
               <div class="gear-section">
+                <div class="gear-section-label" data-i18n="gearWeatherLocLabel">날씨 지역</div>
+                <div class="gear-weather-row">
+                  <input type="text" class="gear-weather-input" id="weather-loc-input" data-i18n-placeholder="gearWeatherSearchPh" placeholder="도시 검색 (예: 서울, Manila)">
+                  <button type="button" class="gear-weather-btn" id="btn-weather-search">🔍</button>
+                  <button type="button" class="gear-weather-btn" id="btn-weather-auto" data-i18n="gearWeatherAutoBtn">자동</button>
+                </div>
+                <div class="gear-weather-results" id="weather-loc-results" style="display:none;"></div>
+              </div>
+              <div class="gear-divider"></div>
+              <div class="gear-section">
                 <button type="button" class="gear-update-btn" id="btn-check-update" data-i18n="gearCheckUpdate">업데이트 확인</button>
+                <button type="button" class="gear-update-download-btn" id="btn-download-update" data-i18n="gearUpdateDownload" style="display:none;">자동 다운로드 및 설치</button>
                 <div class="gear-update-status" id="update-status-text"></div>
               </div>
             </div>
@@ -357,7 +368,7 @@
             <span class="card-name" id="card-weather-title" data-i18n="weatherTitle">실시간 지역 날씨</span>
           </div>
           <div class="card-main-val" id="card-weather-val">15°C 흐림</div>
-          <div class="card-sub" id="card-weather-sub">습도: 78% · 기상청 관측소 기준</div>
+          <div class="card-sub" id="card-weather-sub">습도: --% · 자동 위치</div>
         </div>
 
         <div class="info-card clickable-card" id="card-gpu" data-i18n-title="gpuCardTitle" title="클릭하여 작업줄·위젯 GPU 온도 표시 켜기/끄기">

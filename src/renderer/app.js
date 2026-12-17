@@ -1062,9 +1062,10 @@ if (window.api) {
       if (weatherTemp) weatherTemp.textContent = `${data.weather.temp}°C`;
       if (cardWeatherVal) cardWeatherVal.textContent = `${data.weather.temp}°C ${condText}`;
       if (cardWeatherSub) {
+        const locLabel = data.weather.locationName || (isEn ? 'Auto' : '자동 위치');
         cardWeatherSub.textContent = typeof window.t === 'function'
-          ? window.t('weatherHumidity', { hum: data.weather.humidity })
-          : `습도: ${data.weather.humidity}% · 기상청 관측소 기준`;
+          ? window.t('weatherHumidity', { hum: data.weather.humidity, loc: locLabel })
+          : `습도: ${data.weather.humidity}% · ${locLabel}`;
       }
 
       // Dynamic Weather Icon SVG for both Taskbar & Card
@@ -1091,7 +1092,7 @@ if (window.api) {
     const cpuLoad = data.cpu.current;
     pillCpuVal.textContent = `${cpuLoad}%`;
     setRingProgress(pillCpuRing, cpuLoad);
-    chartCpuVal.textContent = `${cpuLoad}%`;
+    chartCpuVal.textContent = data.cpu.speed ? `${data.cpu.speed} · ${cpuLoad}%` : `${cpuLoad}%`;
     if (chartCpuSpec && data.cpu.brand) {
       const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
       let coresInfo = data.cpu.cores || '6 코어 / 12 스레드';
@@ -2475,14 +2476,81 @@ if (window.api) {
   }
 }
 
-// GitHub Release Update Badge & Manual Check
+// Weather Location Search & Selection in Gear Menu
+const weatherLocInput = document.getElementById('weather-loc-input');
+const btnWeatherSearch = document.getElementById('btn-weather-search');
+const btnWeatherAuto = document.getElementById('btn-weather-auto');
+const weatherLocResults = document.getElementById('weather-loc-results');
+
+async function runWeatherLocationSearch() {
+  if (!weatherLocInput || !weatherLocResults || !window.api || !window.api.searchWeatherLocations) return;
+  const q = weatherLocInput.value.trim();
+  if (!q) return;
+  weatherLocResults.style.display = 'block';
+  weatherLocResults.innerHTML = `<div class="gear-weather-item">${typeof window.t === 'function' ? window.t('gearWeatherSearching') : '검색 중...'}</div>`;
+  try {
+    const items = await window.api.searchWeatherLocations(q);
+    if (!items || items.length === 0) {
+      weatherLocResults.innerHTML = `<div class="gear-weather-item">${typeof window.t === 'function' ? window.t('gearWeatherNoResult') : '검색 결과 없음'}</div>`;
+      return;
+    }
+    weatherLocResults.innerHTML = '';
+    items.forEach((item) => {
+      const div = document.createElement('div');
+      div.className = 'gear-weather-item';
+      div.textContent = item.name;
+      div.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        weatherLocResults.style.display = 'none';
+        if (window.api.setWeatherLocation) {
+          await window.api.setWeatherLocation({ mode: 'manual', name: item.shortName || item.name, lat: item.lat, lon: item.lon });
+        }
+      });
+      weatherLocResults.appendChild(div);
+    });
+  } catch (_) {
+    weatherLocResults.innerHTML = `<div class="gear-weather-item">${typeof window.t === 'function' ? window.t('gearWeatherNoResult') : '검색 결과 없음'}</div>`;
+  }
+}
+
+if (btnWeatherSearch) {
+  btnWeatherSearch.addEventListener('click', (e) => {
+    e.stopPropagation();
+    runWeatherLocationSearch();
+  });
+}
+if (weatherLocInput) {
+  weatherLocInput.addEventListener('click', (e) => e.stopPropagation());
+  weatherLocInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      runWeatherLocationSearch();
+    }
+  });
+}
+if (btnWeatherAuto) {
+  btnWeatherAuto.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (weatherLocResults) weatherLocResults.style.display = 'none';
+    if (weatherLocInput) weatherLocInput.value = '';
+    if (window.api && window.api.setWeatherLocation) {
+      await window.api.setWeatherLocation({ mode: 'auto' });
+    }
+  });
+}
+
+// GitHub Release Update Badge & Manual Check + In-App Updater
 const btnUpdate = document.getElementById('btn-update');
 const brandTagEl = document.querySelector('.brand-tag');
 const btnCheckUpdate = document.getElementById('btn-check-update');
+const btnDownloadUpdate = document.getElementById('btn-download-update');
 const updateStatusText = document.getElementById('update-status-text');
+let latestUpdateState = null;
 
 function applyUpdateInfoUI(info) {
   if (!info || !btnUpdate) return;
+  latestUpdateState = info;
   if (brandTagEl && info.currentVersion) {
     brandTagEl.textContent = `v${info.currentVersion}`;
   }
@@ -2493,10 +2561,53 @@ function applyUpdateInfoUI(info) {
     if (updateStatusText && typeof window.t === 'function') {
       updateStatusText.textContent = window.t('gearUpdateFound', { tag: info.latestTag });
     }
+    if (btnDownloadUpdate) {
+      const hasAsset = info.isPortable ? Boolean(info.portableAsset) : Boolean(info.setupAsset);
+      btnDownloadUpdate.style.display = hasAsset ? 'block' : 'none';
+      btnDownloadUpdate.disabled = false;
+    }
   } else {
     btnUpdate.style.display = 'none';
     if (brandTagEl) brandTagEl.style.display = '';
+    if (btnDownloadUpdate) btnDownloadUpdate.style.display = 'none';
   }
+}
+
+if (window.api && window.api.onUpdateDownloadProgress) {
+  window.api.onUpdateDownloadProgress((prog) => {
+    if (updateStatusText && prog && typeof window.t === 'function') {
+      updateStatusText.textContent = window.t('gearUpdateDownloading', { pct: prog.percent || 0 });
+    }
+  });
+}
+
+if (btnDownloadUpdate) {
+  btnDownloadUpdate.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (!window.api || !window.api.downloadAndInstallUpdate) return;
+    btnDownloadUpdate.disabled = true;
+    if (updateStatusText && typeof window.t === 'function') {
+      updateStatusText.textContent = window.t('gearUpdateDownloading', { pct: 0 });
+    }
+    try {
+      const res = await window.api.downloadAndInstallUpdate();
+      if (res && res.ok) {
+        if (res.portable && updateStatusText && typeof window.t === 'function') {
+          updateStatusText.textContent = window.t('gearUpdatePortableReady');
+        }
+      } else {
+        if (updateStatusText && typeof window.t === 'function') {
+          updateStatusText.textContent = window.t('gearUpdateDownloadFail');
+        }
+      }
+    } catch (_) {
+      if (updateStatusText && typeof window.t === 'function') {
+        updateStatusText.textContent = window.t('gearUpdateDownloadFail');
+      }
+    } finally {
+      btnDownloadUpdate.disabled = false;
+    }
+  });
 }
 
 if (brandTagEl && window.api && window.api.getAppVersion) {

@@ -5,6 +5,7 @@ const os = require('os');
 const osBuildNum = (() => { const m = os.release().split('.'); return parseInt(m[2], 10) || 0; })();
 const isWin10 = (process.platform === 'win32' && osBuildNum > 0 && osBuildNum < 22000);
 const net = require('net');
+const https = require('https');
 const { spawn } = require('child_process');
 
 // App identity & clean custom data directory
@@ -292,7 +293,8 @@ let config = {
   sidePinned: false,
   sideAlignY: 'middle',
   sideOffsetY: null,
-  sideOpacity: 95
+  sideOpacity: 95,
+  weatherLocation: { mode: 'auto', name: '', lat: null, lon: null }
 };
 
 // Load config
@@ -348,6 +350,18 @@ try {
       config.sideOffsetY = null;
     } else {
       config.sideOffsetY = Math.round(config.sideOffsetY);
+    }
+    if (!config.weatherLocation || typeof config.weatherLocation !== 'object') {
+      config.weatherLocation = { mode: 'auto', name: '', lat: null, lon: null };
+    } else {
+      const wl = config.weatherLocation;
+      const mode = wl.mode === 'manual' ? 'manual' : 'auto';
+      const lat = (typeof wl.lat === 'number' && !isNaN(wl.lat)) ? wl.lat : null;
+      const lon = (typeof wl.lon === 'number' && !isNaN(wl.lon)) ? wl.lon : null;
+      const name = (typeof wl.name === 'string') ? wl.name.trim() : '';
+      config.weatherLocation = (mode === 'manual' && lat !== null && lon !== null)
+        ? { mode: 'manual', name, lat, lon }
+        : { mode: 'auto', name: '', lat: null, lon: null };
     }
     // M4 Section 2: Always start in native taskbar strip mode regardless of any legacy saved value
     config.taskbarStrip = true;
@@ -479,48 +493,107 @@ let cachedGpu = {
   memTotalGB: '--'
 };
 
-// Weather Data Cache
+// Weather Data Cache (Open-Meteo + IP Geolocation)
 let cachedWeather = {
-  temp: 15,
+  temp: '--',
   condition: '흐림',
-  desc: '구름 많음',
+  desc: '흐림',
   icon: 'cloudy',
-  humidity: 78
+  humidity: '--',
+  locationName: ''
 };
+let cachedAutoGeo = { lat: null, lon: null, name: '', fetchedAt: 0 };
+
+async function fetchJsonWithTimeout(url, timeoutMs = 6000) {
+  const controller = new AbortController();
+  const tid = setTimeout(() => { try { controller.abort(); } catch (_) {} }, timeoutMs);
+  try {
+    const res = await electronNet.fetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'KongDak-Weather/1.2' }
+    });
+    if (!res || !res.ok) return null;
+    return await res.json();
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(tid);
+  }
+}
+
+async function resolveAutoGeoLocation() {
+  const now = Date.now();
+  if (cachedAutoGeo.lat !== null && cachedAutoGeo.lon !== null && (now - cachedAutoGeo.fetchedAt) < 6 * 60 * 60 * 1000) {
+    return cachedAutoGeo;
+  }
+  const d1 = await fetchJsonWithTimeout('https://ipwho.is/', 6000);
+  if (d1 && d1.success !== false && typeof d1.latitude === 'number' && typeof d1.longitude === 'number') {
+    const city = (d1.city || d1.region || '').trim();
+    const cc = (d1.country_code || '').trim();
+    const name = city && cc ? `${city}, ${cc}` : (city || d1.country || cc || '');
+    cachedAutoGeo = { lat: d1.latitude, lon: d1.longitude, name, fetchedAt: now };
+    return cachedAutoGeo;
+  }
+  const d2 = await fetchJsonWithTimeout('https://ipapi.co/json/', 6000);
+  if (d2 && typeof d2.latitude === 'number' && typeof d2.longitude === 'number') {
+    const city = (d2.city || d2.region || '').trim();
+    const cc = (d2.country_code || '').trim();
+    const name = city && cc ? `${city}, ${cc}` : (city || d2.country_name || cc || '');
+    cachedAutoGeo = { lat: d2.latitude, lon: d2.longitude, name, fetchedAt: now };
+    return cachedAutoGeo;
+  }
+  return cachedAutoGeo.lat !== null ? cachedAutoGeo : null;
+}
+
+function mapWmoWeatherCode(code) {
+  const c = Number(code);
+  if (c === 0) return { icon: 'sunny', condition: '맑음' };
+  if (c === 1 || c === 2 || c === 3) return { icon: 'cloudy', condition: '흐림' };
+  if (c === 45 || c === 48) return { icon: 'fog', condition: '안개' };
+  if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82) || c >= 95) return { icon: 'rain', condition: '비' };
+  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return { icon: 'snow', condition: '눈' };
+  return { icon: 'cloudy', condition: '흐림' };
+}
 
 async function fetchWeather() {
   try {
-    const res = await fetch('https://wttr.in/?format=j1&lang=ko');
-    if (res.ok) {
-      const data = await res.json();
-      const current = data.current_condition[0];
-      const temp = parseInt(current.temp_C, 10);
-      let desc = current.lang_ko && current.lang_ko[0] ? current.lang_ko[0].value : current.weatherDesc[0].value;
-      
-      let icon = 'cloudy';
-      let condition = '흐림';
-      const rawDesc = desc.toLowerCase();
-      if (rawDesc.includes('맑') || rawDesc.includes('sun') || rawDesc.includes('clear')) {
-        icon = 'sunny';
-        condition = '맑음';
-      } else if (rawDesc.includes('비') || rawDesc.includes('rain') || rawDesc.includes('drizzle')) {
-        icon = 'rain';
-        condition = '비';
-      } else if (rawDesc.includes('눈') || rawDesc.includes('snow')) {
-        icon = 'snow';
-        condition = '눈';
-      } else if (rawDesc.includes('안개') || rawDesc.includes('fog') || rawDesc.includes('mist')) {
-        icon = 'fog';
-        condition = '안개';
+    let lat = null;
+    let lon = null;
+    let locName = '';
+    const wl = config.weatherLocation;
+    if (wl && wl.mode === 'manual' && typeof wl.lat === 'number' && typeof wl.lon === 'number') {
+      lat = wl.lat;
+      lon = wl.lon;
+      locName = wl.name || `${lat.toFixed(2)}, ${lon.toFixed(2)}`;
+    } else {
+      const geo = await resolveAutoGeoLocation();
+      if (geo && geo.lat !== null && geo.lon !== null) {
+        lat = geo.lat;
+        lon = geo.lon;
+        locName = geo.name || '';
       }
+    }
+    if (lat === null || lon === null) return;
 
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,relative_humidity_2m,weather_code,is_day&timezone=auto`;
+    const data = await fetchJsonWithTimeout(url, 6000);
+    if (data && data.current && typeof data.current.temperature_2m === 'number') {
+      const temp = Math.round(data.current.temperature_2m);
+      const hum = (typeof data.current.relative_humidity_2m === 'number')
+        ? Math.round(data.current.relative_humidity_2m)
+        : '--';
+      const mapped = mapWmoWeatherCode(data.current.weather_code);
       cachedWeather = {
-        temp: isNaN(temp) ? 15 : temp,
-        condition: condition,
-        desc: desc,
-        icon: icon,
-        humidity: parseInt(current.humidity, 10) || 75
+        temp,
+        condition: mapped.condition,
+        desc: mapped.condition,
+        icon: mapped.icon,
+        humidity: hum,
+        locationName: locName
       };
+      if (config.taskbarStrip) {
+        sendStripMetrics();
+      }
     }
   } catch (e) {
     // Keep cached weather
@@ -1362,6 +1435,11 @@ function startFullscreenWatcher() {
           const v = parseInt(line.substring(7).trim(), 10);
           if (!isNaN(v) && v >= 0) {
             cachedNonPagedPoolMB = v;
+          }
+        } else if (line.startsWith('CPU_MHZ:')) {
+          const mhz = parseInt(line.substring(8).trim(), 10);
+          if (!isNaN(mhz) && mhz > 0) {
+            cachedCpuInfo.speed = `${(mhz / 1000).toFixed(2)} GHz`;
           }
         } else if (line.startsWith('DISK_PDH_')) {
           logDebug(line.trim());
@@ -2327,6 +2405,167 @@ ipcMain.on('open-release-page', () => {
   openLatestReleasePage();
 });
 
+ipcMain.handle('search-weather-locations', async (event, query) => {
+  const q = typeof query === 'string' ? query.trim() : '';
+  if (!q || q.length < 1) return [];
+  const lang = config.lang === 'en' ? 'en' : 'ko';
+  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=${lang}&format=json`;
+  const data = await fetchJsonWithTimeout(url, 6000);
+  if (!data || !Array.isArray(data.results)) return [];
+  return data.results.map((r) => {
+    const parts = [r.name];
+    if (r.admin1 && r.admin1 !== r.name) parts.push(r.admin1);
+    if (r.country_code) parts.push(r.country_code);
+    return {
+      name: parts.join(', '),
+      shortName: r.country_code ? `${r.name}, ${r.country_code}` : r.name,
+      lat: r.latitude,
+      lon: r.longitude
+    };
+  });
+});
+
+ipcMain.handle('set-weather-location', async (event, loc) => {
+  if (loc && loc.mode === 'manual' && typeof loc.lat === 'number' && typeof loc.lon === 'number') {
+    config.weatherLocation = {
+      mode: 'manual',
+      name: (typeof loc.name === 'string' ? loc.name.trim() : '') || `${loc.lat.toFixed(2)}, ${loc.lon.toFixed(2)}`,
+      lat: loc.lat,
+      lon: loc.lon
+    };
+  } else {
+    config.weatherLocation = { mode: 'auto', name: '', lat: null, lon: null };
+    cachedAutoGeo.fetchedAt = 0;
+  }
+  saveConfig();
+  await fetchWeather();
+  try { await collectMetrics(); } catch (_) {}
+  return { weatherLocation: config.weatherLocation, weather: cachedWeather };
+});
+
+const ALLOWED_UPDATE_HOSTS = new Set([
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'github-releases.githubusercontent.com'
+]);
+
+function isAllowedUpdateUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    return u.protocol === 'https:' && ALLOWED_UPDATE_HOSTS.has(u.hostname.toLowerCase());
+  } catch (_) {
+    return false;
+  }
+}
+
+function downloadFileHttps(url, destPath, expectedSize, onProgress, redirectCount = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirectCount > 5) return reject(new Error('Too many redirects'));
+    if (!isAllowedUpdateUrl(url)) return reject(new Error('Disallowed update host'));
+    const req = https.get(url, { headers: { 'User-Agent': 'KongDak-Updater/1.2' }, timeout: 20000 }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        const nextUrl = new URL(res.headers.location, url).toString();
+        return resolve(downloadFileHttps(nextUrl, destPath, expectedSize, onProgress, redirectCount + 1));
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`HTTP ${res.statusCode}`));
+      }
+      const total = parseInt(res.headers['content-length'] || '0', 10) || expectedSize || 0;
+      let received = 0;
+      let lastEmit = 0;
+      const ws = fs.createWriteStream(destPath);
+      res.on('data', (chunk) => {
+        received += chunk.length;
+        const now = Date.now();
+        if (onProgress && (now - lastEmit >= 120 || (total > 0 && received >= total))) {
+          lastEmit = now;
+          const percent = total > 0 ? Math.min(100, Math.round((received * 100) / total)) : 0;
+          onProgress({ percent, received, total });
+        }
+      });
+      res.pipe(ws);
+      ws.on('finish', () => {
+        ws.close(() => {
+          try {
+            const actualSize = fs.statSync(destPath).size;
+            if (expectedSize > 0 && actualSize !== expectedSize) {
+              try { fs.unlinkSync(destPath); } catch (_) {}
+              return reject(new Error(`Size mismatch (${actualSize} != ${expectedSize})`));
+            }
+            resolve({ path: destPath, size: actualSize });
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+      ws.on('error', (err) => {
+        try { fs.unlinkSync(destPath); } catch (_) {}
+        reject(err);
+      });
+      res.on('error', (err) => {
+        try { ws.destroy(); fs.unlinkSync(destPath); } catch (_) {}
+        reject(err);
+      });
+    });
+    req.on('timeout', () => {
+      req.destroy(new Error('Download timeout'));
+    });
+    req.on('error', (err) => reject(err));
+  });
+}
+
+let isDownloadingUpdate = false;
+ipcMain.handle('download-and-install-update', async () => {
+  if (isDownloadingUpdate) return { ok: false, error: 'Already downloading' };
+  const info = latestUpdateInfo;
+  if (!info || !info.hasUpdate) return { ok: false, error: 'No update available' };
+  const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+  const asset = isPortable ? info.portableAsset : info.setupAsset;
+  if (!asset || !asset.url || !isAllowedUpdateUrl(asset.url)) {
+    return { ok: false, error: 'No matching release asset' };
+  }
+  const safeName = path.basename(asset.name || (isPortable ? 'KongDak-Portable.exe' : 'KongDak-Setup.exe')).replace(/[^a-zA-Z0-9._-]/g, '_');
+  const destPath = path.join(app.getPath('temp'), safeName);
+  isDownloadingUpdate = true;
+  try {
+    const result = await downloadFileHttps(asset.url, destPath, asset.size || 0, (prog) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('update-download-progress', prog);
+      }
+    });
+    logDebug(`UPDATE_DOWNLOADED:${result.path}|size=${result.size}|portable=${isPortable}`);
+    if (isPortable) {
+      try { shell.showItemInFolder(result.path); } catch (_) {}
+      return { ok: true, portable: true, path: result.path };
+    }
+    try {
+      if (fullscreenWatcherProcess && !fullscreenWatcherProcess.killed) {
+        sendWatcherCommand('STRIP_OFF');
+        fullscreenWatcherProcess.kill();
+      }
+    } catch (_) {}
+    setTimeout(() => {
+      try {
+        const child = spawn(result.path, [], { detached: true, stdio: 'ignore' });
+        child.unref();
+      } catch (e) {
+        logDebug(`UPDATE_LAUNCH_ERR:${e && e.message ? e.message : e}`);
+      }
+      app.quit();
+    }, 350);
+    return { ok: true, portable: false, path: result.path };
+  } catch (err) {
+    logDebug(`UPDATE_DOWNLOAD_ERR:${err && err.message ? err.message : err}`);
+    try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) {}
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  } finally {
+    isDownloadingUpdate = false;
+  }
+});
+
 ipcMain.on('set-theme', (event, theme) => {
   if (['cyber-neon', 'sapphire', 'emerald', 'stealth-dark'].includes(theme)) {
     config.theme = theme;
@@ -2810,16 +3049,32 @@ async function checkForUpdates({ manual = false } = {}) {
     const htmlUrl = (data && typeof data.html_url === 'string' && data.html_url.startsWith(`https://github.com/${GITHUB_REPO}/`))
       ? data.html_url
       : GITHUB_RELEASES_PAGE;
+    const assets = Array.isArray(data && data.assets) ? data.assets : [];
+    const pickAsset = (re) => {
+      const a = assets.find((item) => item && typeof item.name === 'string' && re.test(item.name) && typeof item.browser_download_url === 'string');
+      return a ? { name: a.name, url: a.browser_download_url, size: Number(a.size) || 0 } : null;
+    };
+    const setupAsset = pickAsset(/^KongDak-Setup-.*\.exe$/i);
+    const portableAsset = pickAsset(/^KongDak-Portable-.*\.exe$/i);
+    const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
     const hasUpdate = tag ? compareSemver(tag, currentVersion) > 0 : false;
-    latestUpdateInfo = { ok: true, error: false, hasUpdate, currentVersion, latestTag: tag, url: htmlUrl };
+    latestUpdateInfo = {
+      ok: true,
+      error: false,
+      hasUpdate,
+      currentVersion,
+      latestTag: tag,
+      url: htmlUrl,
+      isPortable,
+      setupAsset,
+      portableAsset
+    };
     if (hasUpdate) {
       logDebug(`UPDATE_AVAILABLE:${tag} (current=${currentVersion})`);
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('update-available', latestUpdateInfo);
       }
-      if (manual) {
-        openLatestReleasePage(htmlUrl);
-      } else if (!updateBalloonShown) {
+      if (!manual && !updateBalloonShown) {
         updateBalloonShown = true;
         const isEn = config.lang === 'en';
         const nTitle = isEn ? `KongDak ${tag} Available` : `콩닥 (KongDak) ${tag} 출시`;

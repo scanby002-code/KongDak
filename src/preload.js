@@ -51,10 +51,16 @@ contextBridge.exposeInMainWorld('api', {
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   getUpdateInfo: () => ipcRenderer.invoke('get-update-info'),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
+  downloadAndInstallUpdate: () => ipcRenderer.invoke('download-and-install-update'),
+  onUpdateDownloadProgress: (callback) => {
+    ipcRenderer.on('update-download-progress', (event, prog) => callback(prog));
+  },
   openReleasePage: () => ipcRenderer.send('open-release-page'),
   onUpdateAvailable: (callback) => {
     ipcRenderer.on('update-available', (event, info) => callback(info));
   },
+  searchWeatherLocations: (query) => ipcRenderer.invoke('search-weather-locations', query),
+  setWeatherLocation: (loc) => ipcRenderer.invoke('set-weather-location', loc),
   setTheme: (theme) => ipcRenderer.send('set-theme', theme),
   setSelectedDrive: (drive) => ipcRenderer.send('set-selected-drive', drive),
   addDrive: (drive) => ipcRenderer.send('add-drive', drive),

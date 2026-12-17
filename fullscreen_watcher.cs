@@ -1135,6 +1135,109 @@ class FullscreenWatcher
         public uint ThreadCount;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct PROCESSOR_POWER_INFORMATION
+    {
+        public uint Number;
+        public uint MaxMhz;
+        public uint CurrentMhz;
+        public uint MhzLimit;
+        public uint MaxIdleState;
+        public uint CurrentIdleState;
+    }
+
+    [DllImport("powrprof.dll", SetLastError = false)]
+    static extern int CallNtPowerInformation(int InformationLevel, IntPtr InputBuffer, uint InputBufferLength, IntPtr OutputBuffer, uint OutputBufferLength);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetParent(IntPtr hWnd);
+
+    static IntPtr cpuPdhQuery = IntPtr.Zero;
+    static IntPtr cpuPdhPerfCounter = IntPtr.Zero;
+    static bool cpuPdhInitTried = false;
+    static bool cpuPdhPrimed = false;
+    static int baseCpuMhz = 0;
+    static int lastEmittedCpuMhz = -1;
+
+    static void InitCpuClockReaders()
+    {
+        if (cpuPdhInitTried) return;
+        cpuPdhInitTried = true;
+        try
+        {
+            int sz = Marshal.SizeOf(typeof(PROCESSOR_POWER_INFORMATION));
+            int n = Math.Max(1, Environment.ProcessorCount);
+            IntPtr buf = Marshal.AllocHGlobal(sz * n);
+            try
+            {
+                if (CallNtPowerInformation(11, IntPtr.Zero, 0, buf, (uint)(sz * n)) == 0)
+                {
+                    PROCESSOR_POWER_INFORMATION info = (PROCESSOR_POWER_INFORMATION)Marshal.PtrToStructure(buf, typeof(PROCESSOR_POWER_INFORMATION));
+                    if (info.MaxMhz > 0) baseCpuMhz = (int)info.MaxMhz;
+                }
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+        catch { }
+
+        try
+        {
+            uint rc = PdhOpenQuery(null, IntPtr.Zero, out cpuPdhQuery);
+            if (rc == 0 && cpuPdhQuery != IntPtr.Zero)
+            {
+                rc = PdhAddEnglishCounterW(cpuPdhQuery, @"\Processor Information(_Total)\% Processor Performance", IntPtr.Zero, out cpuPdhPerfCounter);
+                if (rc == 0 && cpuPdhPerfCounter != IntPtr.Zero)
+                {
+                    PdhCollectQueryData(cpuPdhQuery);
+                    cpuPdhPrimed = true;
+                }
+            }
+        }
+        catch { }
+    }
+
+    static void ReadCpuClockMhz()
+    {
+        try
+        {
+            InitCpuClockReaders();
+            int mhz = 0;
+            if (cpuPdhPrimed && cpuPdhQuery != IntPtr.Zero && cpuPdhPerfCounter != IntPtr.Zero && baseCpuMhz > 0)
+            {
+                if (PdhCollectQueryData(cpuPdhQuery) == 0)
+                {
+                    uint cType;
+                    PDH_FMT_COUNTERVALUE val;
+                    if (PdhGetFormattedCounterValue(cpuPdhPerfCounter, PDH_FMT_DOUBLE, out cType, out val) == 0 && val.doubleValue > 1.0)
+                    {
+                        mhz = (int)Math.Round(baseCpuMhz * (val.doubleValue / 100.0));
+                    }
+                }
+            }
+            if (mhz <= 0)
+            {
+                int sz = Marshal.SizeOf(typeof(PROCESSOR_POWER_INFORMATION));
+                int n = Math.Max(1, Environment.ProcessorCount);
+                IntPtr buf = Marshal.AllocHGlobal(sz * n);
+                try
+                {
+                    if (CallNtPowerInformation(11, IntPtr.Zero, 0, buf, (uint)(sz * n)) == 0)
+                    {
+                        PROCESSOR_POWER_INFORMATION info = (PROCESSOR_POWER_INFORMATION)Marshal.PtrToStructure(buf, typeof(PROCESSOR_POWER_INFORMATION));
+                        mhz = (int)(info.CurrentMhz > 0 ? info.CurrentMhz : info.MaxMhz);
+                    }
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+            }
+            if (mhz > 0 && (lastEmittedCpuMhz < 0 || Math.Abs(mhz - lastEmittedCpuMhz) >= 15))
+            {
+                lastEmittedCpuMhz = mhz;
+                WriteStdoutLine("CPU_MHZ:" + mhz.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+        catch { }
+    }
+
     static long lastNonPagedPoolMB = -1;
 
     static void ReadNonPagedPool()
@@ -3133,7 +3236,7 @@ class FullscreenWatcher
             return driveChar + ": --";
         }
         return (stripDiskOk && stripDiskTotGB > 0)
-            ? (stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G")
+            ? ((withDrivePrefix ? (driveChar + ": ") : "") + stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G")
             : (driveChar + ": --");
     }
 
@@ -3235,7 +3338,7 @@ class FullscreenWatcher
             if (isTextOnly)
             {
                 string disp = GetFormattedDiskDisplayLine(true);
-                string sample = isPct ? (string.IsNullOrEmpty(stripDiskMultiPct) ? "C: 100%" : disp) : "9999/9999G";
+                string sample = isPct ? (string.IsNullOrEmpty(stripDiskMultiPct) ? "C: 100%" : disp) : "C: 9999/9999G";
                 float mw = dynamic ? MeasureGdiPlusWidth(mg, stripFontBigVal, disp) : MeasureGdiPlusWidth(mg, stripFontBigVal, sample);
                 if (!isPct) mw = Math.Max(mw, MeasureGdiPlusWidth(mg, stripFontBigVal, disp));
                 rawWidth = RoundUpQuant((int)Math.Ceiling(mw) + textExtra, quant);
@@ -3988,11 +4091,36 @@ class FullscreenWatcher
         return true;
     }
 
+    static bool TryGetTaskListScreenRect(IntPtr hTray, out RECT taskRc)
+    {
+        taskRc = new RECT();
+        try
+        {
+            IntPtr hRebar = FindWindowEx(hTray, IntPtr.Zero, "ReBarWindow32", null);
+            if (hRebar != IntPtr.Zero)
+            {
+                IntPtr hSw = FindWindowEx(hRebar, IntPtr.Zero, "MSTaskSwWClass", null);
+                if (hSw != IntPtr.Zero)
+                {
+                    IntPtr hList = FindWindowEx(hSw, IntPtr.Zero, "MSTaskListWClass", null);
+                    IntPtr target = (hList != IntPtr.Zero) ? hList : hSw;
+                    if (GetWindowRect(target, out taskRc) && taskRc.Right > taskRc.Left) return true;
+                }
+            }
+            IntPtr hDirect = FindWindowEx(hTray, IntPtr.Zero, "MSTaskListWClass", null);
+            if (hDirect != IntPtr.Zero && GetWindowRect(hDirect, out taskRc) && taskRc.Right > taskRc.Left) return true;
+        }
+        catch { }
+        return false;
+    }
+
     static int ScanTaskbarUiaObstacleWithCache(IntPtr hTray, RECT trayRc, int trayW, int minAllowedX)
     {
         int uiaBest = int.MaxValue;
         try
         {
+            RECT taskListRc;
+            bool hasTaskListRc = TryGetTaskListScreenRect(hTray, out taskListRc);
             AutomationElement trayEl = AutomationElement.FromHandle(hTray);
             if (trayEl != null)
             {
@@ -4018,12 +4146,19 @@ class FullscreenWatcher
                             System.Windows.Rect br = el.Cached.BoundingRectangle;
                             if (br.IsEmpty || br.Width <= 4 || br.Height <= 4) continue;
                             if (br.Width >= trayW * 0.35) continue;
+                            if (hasTaskListRc)
+                            {
+                                double cx = (br.Left + br.Right) * 0.5;
+                                if (cx >= taskListRc.Left && cx <= taskListRc.Right) continue;
+                            }
                             string cls = el.Cached.ClassName ?? "";
                             string aid = el.Cached.AutomationId ?? "";
                             if (string.Equals(cls, "PulseDockStrip", StringComparison.OrdinalIgnoreCase) ||
                                 string.Equals(cls, "Start", StringComparison.OrdinalIgnoreCase) ||
                                 string.Equals(cls, "ReBarWindow32", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(cls, "MSTaskSwWClass", StringComparison.OrdinalIgnoreCase) ||
                                 string.Equals(cls, "MSTaskListWClass", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(cls, "ToolbarWindow32", StringComparison.OrdinalIgnoreCase) ||
                                 cls.IndexOf("TaskList", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                 aid.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase) ||
                                 aid.IndexOf("TaskbarFrame", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -4107,12 +4242,26 @@ class FullscreenWatcher
                     string.Equals(cls, "ReBarWindow32", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(cls, "MSTaskSwWClass", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(cls, "MSTaskListWClass", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cls, "ToolbarWindow32", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(cls, "TrayDummySearchControl", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(cls, "PulseDockStrip", StringComparison.OrdinalIgnoreCase) ||
                     cls.IndexOf("DesktopWindowContentBridge", StringComparison.OrdinalIgnoreCase) >= 0 ||
                     cls.IndexOf("CoreWindow", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     return true;
+                }
+                IntPtr parentHwnd = GetParent(ch);
+                if (parentHwnd != IntPtr.Zero && parentHwnd != hTray)
+                {
+                    StringBuilder pCs = new StringBuilder(64);
+                    GetClassName(parentHwnd, pCs, 64);
+                    string pCls = pCs.ToString();
+                    if (string.Equals(pCls, "ReBarWindow32", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(pCls, "MSTaskSwWClass", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(pCls, "MSTaskListWClass", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
                 }
                 RECT cr;
                 if (GetWindowRect(ch, out cr))
@@ -4441,6 +4590,38 @@ class FullscreenWatcher
         stripForceFullRedraw = true;
     }
 
+    static System.Drawing.Color GetTextOnlyValueColor(double pct, bool isLight)
+    {
+        if (pct < 0) return isLight ? System.Drawing.Color.FromArgb(15, 23, 42) : System.Drawing.Color.FromArgb(255, 255, 255);
+        if (pct < 60.0)
+        {
+            return isLight ? System.Drawing.Color.FromArgb(15, 23, 42) : System.Drawing.Color.FromArgb(255, 255, 255);
+        }
+        if (pct < 80.0)
+        {
+            double t = (pct - 60.0) / 20.0;
+            if (isLight)
+            {
+                int r = (int)Math.Round(202 + (180 - 202) * t);
+                int g = (int)Math.Round(138 + (83 - 138) * t);
+                int b = (int)Math.Round(4 + (9 - 4) * t);
+                return System.Drawing.Color.FromArgb(r, g, b);
+            }
+            else
+            {
+                int r = (int)Math.Round(254 + (250 - 254) * t);
+                int g = (int)Math.Round(240 + (204 - 240) * t);
+                int b = (int)Math.Round(138 + (21 - 138) * t);
+                return System.Drawing.Color.FromArgb(r, g, b);
+            }
+        }
+        if (pct < 90.0)
+        {
+            return isLight ? System.Drawing.Color.FromArgb(234, 88, 12) : System.Drawing.Color.FromArgb(251, 146, 60);
+        }
+        return isLight ? System.Drawing.Color.FromArgb(220, 38, 38) : System.Drawing.Color.FromArgb(239, 68, 68);
+    }
+
     static void DrawGaugeChip(System.Drawing.Graphics g, StripSlotLayout slot, int h, double scale,
         System.Drawing.Bitmap trackBmp, System.Drawing.Pen ringPen, string label, int valPct, bool useWarnColor, int tempC)
     {
@@ -4458,24 +4639,26 @@ class FullscreenWatcher
         {
             string lblTxt = label + " ";
             float lblW = MeasureGdiPlusWidth(g, stripFontBigLabel, lblTxt);
-            float lblY = slotY + (slotH - stripFontBigLabel.Height) / 2.0f;
-            float valY = slotY + (slotH - stripFontBigVal.Height) / 2.0f;
+            float baseLineY = slotY + (slotH - stripFontBigVal.Height) / 2.0f;
+            bool ltNow = GetEffectiveStripLightTheme();
             System.Drawing.SolidBrush modBrush = stripBrushLabel;
             if (label == "CPU" || label == "C") modBrush = stripBrushModCpu ?? stripBrushLabel;
             else if (label == "GPU" || label == "G") modBrush = stripBrushModGpu ?? stripBrushLabel;
             else if (label == "RAM" || label == "R") modBrush = stripBrushModRam ?? stripBrushLabel;
-            g.DrawString(lblTxt, stripFontBigLabel, modBrush, slot.X, lblY, stripFmt);
+            g.DrawString(lblTxt, stripFontBigLabel, modBrush, slot.X, baseLineY, stripFmt);
             float vx = slot.X + lblW;
-            // B-plan color rule: numbers use default contrast color (white on dark, dark on light)
-            g.DrawString(valStr, stripFontBigVal, stripBrushVal, vx, valY, stripFmt);
+            using (var gradBrush = new System.Drawing.SolidBrush(GetTextOnlyValueColor(valPct, ltNow)))
+            {
+                g.DrawString(valStr, stripFontBigVal, gradBrush, vx, baseLineY, stripFmt);
+            }
             if (tempC >= 0)
             {
                 float vw = MeasureGdiPlusWidth(g, stripFontBigVal, valStr);
                 string tempTxt = tempC.ToString(CultureInfo.InvariantCulture) + "\u00B0C";
                 System.Drawing.SolidBrush tempBrush = stripBrushVal;
-                if (tempC >= 85) tempBrush = stripBrushCritRed;
-                else if (tempC >= 75) tempBrush = stripBrushWarnOrange;
-                g.DrawString(tempTxt, stripFontBigLabel, tempBrush, vx + vw + (float)Math.Max(2.0, 2.5 * scale), lblY, stripFmt);
+                if (tempC >= 82) tempBrush = stripBrushCritRed;
+                else if (tempC >= 70) tempBrush = stripBrushWarnOrange;
+                g.DrawString(tempTxt, stripFontBigLabel, tempBrush, vx + vw + (float)Math.Max(2.0, 2.5 * scale), baseLineY, stripFmt);
             }
             return;
         }
@@ -4863,34 +5046,63 @@ class FullscreenWatcher
         {
             string disp = GetFormattedDiskDisplayLine(true);
             float valY = slotY + (slotH - stripFontBigVal.Height) / 2.0f;
+            bool ltNow = GetEffectiveStripLightTheme();
             System.Drawing.SolidBrush diskLblBrush = stripBrushModDisk ?? stripBrushLabel;
             float curX = slot.X;
-            string[] parts = disp.Split(' ');
-            for (int pi = 0; pi < parts.Length; pi++)
+            if (disp.Contains(": "))
             {
-                string part = parts[pi];
-                if (string.IsNullOrEmpty(part)) continue;
-                int colonIdx = part.IndexOf(':');
-                if (colonIdx > 0)
+                int colonSpace = disp.IndexOf(": ");
+                string pfx = disp.Substring(0, colonSpace + 1);
+                string rest = disp.Substring(colonSpace + 1);
+                g.DrawString(pfx, stripFontBigLabel, diskLblBrush, curX, valY, stripFmt);
+                curX += MeasureGdiPlusWidth(g, stripFontBigLabel, pfx);
+                using (var gradBrush = new System.Drawing.SolidBrush(GetTextOnlyValueColor(exactPct, ltNow)))
                 {
-                    string pfx = part.Substring(0, colonIdx + 1);
-                    string rest = part.Substring(colonIdx + 1);
-                    g.DrawString(pfx, stripFontBigLabel, diskLblBrush, curX, valY, stripFmt);
-                    curX += MeasureGdiPlusWidth(g, stripFontBigLabel, pfx);
-                    if (!string.IsNullOrEmpty(rest))
+                    g.DrawString(rest, stripFontBigVal, gradBrush, curX, valY, stripFmt);
+                }
+            }
+            else
+            {
+                string[] parts = disp.Split(' ');
+                for (int pi = 0; pi < parts.Length; pi++)
+                {
+                    string part = parts[pi];
+                    if (string.IsNullOrEmpty(part)) continue;
+                    int colonIdx = part.IndexOf(':');
+                    if (colonIdx > 0)
                     {
-                        g.DrawString(rest, stripFontBigVal, stripBrushVal, curX, valY, stripFmt);
-                        curX += MeasureGdiPlusWidth(g, stripFontBigVal, rest);
+                        string pfx = part.Substring(0, colonIdx + 1);
+                        string rest = part.Substring(colonIdx + 1);
+                        double partPct = exactPct;
+                        string numOnly = rest.Replace("%", "").Trim();
+                        double parsedPct;
+                        if (double.TryParse(numOnly, NumberStyles.Any, CultureInfo.InvariantCulture, out parsedPct))
+                        {
+                            partPct = parsedPct;
+                        }
+                        g.DrawString(pfx, stripFontBigLabel, diskLblBrush, curX, valY, stripFmt);
+                        curX += MeasureGdiPlusWidth(g, stripFontBigLabel, pfx);
+                        if (!string.IsNullOrEmpty(rest))
+                        {
+                            using (var gradBrush = new System.Drawing.SolidBrush(GetTextOnlyValueColor(partPct, ltNow)))
+                            {
+                                g.DrawString(rest, stripFontBigVal, gradBrush, curX, valY, stripFmt);
+                            }
+                            curX += MeasureGdiPlusWidth(g, stripFontBigVal, rest);
+                        }
                     }
-                }
-                else
-                {
-                    g.DrawString(part, stripFontBigVal, stripBrushVal, curX, valY, stripFmt);
-                    curX += MeasureGdiPlusWidth(g, stripFontBigVal, part);
-                }
-                if (pi < parts.Length - 1)
-                {
-                    curX += MeasureGdiPlusWidth(g, stripFontBigVal, " ");
+                    else
+                    {
+                        using (var gradBrush = new System.Drawing.SolidBrush(GetTextOnlyValueColor(exactPct, ltNow)))
+                        {
+                            g.DrawString(part, stripFontBigVal, gradBrush, curX, valY, stripFmt);
+                        }
+                        curX += MeasureGdiPlusWidth(g, stripFontBigVal, part);
+                    }
+                    if (pi < parts.Length - 1)
+                    {
+                        curX += MeasureGdiPlusWidth(g, stripFontBigVal, " ");
+                    }
                 }
             }
             return;
@@ -7452,6 +7664,7 @@ class FullscreenWatcher
                 if (tickCounter % 4 == 0)
                 {
                     ReadNetworkBytes();
+                    if (procsEnabled) ReadCpuClockMhz();
                 }
 
                 // 5. NVML GPU check (every 2 seconds)
