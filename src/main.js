@@ -2614,6 +2614,21 @@ ipcMain.handle('rotate-weather-location', async () => {
   return { rotated: true, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
 });
 
+ipcMain.handle('select-weather-index', async (event, index) => {
+  const locs = config.weatherLocations || [];
+  const idx = Number(index);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= locs.length) {
+    return { ok: false, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+  }
+  config.activeWeatherIndex = idx;
+  saveConfig();
+  applyActiveWeatherFromCache();
+  if (!cachedWeatherList[idx]) {
+    fetchWeather();
+  }
+  return { ok: true, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+});
+
 ipcMain.handle('set-weather-location', async (event, loc) => {
   if (loc && loc.mode === 'manual' && typeof loc.lat === 'number' && typeof loc.lon === 'number') {
     const manualLocs = (config.weatherLocations || []).slice(1);

@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld('api', {
   addWeatherLocation: (loc) => ipcRenderer.invoke('add-weather-location', loc),
   removeWeatherLocation: (index) => ipcRenderer.invoke('remove-weather-location', index),
   rotateWeatherLocation: () => ipcRenderer.invoke('rotate-weather-location'),
+  selectWeatherIndex: (index) => ipcRenderer.invoke('select-weather-index', index),
   onWeatherUpdated: (callback) => {
     ipcRenderer.on('weather-updated', (event, payload) => callback(payload));
   },

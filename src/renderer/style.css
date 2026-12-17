@@ -3212,3 +3212,27 @@ body.bg-light .gear-weather-results {
 .card-mini-refresh-btn:hover {
   background: rgba(56, 189, 248, 0.25);
 }
+.card-rotate-badge {
+  margin-left: auto;
+  margin-right: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+  line-height: 1.4;
+}
+.card-rotate-badge + .card-mini-refresh-btn {
+  margin-left: 0;
+}
+.gear-weather-saved-item {
+  cursor: pointer;
+}
+.clickable-card {
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.clickable-card:hover {
+  border-color: rgba(56, 189, 248, 0.45) !important;
+}

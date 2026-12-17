@@ -2492,15 +2492,50 @@ function renderWeatherUI(w) {
   }
   if (weatherIconBox) weatherIconBox.innerHTML = iconSvgPill;
   if (cardWeatherIconBox) cardWeatherIconBox.innerHTML = iconSvgCard;
+  const rotateBadge = document.getElementById('weather-rotate-badge');
+  if (rotateBadge) {
+    const total = Number(w.totalLocations) || 1;
+    const idx = Number(w.activeIndex) || 0;
+    if (total >= 2) {
+      rotateBadge.textContent = `⇄ ${idx + 1}/${total}`;
+      rotateBadge.style.display = 'inline-block';
+    } else {
+      rotateBadge.style.display = 'none';
+    }
+  }
 }
 
 function renderSavedWeatherList(locs, activeIdx) {
   if (!weatherSavedList) return;
-  const list = Array.isArray(locs) ? locs : [];
+  const list = Array.isArray(locs) && locs.length > 0 ? locs : [{ mode: 'auto', name: '' }];
   const manualCount = Math.max(0, list.length - 1);
   if (btnWeatherSearch) btnWeatherSearch.disabled = manualCount >= 2;
   if (weatherLocInput) weatherLocInput.disabled = manualCount >= 2;
   weatherSavedList.innerHTML = '';
+
+  const autoItem = list[0];
+  const autoRow = document.createElement('div');
+  autoRow.className = 'gear-weather-saved-item' + ((activeIdx || 0) === 0 ? ' active' : '');
+  const autoLbl = document.createElement('span');
+  const autoName = (autoItem && autoItem.name) ? autoItem.name.trim() : '';
+  if (typeof window.t === 'function') {
+    autoLbl.textContent = autoName
+      ? window.t('weatherCurrentLoc', { loc: autoName })
+      : window.t('weatherCurrentLocSimple');
+  } else {
+    autoLbl.textContent = autoName ? `📍 현재 위치 (${autoName} · 자동)` : '📍 현재 위치 (자동)';
+  }
+  autoRow.appendChild(autoLbl);
+  autoRow.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (window.api && window.api.selectWeatherIndex) {
+      const res = await window.api.selectWeatherIndex(0);
+      if (res && res.weather) renderWeatherUI(res.weather);
+      renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex);
+    }
+  });
+  weatherSavedList.appendChild(autoRow);
+
   for (let i = 1; i < list.length; i++) {
     const item = list[i];
     const row = document.createElement('div');
@@ -2510,7 +2545,7 @@ function renderSavedWeatherList(locs, activeIdx) {
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'gear-weather-del-btn';
-    del.textContent = '✕';
+    del.textContent = '×';
     del.addEventListener('click', async (e) => {
       e.stopPropagation();
       if (window.api && window.api.removeWeatherLocation) {
@@ -2521,6 +2556,14 @@ function renderSavedWeatherList(locs, activeIdx) {
     });
     row.appendChild(lbl);
     row.appendChild(del);
+    row.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (window.api && window.api.selectWeatherIndex) {
+        const res = await window.api.selectWeatherIndex(i);
+        if (res && res.weather) renderWeatherUI(res.weather);
+        renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex);
+      }
+    });
     weatherSavedList.appendChild(row);
   }
   if (manualCount >= 2) {
