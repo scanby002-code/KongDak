@@ -17,8 +17,17 @@
 ## 다운로드 및 설치 (Download & Install)
 GitHub **Releases** 페이지에서 원하는 버전을 다운로드해 바로 실행할 수 있습니다.
 
-- **설치 버전 (권장)**: `KongDak-Setup-1.1.5.exe` (NSIS 설치 마법사)
-- **무설치 포터블 버전**: `KongDak-Portable-1.1.5.exe` (단일 실행 파일)
+- **설치 버전 (권장)**: `KongDak-Setup-1.2.0.exe` (NSIS 설치 마법사)
+- **무설치 포터블 버전**: `KongDak-Portable-1.2.0.exe` (단일 실행 파일)
+
+### v1.2.0 주요 변경 사항 (What's New)
+- **해외 날씨 지원 · 즉시 로딩(0ms) · 3지역 로테이션**:
+  - 디스크 캐시(`weather-cache.json`)와 Open-Meteo 배치 조회로 앱 시작 시 날씨를 0ms 즉시 표시합니다.
+  - IP 자동 감지 + ⚙️ 설정에서 추가 도시 최대 2곳을 등록할 수 있으며, 팝업 날씨 카드 클릭 시 `현재 위치 → 추가1 → 추가2` 순으로 로테이션되고 우측 `↻` 버튼으로 즉시 새로고침할 수 있습니다.
+- **Windows 10 창 증가 시 스트립 왼쪽 밀림 수정**: `MSTaskListWClass` / `MSTaskSwWClass` 영역 내 열린 창 버튼을 우측 장애물 후보에서 제외해 창이 많아져도 트레이 옆에 안정적으로 고정됩니다.
+- **실시간 CPU 클럭(GHz) 표시**: 커널 드라이버 없이 PDH `\Processor Information(_Total)\% Processor Performance`와 `CallNtPowerInformation`으로 팝업 CPU 카드에 실시간 클럭을 표시합니다.
+- **숫자 강조(`text-only`) 모드 통일 · 그라데이션 & `GB` 드라이브 문자**: 모든 항목의 폰트 크기·수직 기준선을 통일하고, `GB` 모드에서도 `C: 448/463G`처럼 드라이브 문자를 표기하며 사용률 기반 연속 그라데이션 색상을 적용했습니다.
+- **인앱 원클릭 자동 다운로드 & 설치 업데이터**: GitHub 최신 릴리즈 에셋(`Setup` / `Portable`)을 앱 내에서 직접 다운로드·크기 검증 후 설치 실행(포터블은 폴더 열기)합니다.
 
 ### v1.1.5 주요 변경 사항 (What's New)
 - **PC/작업표시줄 버벅임 근본 해결**: 작업줄 위젯 탐색(UI Automation)을 전용 백그라운드 스레드(`BelowNormal`, `CacheRequest` 1회 조회, 45초 주기)로 분리해 메인 UI 스레드 부하를 0ms로 줄이고, 불필요한 작업줄 폭 재계산(`SetWindowPos`)을 억제했습니다.
