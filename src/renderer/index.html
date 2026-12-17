@@ -250,6 +250,7 @@
                   <button type="button" class="gear-weather-btn" id="btn-weather-auto" data-i18n="gearWeatherAutoBtn">자동</button>
                 </div>
                 <div class="gear-weather-results" id="weather-loc-results" style="display:none;"></div>
+                <div class="gear-weather-saved" id="weather-saved-list"></div>
               </div>
               <div class="gear-divider"></div>
               <div class="gear-section">
@@ -362,10 +363,11 @@
 
       <!-- Detailed Info Cards (Weather, GPU, Memory, Disk, Ping) -->
       <div class="cards-grid">
-        <div class="info-card weather-card clickable-card" id="card-weather" data-i18n-title="weatherCardTitle" title="클릭하여 실시간 날씨 새로고침">
+        <div class="info-card weather-card clickable-card" id="card-weather" data-i18n-title="weatherCardTitle" title="클릭하여 등록된 지역 전환 (또는 새로고침)">
           <div class="card-title-row">
             <span class="card-icon" id="card-weather-icon-box">🌤️</span>
             <span class="card-name" id="card-weather-title" data-i18n="weatherTitle">실시간 지역 날씨</span>
+            <button type="button" class="card-mini-refresh-btn" id="btn-weather-refresh" data-i18n-title="weatherRefreshTitle" title="현재 지역 날씨 새로고침">↻</button>
           </div>
           <div class="card-main-val" id="card-weather-val">15°C 흐림</div>
           <div class="card-sub" id="card-weather-sub">습도: --% · 자동 위치</div>

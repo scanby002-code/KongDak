@@ -252,12 +252,30 @@ if (cardMemory) {
 
 let lastWeatherClickMs = 0;
 const cardWeather = document.getElementById('card-weather');
-if (cardWeather) {
-  cardWeather.addEventListener('click', () => {
+const btnWeatherRefresh = document.getElementById('btn-weather-refresh');
+if (btnWeatherRefresh) {
+  btnWeatherRefresh.addEventListener('click', (e) => {
+    e.stopPropagation();
     const now = Date.now();
-    if (now - lastWeatherClickMs < 1000) return;
+    if (now - lastWeatherClickMs < 500) return;
     lastWeatherClickMs = now;
     if (window.api && window.api.refreshWeather) {
+      window.api.refreshWeather();
+    }
+  });
+}
+if (cardWeather) {
+  cardWeather.addEventListener('click', async () => {
+    const now = Date.now();
+    if (now - lastWeatherClickMs < 250) return;
+    lastWeatherClickMs = now;
+    if (window.api && window.api.rotateWeatherLocation) {
+      const res = await window.api.rotateWeatherLocation();
+      if (res && res.weather) {
+        renderWeatherUI(res.weather);
+        renderSavedWeatherList(res.weatherLocations, res.activeWeatherIndex);
+      }
+    } else if (window.api && window.api.refreshWeather) {
       window.api.refreshWeather();
     }
   });
@@ -1041,51 +1059,7 @@ if (window.api) {
 
     // 0. Weather
     if (data.weather) {
-      const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
-      let condText = data.weather.condition || '흐림';
-      let descText = data.weather.desc || '구름 많음';
-      if (isEn) {
-        const condMap = {
-          '맑음': 'Clear',
-          '흐림': 'Cloudy',
-          '비': 'Rain',
-          '눈': 'Snow',
-          '안개': 'Fog'
-        };
-        condText = condMap[condText] || condText;
-        if (descText.includes('구름 많') || descText.toLowerCase().includes('cloud')) descText = 'Partly Cloudy';
-        else if (descText.includes('흐림') || descText.toLowerCase().includes('overcast')) descText = 'Overcast';
-        else if (descText.includes('맑음') || descText.toLowerCase().includes('clear') || descText.toLowerCase().includes('sun')) descText = 'Sunny / Clear';
-      }
-
-      if (weatherDesc) weatherDesc.textContent = condText;
-      if (weatherTemp) weatherTemp.textContent = `${data.weather.temp}°C`;
-      if (cardWeatherVal) cardWeatherVal.textContent = `${data.weather.temp}°C ${condText}`;
-      if (cardWeatherSub) {
-        const locLabel = data.weather.locationName || (isEn ? 'Auto' : '자동 위치');
-        cardWeatherSub.textContent = typeof window.t === 'function'
-          ? window.t('weatherHumidity', { hum: data.weather.humidity, loc: locLabel })
-          : `습도: ${data.weather.humidity}% · ${locLabel}`;
-      }
-
-      // Dynamic Weather Icon SVG for both Taskbar & Card
-      const condition = data.weather.icon || 'cloudy';
-      let iconSvgPill = '';
-      let iconSvgCard = '';
-
-      if (condition === 'sunny') {
-        iconSvgPill = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
-        iconSvgCard = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.2"><circle cx="12" cy="12" r="4" fill="rgba(245, 158, 11, 0.2)"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
-      } else if (condition === 'rain') {
-        iconSvgPill = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 19v2M12 17v2M16 19v2"/></svg>`;
-        iconSvgCard = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 19v2M12 17v2M16 19v2" fill="rgba(56, 189, 248, 0.2)"/></svg>`;
-      } else {
-        iconSvgPill = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" fill="rgba(147, 197, 253, 0.2)"/></svg>`;
-        iconSvgCard = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2.2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" fill="rgba(147, 197, 253, 0.25)"/></svg>`;
-      }
-
-      if (weatherIconBox) weatherIconBox.innerHTML = iconSvgPill;
-      if (cardWeatherIconBox) cardWeatherIconBox.innerHTML = iconSvgCard;
+      renderWeatherUI(data.weather);
     }
 
     // 1. CPU
@@ -2476,11 +2450,100 @@ if (window.api) {
   }
 }
 
-// Weather Location Search & Selection in Gear Menu
+// Weather Location Search & Selection in Gear Menu (Auto + Max 2 Extra Cities)
 const weatherLocInput = document.getElementById('weather-loc-input');
 const btnWeatherSearch = document.getElementById('btn-weather-search');
 const btnWeatherAuto = document.getElementById('btn-weather-auto');
 const weatherLocResults = document.getElementById('weather-loc-results');
+const weatherSavedList = document.getElementById('weather-saved-list');
+
+function renderWeatherUI(w) {
+  if (!w) return;
+  const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
+  let condText = w.condition || '흐림';
+  if (isEn) {
+    const condMap = { '맑음': 'Clear', '흐림': 'Cloudy', '비': 'Rain', '눈': 'Snow', '안개': 'Fog' };
+    condText = condMap[condText] || condText;
+  }
+  if (weatherDesc) weatherDesc.textContent = condText;
+  if (weatherTemp) weatherTemp.textContent = `${w.temp}°C`;
+  if (cardWeatherVal) cardWeatherVal.textContent = `${w.temp}°C ${condText}`;
+  if (cardWeatherSub) {
+    const baseLoc = w.locationName || (isEn ? 'Auto' : '자동 위치');
+    const total = Number(w.totalLocations) || 1;
+    const idx = Number(w.activeIndex) || 0;
+    const locLabel = total > 1 ? `${baseLoc} (${idx + 1}/${total})` : baseLoc;
+    cardWeatherSub.textContent = typeof window.t === 'function'
+      ? window.t('weatherHumidity', { hum: w.humidity, loc: locLabel })
+      : `습도: ${w.humidity}% · ${locLabel}`;
+  }
+  const condition = w.icon || 'cloudy';
+  let iconSvgPill = '';
+  let iconSvgCard = '';
+  if (condition === 'sunny') {
+    iconSvgPill = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
+    iconSvgCard = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.2"><circle cx="12" cy="12" r="4" fill="rgba(245, 158, 11, 0.2)"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
+  } else if (condition === 'rain') {
+    iconSvgPill = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 19v2M12 17v2M16 19v2"/></svg>`;
+    iconSvgCard = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 19v2M12 17v2M16 19v2" fill="rgba(56, 189, 248, 0.2)"/></svg>`;
+  } else {
+    iconSvgPill = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" fill="rgba(147, 197, 253, 0.2)"/></svg>`;
+    iconSvgCard = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2.2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" fill="rgba(147, 197, 253, 0.25)"/></svg>`;
+  }
+  if (weatherIconBox) weatherIconBox.innerHTML = iconSvgPill;
+  if (cardWeatherIconBox) cardWeatherIconBox.innerHTML = iconSvgCard;
+}
+
+function renderSavedWeatherList(locs, activeIdx) {
+  if (!weatherSavedList) return;
+  const list = Array.isArray(locs) ? locs : [];
+  const manualCount = Math.max(0, list.length - 1);
+  if (btnWeatherSearch) btnWeatherSearch.disabled = manualCount >= 2;
+  if (weatherLocInput) weatherLocInput.disabled = manualCount >= 2;
+  weatherSavedList.innerHTML = '';
+  for (let i = 1; i < list.length; i++) {
+    const item = list[i];
+    const row = document.createElement('div');
+    row.className = 'gear-weather-saved-item' + (activeIdx === i ? ' active' : '');
+    const lbl = document.createElement('span');
+    lbl.textContent = item.name || `${item.lat.toFixed(2)}, ${item.lon.toFixed(2)}`;
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'gear-weather-del-btn';
+    del.textContent = '✕';
+    del.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (window.api && window.api.removeWeatherLocation) {
+        const res = await window.api.removeWeatherLocation(i);
+        if (res && res.weather) renderWeatherUI(res.weather);
+        renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex);
+      }
+    });
+    row.appendChild(lbl);
+    row.appendChild(del);
+    weatherSavedList.appendChild(row);
+  }
+  if (manualCount >= 2) {
+    const hint = document.createElement('div');
+    hint.className = 'gear-weather-limit';
+    hint.textContent = typeof window.t === 'function' ? window.t('gearWeatherLimitHint') : '추가 지역 최대 2곳 등록됨';
+    weatherSavedList.appendChild(hint);
+  }
+}
+
+if (window.api && window.api.onWeatherUpdated) {
+  window.api.onWeatherUpdated((payload) => {
+    if (payload && payload.weather) renderWeatherUI(payload.weather);
+    if (payload && payload.weatherLocations) renderSavedWeatherList(payload.weatherLocations, payload.activeWeatherIndex);
+  });
+}
+
+if (window.api && window.api.getWeatherState) {
+  window.api.getWeatherState().then((st) => {
+    if (st && st.weather) renderWeatherUI(st.weather);
+    if (st && st.weatherLocations) renderSavedWeatherList(st.weatherLocations, st.activeWeatherIndex);
+  }).catch(() => {});
+}
 
 async function runWeatherLocationSearch() {
   if (!weatherLocInput || !weatherLocResults || !window.api || !window.api.searchWeatherLocations) return;
@@ -2502,8 +2565,11 @@ async function runWeatherLocationSearch() {
       div.addEventListener('click', async (e) => {
         e.stopPropagation();
         weatherLocResults.style.display = 'none';
-        if (window.api.setWeatherLocation) {
-          await window.api.setWeatherLocation({ mode: 'manual', name: item.shortName || item.name, lat: item.lat, lon: item.lon });
+        weatherLocInput.value = '';
+        if (window.api.addWeatherLocation) {
+          const res = await window.api.addWeatherLocation({ name: item.shortName || item.name, lat: item.lat, lon: item.lon });
+          if (res && res.weather) renderWeatherUI(res.weather);
+          if (res && res.weatherLocations) renderSavedWeatherList(res.weatherLocations, res.activeWeatherIndex);
         }
       });
       weatherLocResults.appendChild(div);
@@ -2535,7 +2601,9 @@ if (btnWeatherAuto) {
     if (weatherLocResults) weatherLocResults.style.display = 'none';
     if (weatherLocInput) weatherLocInput.value = '';
     if (window.api && window.api.setWeatherLocation) {
-      await window.api.setWeatherLocation({ mode: 'auto' });
+      const res = await window.api.setWeatherLocation({ mode: 'auto' });
+      if (res && res.weather) renderWeatherUI(res.weather);
+      if (res && res.weatherLocations) renderSavedWeatherList(res.weatherLocations, res.activeWeatherIndex);
     }
   });
 }

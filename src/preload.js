@@ -61,6 +61,13 @@ contextBridge.exposeInMainWorld('api', {
   },
   searchWeatherLocations: (query) => ipcRenderer.invoke('search-weather-locations', query),
   setWeatherLocation: (loc) => ipcRenderer.invoke('set-weather-location', loc),
+  getWeatherState: () => ipcRenderer.invoke('get-weather-state'),
+  addWeatherLocation: (loc) => ipcRenderer.invoke('add-weather-location', loc),
+  removeWeatherLocation: (index) => ipcRenderer.invoke('remove-weather-location', index),
+  rotateWeatherLocation: () => ipcRenderer.invoke('rotate-weather-location'),
+  onWeatherUpdated: (callback) => {
+    ipcRenderer.on('weather-updated', (event, payload) => callback(payload));
+  },
   setTheme: (theme) => ipcRenderer.send('set-theme', theme),
   setSelectedDrive: (drive) => ipcRenderer.send('set-selected-drive', drive),
   addDrive: (drive) => ipcRenderer.send('add-drive', drive),

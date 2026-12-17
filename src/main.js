@@ -294,7 +294,9 @@ let config = {
   sideAlignY: 'middle',
   sideOffsetY: null,
   sideOpacity: 95,
-  weatherLocation: { mode: 'auto', name: '', lat: null, lon: null }
+  weatherLocation: { mode: 'auto', name: '', lat: null, lon: null },
+  weatherLocations: [{ mode: 'auto', name: '', lat: null, lon: null }],
+  activeWeatherIndex: 0
 };
 
 // Load config
@@ -362,6 +364,26 @@ try {
       config.weatherLocation = (mode === 'manual' && lat !== null && lon !== null)
         ? { mode: 'manual', name, lat, lon }
         : { mode: 'auto', name: '', lat: null, lon: null };
+    }
+    if (!Array.isArray(config.weatherLocations) || config.weatherLocations.length === 0) {
+      const locs = [{ mode: 'auto', name: '', lat: null, lon: null }];
+      if (config.weatherLocation && config.weatherLocation.mode === 'manual' && config.weatherLocation.lat !== null) {
+        locs.push({ ...config.weatherLocation });
+      }
+      config.weatherLocations = locs;
+    } else {
+      const manualLocs = config.weatherLocations
+        .slice(1)
+        .filter(l => l && l.mode === 'manual' && typeof l.lat === 'number' && typeof l.lon === 'number')
+        .slice(0, 2)
+        .map(l => ({ mode: 'manual', name: String(l.name || '').trim(), lat: l.lat, lon: l.lon }));
+      config.weatherLocations = [{ mode: 'auto', name: '', lat: null, lon: null }, ...manualLocs];
+    }
+    if (typeof config.activeWeatherIndex !== 'number' || !Number.isInteger(config.activeWeatherIndex) || config.activeWeatherIndex < 0) {
+      config.activeWeatherIndex = 0;
+    }
+    if (config.activeWeatherIndex >= config.weatherLocations.length) {
+      config.activeWeatherIndex = 0;
     }
     // M4 Section 2: Always start in native taskbar strip mode regardless of any legacy saved value
     config.taskbarStrip = true;
@@ -493,32 +515,80 @@ let cachedGpu = {
   memTotalGB: '--'
 };
 
-// Weather Data Cache (Open-Meteo + IP Geolocation)
+// Weather Data Cache (Open-Meteo batch + IP Geolocation + Disk Cache)
+const weatherCachePath = path.join(customUserData, 'weather-cache.json');
 let cachedWeather = {
   temp: '--',
   condition: '흐림',
   desc: '흐림',
   icon: 'cloudy',
   humidity: '--',
-  locationName: ''
+  locationName: '',
+  activeIndex: 0,
+  totalLocations: 1
 };
+let cachedWeatherList = [];
 let cachedAutoGeo = { lat: null, lon: null, name: '', fetchedAt: 0 };
 
-async function fetchJsonWithTimeout(url, timeoutMs = 6000) {
-  const controller = new AbortController();
-  const tid = setTimeout(() => { try { controller.abort(); } catch (_) {} }, timeoutMs);
-  try {
-    const res = await electronNet.fetch(url, {
-      signal: controller.signal,
-      headers: { 'User-Agent': 'KongDak-Weather/1.2' }
-    });
-    if (!res || !res.ok) return null;
-    return await res.json();
-  } catch (_) {
-    return null;
-  } finally {
-    clearTimeout(tid);
+try {
+  if (fs.existsSync(weatherCachePath)) {
+    const wc = JSON.parse(fs.readFileSync(weatherCachePath, 'utf8'));
+    if (wc && wc.autoGeo && typeof wc.autoGeo.lat === 'number' && typeof wc.autoGeo.lon === 'number') {
+      cachedAutoGeo = wc.autoGeo;
+    }
+    if (wc && Array.isArray(wc.weatherList)) {
+      cachedWeatherList = wc.weatherList;
+    }
+    const idx = Math.min(Math.max(0, config.activeWeatherIndex || 0), Math.max(0, (config.weatherLocations || []).length - 1));
+    if (cachedWeatherList[idx] && cachedWeatherList[idx].temp !== undefined) {
+      cachedWeather = {
+        ...cachedWeatherList[idx],
+        activeIndex: idx,
+        totalLocations: (config.weatherLocations || []).length || 1
+      };
+    }
   }
+} catch (_) {}
+
+function saveWeatherCache() {
+  try {
+    fs.writeFileSync(weatherCachePath, JSON.stringify({
+      autoGeo: cachedAutoGeo,
+      weatherList: cachedWeatherList,
+      updatedAt: Date.now()
+    }));
+  } catch (_) {}
+}
+
+function fetchJsonWithTimeout(url, timeoutMs = 3800, redirectCount = 0) {
+  return new Promise((resolve) => {
+    if (redirectCount > 3) return resolve(null);
+    let settled = false;
+    const done = (val) => { if (!settled) { settled = true; resolve(val); } };
+    try {
+      const req = https.get(url, { headers: { 'User-Agent': 'KongDak-Weather/1.2' }, timeout: timeoutMs }, (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, url).toString();
+          return done(fetchJsonWithTimeout(nextUrl, timeoutMs, redirectCount + 1));
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          return done(null);
+        }
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { body += chunk; });
+        res.on('end', () => {
+          try { done(JSON.parse(body)); } catch (_) { done(null); }
+        });
+      });
+      req.on('timeout', () => { try { req.destroy(); } catch (_) {} done(null); });
+      req.on('error', () => done(null));
+    } catch (_) {
+      done(null);
+    }
+  });
 }
 
 async function resolveAutoGeoLocation() {
@@ -526,20 +596,22 @@ async function resolveAutoGeoLocation() {
   if (cachedAutoGeo.lat !== null && cachedAutoGeo.lon !== null && (now - cachedAutoGeo.fetchedAt) < 6 * 60 * 60 * 1000) {
     return cachedAutoGeo;
   }
-  const d1 = await fetchJsonWithTimeout('https://ipwho.is/', 6000);
+  const d1 = await fetchJsonWithTimeout('https://ipwho.is/', 3800);
   if (d1 && d1.success !== false && typeof d1.latitude === 'number' && typeof d1.longitude === 'number') {
     const city = (d1.city || d1.region || '').trim();
     const cc = (d1.country_code || '').trim();
     const name = city && cc ? `${city}, ${cc}` : (city || d1.country || cc || '');
     cachedAutoGeo = { lat: d1.latitude, lon: d1.longitude, name, fetchedAt: now };
+    saveWeatherCache();
     return cachedAutoGeo;
   }
-  const d2 = await fetchJsonWithTimeout('https://ipapi.co/json/', 6000);
+  const d2 = await fetchJsonWithTimeout('https://ipapi.co/json/', 3800);
   if (d2 && typeof d2.latitude === 'number' && typeof d2.longitude === 'number') {
     const city = (d2.city || d2.region || '').trim();
     const cc = (d2.country_code || '').trim();
     const name = city && cc ? `${city}, ${cc}` : (city || d2.country_name || cc || '');
     cachedAutoGeo = { lat: d2.latitude, lon: d2.longitude, name, fetchedAt: now };
+    saveWeatherCache();
     return cachedAutoGeo;
   }
   return cachedAutoGeo.lat !== null ? cachedAutoGeo : null;
@@ -555,52 +627,108 @@ function mapWmoWeatherCode(code) {
   return { icon: 'cloudy', condition: '흐림' };
 }
 
-async function fetchWeather() {
-  try {
-    let lat = null;
-    let lon = null;
-    let locName = '';
-    const wl = config.weatherLocation;
-    if (wl && wl.mode === 'manual' && typeof wl.lat === 'number' && typeof wl.lon === 'number') {
-      lat = wl.lat;
-      lon = wl.lon;
-      locName = wl.name || `${lat.toFixed(2)}, ${lon.toFixed(2)}`;
-    } else {
-      const geo = await resolveAutoGeoLocation();
-      if (geo && geo.lat !== null && geo.lon !== null) {
-        lat = geo.lat;
-        lon = geo.lon;
-        locName = geo.name || '';
-      }
-    }
-    if (lat === null || lon === null) return;
+function pushWeatherToUI() {
+  if (config.taskbarStrip) {
+    sendStripMetrics();
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.webContents.send('weather-updated', {
+        weather: cachedWeather,
+        weatherLocations: config.weatherLocations,
+        activeWeatherIndex: config.activeWeatherIndex
+      });
+    } catch (_) {}
+  }
+}
 
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,relative_humidity_2m,weather_code,is_day&timezone=auto`;
-    const data = await fetchJsonWithTimeout(url, 6000);
-    if (data && data.current && typeof data.current.temperature_2m === 'number') {
-      const temp = Math.round(data.current.temperature_2m);
-      const hum = (typeof data.current.relative_humidity_2m === 'number')
-        ? Math.round(data.current.relative_humidity_2m)
-        : '--';
-      const mapped = mapWmoWeatherCode(data.current.weather_code);
-      cachedWeather = {
-        temp,
-        condition: mapped.condition,
-        desc: mapped.condition,
-        icon: mapped.icon,
-        humidity: hum,
-        locationName: locName
-      };
-      if (config.taskbarStrip) {
-        sendStripMetrics();
+function applyActiveWeatherFromCache() {
+  const locs = Array.isArray(config.weatherLocations) && config.weatherLocations.length > 0
+    ? config.weatherLocations
+    : [{ mode: 'auto', name: '', lat: null, lon: null }];
+  let idx = config.activeWeatherIndex || 0;
+  if (idx < 0 || idx >= locs.length) idx = 0;
+  config.activeWeatherIndex = idx;
+  const entry = cachedWeatherList[idx];
+  const loc = locs[idx];
+  const fallbackName = (idx === 0) ? (cachedAutoGeo.name || '') : (loc && loc.name ? loc.name : '');
+  if (entry && entry.temp !== undefined) {
+    cachedWeather = {
+      ...entry,
+      locationName: entry.locationName || fallbackName,
+      activeIndex: idx,
+      totalLocations: locs.length
+    };
+  } else {
+    cachedWeather = {
+      ...cachedWeather,
+      locationName: fallbackName,
+      activeIndex: idx,
+      totalLocations: locs.length
+    };
+  }
+  pushWeatherToUI();
+}
+
+async function fetchWeather() {
+  const t0 = Date.now();
+  try {
+    const locs = Array.isArray(config.weatherLocations) && config.weatherLocations.length > 0
+      ? config.weatherLocations
+      : [{ mode: 'auto', name: '', lat: null, lon: null }];
+    const geo = await resolveAutoGeoLocation();
+    if (geo && geo.lat !== null && geo.lon !== null) {
+      locs[0] = { mode: 'auto', name: geo.name || '', lat: geo.lat, lon: geo.lon };
+    }
+
+    const reqIndices = [];
+    const lats = [];
+    const lons = [];
+    for (let i = 0; i < locs.length; i++) {
+      if (locs[i] && typeof locs[i].lat === 'number' && typeof locs[i].lon === 'number') {
+        reqIndices.push(i);
+        lats.push(locs[i].lat.toFixed(4));
+        lons.push(locs[i].lon.toFixed(4));
       }
     }
+    if (reqIndices.length === 0) return;
+
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lats.join(',')}&longitude=${lons.join(',')}&current=temperature_2m,relative_humidity_2m,weather_code,is_day&timezone=auto`;
+    const raw = await fetchJsonWithTimeout(url, 4000);
+    if (!raw) return;
+    const arr = Array.isArray(raw) ? raw : [raw];
+    const nextList = [];
+    for (let k = 0; k < reqIndices.length; k++) {
+      const idx = reqIndices[k];
+      const item = arr[k];
+      if (item && item.current && typeof item.current.temperature_2m === 'number') {
+        const temp = Math.round(item.current.temperature_2m);
+        const hum = (typeof item.current.relative_humidity_2m === 'number')
+          ? Math.round(item.current.relative_humidity_2m)
+          : '--';
+        const mapped = mapWmoWeatherCode(item.current.weather_code);
+        nextList[idx] = {
+          temp,
+          condition: mapped.condition,
+          desc: mapped.condition,
+          icon: mapped.icon,
+          humidity: hum,
+          locationName: (locs[idx] && locs[idx].name) ? locs[idx].name : ''
+        };
+      } else if (cachedWeatherList[idx]) {
+        nextList[idx] = cachedWeatherList[idx];
+      }
+    }
+    cachedWeatherList = nextList;
+    saveWeatherCache();
+    applyActiveWeatherFromCache();
+    logDebug(`WEATHER_FETCH_OK:ms=${Date.now() - t0}|locs=${reqIndices.length}|active=${config.activeWeatherIndex}|temp=${cachedWeather.temp}|loc=${cachedWeather.locationName}`);
   } catch (e) {
     // Keep cached weather
   }
 }
 
-fetchWeather();
+setTimeout(() => { fetchWeather(); }, 150);
 setInterval(fetchWeather, 15 * 60 * 1000);
 
 // Network Adapter & Local IP Cache (via native os.networkInterfaces)
@@ -2425,22 +2553,94 @@ ipcMain.handle('search-weather-locations', async (event, query) => {
   });
 });
 
-ipcMain.handle('set-weather-location', async (event, loc) => {
-  if (loc && loc.mode === 'manual' && typeof loc.lat === 'number' && typeof loc.lon === 'number') {
-    config.weatherLocation = {
-      mode: 'manual',
-      name: (typeof loc.name === 'string' ? loc.name.trim() : '') || `${loc.lat.toFixed(2)}, ${loc.lon.toFixed(2)}`,
-      lat: loc.lat,
-      lon: loc.lon
-    };
-  } else {
-    config.weatherLocation = { mode: 'auto', name: '', lat: null, lon: null };
-    cachedAutoGeo.fetchedAt = 0;
+ipcMain.handle('get-weather-state', () => {
+  return {
+    weather: cachedWeather,
+    weatherLocations: config.weatherLocations,
+    activeWeatherIndex: config.activeWeatherIndex
+  };
+});
+
+ipcMain.handle('add-weather-location', async (event, loc) => {
+  if (!loc || typeof loc.lat !== 'number' || typeof loc.lon !== 'number') {
+    return { ok: false, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+  }
+  const manualLocs = (config.weatherLocations || []).slice(1);
+  if (manualLocs.length >= 2) {
+    return { ok: false, limitReached: true, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+  }
+  const newLoc = {
+    mode: 'manual',
+    name: (typeof loc.name === 'string' ? loc.name.trim() : '') || `${loc.lat.toFixed(2)}, ${loc.lon.toFixed(2)}`,
+    lat: loc.lat,
+    lon: loc.lon
+  };
+  config.weatherLocations = [config.weatherLocations[0] || { mode: 'auto', name: '', lat: null, lon: null }, ...manualLocs, newLoc];
+  config.activeWeatherIndex = config.weatherLocations.length - 1;
+  saveConfig();
+  applyActiveWeatherFromCache();
+  await fetchWeather();
+  return { ok: true, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+});
+
+ipcMain.handle('remove-weather-location', async (event, index) => {
+  const idx = Number(index);
+  if (!Number.isInteger(idx) || idx < 1 || idx >= (config.weatherLocations || []).length) {
+    return { ok: false, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+  }
+  config.weatherLocations.splice(idx, 1);
+  if (cachedWeatherList.length > idx) cachedWeatherList.splice(idx, 1);
+  if (config.activeWeatherIndex >= config.weatherLocations.length) {
+    config.activeWeatherIndex = Math.max(0, config.weatherLocations.length - 1);
   }
   saveConfig();
+  saveWeatherCache();
+  applyActiveWeatherFromCache();
+  return { ok: true, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+});
+
+ipcMain.handle('rotate-weather-location', async () => {
+  const locs = config.weatherLocations || [];
+  if (locs.length <= 1) {
+    await fetchWeather();
+    return { rotated: false, weatherLocations: locs, activeWeatherIndex: 0, weather: cachedWeather };
+  }
+  config.activeWeatherIndex = ((config.activeWeatherIndex || 0) + 1) % locs.length;
+  saveConfig();
+  applyActiveWeatherFromCache();
+  if (!cachedWeatherList[config.activeWeatherIndex]) {
+    fetchWeather();
+  }
+  return { rotated: true, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+});
+
+ipcMain.handle('set-weather-location', async (event, loc) => {
+  if (loc && loc.mode === 'manual' && typeof loc.lat === 'number' && typeof loc.lon === 'number') {
+    const manualLocs = (config.weatherLocations || []).slice(1);
+    if (manualLocs.length < 2) {
+      manualLocs.push({
+        mode: 'manual',
+        name: (typeof loc.name === 'string' ? loc.name.trim() : '') || `${loc.lat.toFixed(2)}, ${loc.lon.toFixed(2)}`,
+        lat: loc.lat,
+        lon: loc.lon
+      });
+    } else {
+      manualLocs[1] = {
+        mode: 'manual',
+        name: (typeof loc.name === 'string' ? loc.name.trim() : '') || `${loc.lat.toFixed(2)}, ${loc.lon.toFixed(2)}`,
+        lat: loc.lat,
+        lon: loc.lon
+      };
+    }
+    config.weatherLocations = [config.weatherLocations[0] || { mode: 'auto', name: '', lat: null, lon: null }, ...manualLocs];
+    config.activeWeatherIndex = config.weatherLocations.length - 1;
+  } else {
+    config.activeWeatherIndex = 0;
+  }
+  saveConfig();
+  applyActiveWeatherFromCache();
   await fetchWeather();
-  try { await collectMetrics(); } catch (_) {}
-  return { weatherLocation: config.weatherLocation, weather: cachedWeather };
+  return { weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
 });
 
 const ALLOWED_UPDATE_HOSTS = new Set([
