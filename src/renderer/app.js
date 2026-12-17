@@ -1766,6 +1766,7 @@ function toggleFlyout(forcedState) {
     isFlyoutOpen = !isFlyoutOpen;
   }
   if (isFlyoutOpen) {
+    lastReportedHeight = 0;
     applyCompactMode();
     appContainer.classList.add('flyout-open');
     applyFontSizeUI(currentFontSize, true);
@@ -1791,6 +1792,18 @@ if (window.api && window.api.onToggleFlyoutState) {
       applyCompactMode(payload.workAreaHeight, payload.scaleFactor, payload.workAreaWidth);
     }
     toggleFlyout(openState);
+  });
+}
+
+if (window.api && window.api.onSyncWorkArea) {
+  window.api.onSyncWorkArea((payload) => {
+    if (payload && typeof payload === 'object') {
+      applyCompactMode(payload.workAreaHeight, payload.scaleFactor, payload.workAreaWidth);
+      if (isFlyoutOpen) {
+        lastReportedHeight = 0;
+        scheduleFitFlyoutHeight(true);
+      }
+    }
   });
 }
 

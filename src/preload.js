@@ -76,6 +76,9 @@ contextBridge.exposeInMainWorld('api', {
   onToggleFlyoutState: (callback) => {
     ipcRenderer.on('toggle-flyout-state', (event, state) => callback(state));
   },
+  onSyncWorkArea: (callback) => {
+    ipcRenderer.on('sync-workarea', (event, payload) => callback(payload));
+  },
   
   // Stats-inspired modular controls
   copyToClipboard: (text) => ipcRenderer.send('copy-to-clipboard', text),

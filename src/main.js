@@ -195,14 +195,10 @@ function setFlyoutState(open, source = 'strip', anchorBounds = null) {
   }
   syncWatcherDiskState();
   if (mainWindow && !mainWindow.isDestroyed()) {
-    const curBounds = mainWindow.getBounds();
-    const currentPoint = {
-      x: curBounds.x + Math.floor(curBounds.width / 2),
-      y: curBounds.y + Math.floor(curBounds.height / 2)
-    };
-    const curDisplay = screen.getDisplayNearestPoint(currentPoint) || screen.getPrimaryDisplay();
+    const curDisplay = getTargetDisplay() || screen.getPrimaryDisplay();
 
-    mainWindow.setBounds(getTargetBounds(isFlyoutOpen));
+    const targetBounds = getTargetBounds(isFlyoutOpen);
+    applyWindowBoundsSafe(mainWindow, targetBounds);
     mainWindow.webContents.send('toggle-flyout-state', {
       isOpen: isFlyoutOpen,
       stripMode: !!config.taskbarStrip,
@@ -218,12 +214,16 @@ function setFlyoutState(open, source = 'strip', anchorBounds = null) {
       if (config.taskbarStrip && !mainWindow.isVisible()) {
         mainWindow.show();
       }
+      applyWindowBoundsSafe(mainWindow, getTargetBounds(true));
       mainWindow.focus();
       mainWindow.setAlwaysOnTop(true, 'screen-saver');
       flyoutFocusRetryTimer = setTimeout(() => {
         flyoutFocusRetryTimer = null;
-        if (isFlyoutOpen && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isFocused()) {
-          mainWindow.focus();
+        if (isFlyoutOpen && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+          applyWindowBoundsSafe(mainWindow, getTargetBounds(true));
+          if (!mainWindow.isFocused()) {
+            mainWindow.focus();
+          }
         }
       }, 150);
       collectMetrics();
@@ -742,6 +742,8 @@ let currentTrayEdge = ['top', 'left', 'right', 'bottom'].includes((process.env.P
   ? (process.env.PULSEDOCK_SIMULATE_EDGE || process.env.PULSEDOCK_TEST_TRAY_EDGE).toLowerCase()
   : '';
 let stripFallbackReason = null;
+let stripHungCount = 0;
+let stripResumeGraceUntilMs = 0;
 let pendingClassicBarHideAfterFallback = false;
 let lastStripReadyLine = '';
 let lastStripReadyVis = 0;
@@ -788,6 +790,51 @@ function setTargetMonitorIndex(idx) {
   if (typeof updateTrayContextMenu === 'function') {
     try { updateTrayContextMenu(); } catch (_) {}
   }
+}
+
+function clampBoundsToWorkArea(b, wa) {
+  const width = Math.max(1, Math.min(Math.round(b.width), wa.width));
+  const height = Math.max(1, Math.min(Math.round(b.height), wa.height));
+  const x = Math.max(wa.x, Math.min(Math.round(b.x), wa.x + wa.width - width));
+  const y = Math.max(wa.y, Math.min(Math.round(b.y), wa.y + wa.height - height));
+  return { x, y, width, height };
+}
+
+function applyWindowBoundsSafe(win, targetBounds) {
+  if (!win || win.isDestroyed() || !targetBounds) return;
+  win.setBounds(targetBounds);
+  const actual = win.getBounds();
+  if (actual.width !== targetBounds.width || actual.height !== targetBounds.height || actual.x !== targetBounds.x || actual.y !== targetBounds.y) {
+    try { win.setSize(targetBounds.width, targetBounds.height); } catch (_) {}
+    try { win.setPosition(targetBounds.x, targetBounds.y); } catch (_) {}
+    win.setBounds(targetBounds);
+  }
+}
+
+function syncPopupBoundsAndWorkArea(reason) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  let disp = getTargetDisplay() || screen.getPrimaryDisplay();
+  if (isFlyoutOpen && flyoutOpenSource === 'tray' && trayClickAnchor) {
+    disp = screen.getDisplayNearestPoint({
+      x: trayClickAnchor.x + Math.floor((trayClickAnchor.width || 1) / 2),
+      y: trayClickAnchor.y + Math.floor((trayClickAnchor.height || 1) / 2)
+    }) || disp;
+  }
+  const wa = disp.workArea;
+  if (isFlyoutOpen || !config.taskbarStrip) {
+    const nextBounds = getTargetBounds(isFlyoutOpen);
+    applyWindowBoundsSafe(mainWindow, nextBounds);
+    if (reason) {
+      logDebug(`syncPopupBoundsAndWorkArea(${reason}): bounds=${JSON.stringify(nextBounds)} wa=${JSON.stringify(wa)}`);
+    }
+  }
+  try {
+    mainWindow.webContents.send('sync-workarea', {
+      workAreaHeight: wa.height,
+      workAreaWidth: wa.width,
+      scaleFactor: disp.scaleFactor || 1
+    });
+  } catch (_) {}
 }
 
 function getTargetBounds(forFlyout = isFlyoutOpen) {
@@ -843,7 +890,7 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
     const maxAllowedHeight = Math.max(300, workArea.height - 16);
     const defaultH = config.taskbarStrip ? (DEFAULT_FLYOUT_HEIGHT - PILL_HEIGHT) : dynamicFlyoutHeight;
     const effectiveH = (dynamicFlyoutHeight === DEFAULT_FLYOUT_HEIGHT && config.taskbarStrip) ? defaultH : dynamicFlyoutHeight;
-    const flyoutHeight = Math.min(effectiveH, maxAllowedHeight);
+    const flyoutHeight = Math.max(Math.min(350, workArea.height), Math.min(effectiveH, maxAllowedHeight));
 
     if (flyoutOpenSource === 'tray') {
       const anchor = trayClickAnchor || ((screen.getCursorScreenPoint && screen.getCursorScreenPoint()) ? { ...screen.getCursorScreenPoint(), width: 1, height: 1 } : null);
@@ -855,7 +902,7 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
       const rawX = anchorCx - Math.floor(flyoutWidth / 2);
       const flyX = Math.max(tWa.x + 8, Math.min(rawX, tWa.x + tWa.width - flyoutWidth - 8));
       const flyY = tIsTop ? (tWa.y + 8) : (tWa.y + tWa.height - flyoutHeight - 8);
-      return { x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight };
+      return clampBoundsToWorkArea({ x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight }, tWa);
     }
 
     if (config.taskbarStrip) {
@@ -873,7 +920,7 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
           ? Math.round(((stripScreenBounds.top + stripScreenBounds.bottom) / 2) / scale)
           : (workArea.y + Math.floor(workArea.height / 2));
         const flyY = Math.max(workArea.y + 8, Math.min(widgetMidY - Math.floor(flyoutHeight / 2), workArea.y + workArea.height - flyoutHeight - 8));
-        return { x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight };
+        return clampBoundsToWorkArea({ x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight }, workArea);
       }
       const edge = currentTrayEdge || (isTopTaskbar ? 'top' : isLeftTaskbar ? 'left' : isRightTaskbar ? 'right' : 'bottom');
       if (edge === 'left' || edge === 'right') {
@@ -889,7 +936,7 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
           ? Math.round(stripScreenBounds.bottom / scale)
           : (workArea.y + workArea.height - 8);
         const flyY = Math.max(workArea.y + 8, Math.min(botDip - flyoutHeight, workArea.y + workArea.height - flyoutHeight - 8));
-        return { x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight };
+        return clampBoundsToWorkArea({ x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight }, workArea);
       }
 
       let flyX = Math.max(workArea.x + 8, Math.min(x, workArea.x + workArea.width - flyoutWidth - 8));
@@ -906,7 +953,7 @@ function getTargetBounds(forFlyout = isFlyoutOpen) {
       } else {
         flyY = Math.max(workArea.y + 8, (workArea.y + workArea.height - 8) - flyoutHeight);
       }
-      return { x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight };
+      return clampBoundsToWorkArea({ x: flyX, y: flyY, width: flyoutWidth, height: flyoutHeight }, workArea);
     }
 
     const classicFlyX = Math.max(workArea.x + 8, Math.min(x + pillWidth - flyoutWidth, workArea.x + workArea.width - flyoutWidth - 8));
@@ -1146,9 +1193,14 @@ function startFullscreenWatcher() {
             }
           }
         } else if (line.trim() === 'STRIP_ERROR:hung') {
-          logDebug(line.trim());
-          if (config.taskbarStrip) {
-            fallbackStripToClassicBar('hung');
+          if (Date.now() < stripResumeGraceUntilMs) {
+            logDebug('STRIP_ERROR:hung ignored during resume grace period');
+          } else {
+            stripHungCount++;
+            logDebug(`STRIP_ERROR:hung (count=${stripHungCount}/3)`);
+            if (config.taskbarStrip && stripHungCount >= 3) {
+              fallbackStripToClassicBar('hung');
+            }
           }
         } else if (line.startsWith('STRIP_ERROR:no_Shell_TrayWnd')) {
           logDebug(line.trim());
@@ -1167,6 +1219,7 @@ function startFullscreenWatcher() {
           const visMatch = trimmedReady.match(/\|vis=(\d+)/);
           if (visMatch) lastStripReadyVis = parseInt(visMatch[1], 10);
           stripNoTraySince = 0;
+          stripHungCount = 0;
           if (stripFallbackReason === 'hung' && !config.taskbarStrip && process.env.PULSEDOCK_STRIP_TEST_NO_RECOVER !== '1') {
             recoverStripFromFallback();
           }
@@ -1183,6 +1236,7 @@ function startFullscreenWatcher() {
         } else if (line.startsWith('STRIP_RECREATED:') || line.startsWith('STRIP_RECOVERED')) {
           logDebug(line.trim());
           stripNoTraySince = 0;
+          stripHungCount = 0;
         } else if (line.startsWith('SIDE_PIN_TOGGLE:')) {
           const nextPinned = line.substring('SIDE_PIN_TOGGLE:'.length).trim() === '1';
           if (config.sidePinned !== nextPinned) {
@@ -3003,17 +3057,42 @@ app.whenReady().then(() => {
   });
   powerMonitor.on('resume', () => {
     isSystemSuspended = false;
-    logDebug('powerMonitor: resume (restore disk)');
+    stripHungCount = 0;
+    stripResumeGraceUntilMs = Date.now() + 10000;
+    logDebug('powerMonitor: resume (restore disk, 10s hung grace)');
     syncWatcherDiskState();
     updateMetricsSchedule();
+    syncPopupBoundsAndWorkArea('resume-immediate');
     setTimeout(() => {
-      if (!isSystemSuspended && config.taskbarStrip) {
-        logDebug('powerMonitor: resume delayed resync (1500ms)');
-        sendWatcherCommand(`STRIP_POS:${config.stripPosition || 'auto'}`);
-        sendStripMetrics();
+      if (!isSystemSuspended) {
+        syncPopupBoundsAndWorkArea('resume-1200ms');
+        if (config.taskbarStrip) {
+          logDebug('powerMonitor: resume delayed resync (1200ms)');
+          sendWatcherCommand(`STRIP_POS:${config.stripPosition || 'auto'}`);
+          sendStripMetrics();
+        }
       }
-    }, 1500);
+    }, 1200);
+    setTimeout(() => {
+      if (!isSystemSuspended) {
+        syncPopupBoundsAndWorkArea('resume-2600ms');
+        if (config.taskbarStrip) {
+          sendStripMetrics();
+        }
+      }
+    }, 2600);
   });
+
+  const onDisplayChanged = (reason) => {
+    syncPopupBoundsAndWorkArea(reason);
+    if (config.taskbarStrip) {
+      sendWatcherCommand(`STRIP_POS:${config.stripPosition || 'auto'}`);
+      sendStripMetrics();
+    }
+  };
+  screen.on('display-metrics-changed', () => onDisplayChanged('display-metrics-changed'));
+  screen.on('display-added', () => onDisplayChanged('display-added'));
+  screen.on('display-removed', () => onDisplayChanged('display-removed'));
 
   // Run initial tick and start refresh interval
   collectMetrics();

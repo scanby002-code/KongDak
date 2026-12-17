@@ -2420,6 +2420,8 @@ class FullscreenWatcher
     static readonly AutoResetEvent uiaWakeEvent = new AutoResetEvent(false);
     static volatile bool uiaWorkerStarted = false;
     static volatile bool uiaStopRequested = false;
+    static int stripHungConsecutiveCount = 0;
+    static long stripWatchdogGraceUntilTicks = 0;
     static bool stripCacheCompact = false;
     static int stripCompactTier = 0;
     static int stripFixedW = 260;
@@ -6416,9 +6418,23 @@ class FullscreenWatcher
             {
                 if (wParam == PBT_APMRESUMESUSPEND || wParam == PBT_APMRESUMEAUTOMATIC)
                 {
+                    Interlocked.Exchange(ref stripWatchdogGraceUntilTicks, DateTime.UtcNow.AddSeconds(10).Ticks);
+                    stripHungConsecutiveCount = 0;
                     SetTimer(hWnd, TIMER_POWER_RESUME, 1500, IntPtr.Zero);
                 }
                 return new IntPtr(1);
+            }
+            case (uint)0x007E: // WM_DISPLAYCHANGE
+            {
+                cachedUiaRightObstacleX = int.MaxValue;
+                uiaWakeEvent.Set();
+                stripLayoutDirty = true;
+                stripForceFullRedraw = true;
+                if (stripEnabled)
+                {
+                    CreateOrSyncStrip("display_change");
+                }
+                return IntPtr.Zero;
             }
             case WM_TIMER:
                 if (wParam == TIMER_POWER_RESUME)
@@ -6426,6 +6442,8 @@ class FullscreenWatcher
                     KillTimer(hWnd, TIMER_POWER_RESUME);
                     StripLog("POWER_RESUME:resync");
                     RefreshStripTheme(true);
+                    cachedUiaRightObstacleX = int.MaxValue;
+                    uiaWakeEvent.Set();
                     stripLayoutDirty = true;
                     stripTrayHwnd = IntPtr.Zero;
                     if (stripEnabled)
@@ -7275,30 +7293,49 @@ class FullscreenWatcher
                 Environment.Exit(0);
             }
 
-            // A-3: Strip responsiveness watchdog (every 5s)
+            // A-3: Strip responsiveness watchdog (every 5s, 3 consecutive misses required, 10s resume grace)
             DateTime nowWatch = DateTime.UtcNow;
             if (stripEnabled && (nowWatch - lastStripWatchdogTime).TotalSeconds >= 5.0)
             {
                 lastStripWatchdogTime = nowWatch;
-                IntPtr watchTarget = (stripHwnd != IntPtr.Zero && IsWindow(stripHwnd)) ? stripHwnd : stripHostHwnd;
-                if (watchTarget != IntPtr.Zero && IsWindow(watchTarget))
+                if (nowWatch.Ticks < Interlocked.Read(ref stripWatchdogGraceUntilTicks))
                 {
-                    IntPtr msgRes;
-                    IntPtr ok = SendMessageTimeoutW(watchTarget, WM_NULL, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 500, out msgRes);
-                    if (ok == IntPtr.Zero && IsWindow(watchTarget))
+                    stripHungConsecutiveCount = 0;
+                }
+                else
+                {
+                    IntPtr watchTarget = (stripHwnd != IntPtr.Zero && IsWindow(stripHwnd)) ? stripHwnd : stripHostHwnd;
+                    if (watchTarget != IntPtr.Zero && IsWindow(watchTarget))
                     {
-                        stripEnabled = false;
-                        IntPtr hChild = stripHwnd;
-                        IntPtr hHost = stripHostHwnd;
-                        if (hChild != IntPtr.Zero)
+                        IntPtr msgRes;
+                        IntPtr ok = SendMessageTimeoutW(watchTarget, WM_NULL, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 500, out msgRes);
+                        if (ok == IntPtr.Zero && IsWindow(watchTarget))
                         {
-                            try { ShowWindowAsync(hChild, SW_HIDE); } catch { }
+                            stripHungConsecutiveCount++;
+                            if (stripHungConsecutiveCount >= 3)
+                            {
+                                stripEnabled = false;
+                                IntPtr hChild = stripHwnd;
+                                IntPtr hHost = stripHostHwnd;
+                                if (hChild != IntPtr.Zero)
+                                {
+                                    try { ShowWindowAsync(hChild, SW_HIDE); } catch { }
+                                }
+                                if (hHost != IntPtr.Zero)
+                                {
+                                    PostMessageW(hHost, WM_APP_STRIP_OFF, IntPtr.Zero, IntPtr.Zero);
+                                }
+                                StripLog("STRIP_ERROR:hung");
+                            }
+                            else
+                            {
+                                StripLog("STRIP_WARN:hung_miss=" + stripHungConsecutiveCount);
+                            }
                         }
-                        if (hHost != IntPtr.Zero)
+                        else
                         {
-                            PostMessageW(hHost, WM_APP_STRIP_OFF, IntPtr.Zero, IntPtr.Zero);
+                            stripHungConsecutiveCount = 0;
                         }
-                        StripLog("STRIP_ERROR:hung");
                     }
                 }
             }
