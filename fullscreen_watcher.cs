@@ -9,12 +9,109 @@ using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Net.NetworkInformation;
 using System.Globalization;
+using System.Device.Location;
 using Microsoft.Win32;
 
 class FullscreenWatcher
 {
     static readonly object stdoutLock = new object();
     static StreamWriter utf8Stdout = null;
+
+    static int geoLocateBusy = 0;
+
+    static void TriggerWindowsGeoLocate()
+    {
+        if (Interlocked.CompareExchange(ref geoLocateBusy, 1, 0) != 0) return;
+        Thread t = new Thread(delegate()
+        {
+            GeoCoordinateWatcher watcher = null;
+            try
+            {
+                ManualResetEvent doneEvt = new ManualResetEvent(false);
+                double outLat = double.NaN;
+                double outLon = double.NaN;
+                bool ok = false;
+                watcher = new GeoCoordinateWatcher(GeoPositionAccuracy.Default);
+                watcher.StatusChanged += delegate(object sender, GeoPositionStatusChangedEventArgs e)
+                {
+                    if (e.Status == GeoPositionStatus.Disabled)
+                    {
+                        try { doneEvt.Set(); } catch { }
+                    }
+                    else if (e.Status == GeoPositionStatus.Ready)
+                    {
+                        try
+                        {
+                            var coord = watcher.Position.Location;
+                            if (!coord.IsUnknown && !double.IsNaN(coord.Latitude) && !double.IsNaN(coord.Longitude))
+                            {
+                                outLat = coord.Latitude;
+                                outLon = coord.Longitude;
+                                ok = true;
+                                doneEvt.Set();
+                            }
+                        }
+                        catch { }
+                    }
+                };
+                watcher.PositionChanged += delegate(object sender, GeoPositionChangedEventArgs<GeoCoordinate> e)
+                {
+                    try
+                    {
+                        var coord = e.Position.Location;
+                        if (!coord.IsUnknown && !double.IsNaN(coord.Latitude) && !double.IsNaN(coord.Longitude))
+                        {
+                            outLat = coord.Latitude;
+                            outLon = coord.Longitude;
+                            ok = true;
+                            doneEvt.Set();
+                        }
+                    }
+                    catch { }
+                };
+                if (watcher.TryStart(false, TimeSpan.FromMilliseconds(1500)))
+                {
+                    if (!ok)
+                    {
+                        var coord = watcher.Position.Location;
+                        if (!coord.IsUnknown && !double.IsNaN(coord.Latitude) && !double.IsNaN(coord.Longitude))
+                        {
+                            outLat = coord.Latitude;
+                            outLon = coord.Longitude;
+                            ok = true;
+                        }
+                    }
+                    if (!ok)
+                    {
+                        doneEvt.WaitOne(2500);
+                    }
+                }
+                if (ok)
+                {
+                    WriteStdoutLine(string.Format(CultureInfo.InvariantCulture, "WIN_GEO:ok|{0:F5}|{1:F5}", outLat, outLon));
+                }
+                else
+                {
+                    WriteStdoutLine("WIN_GEO:fail");
+                }
+            }
+            catch
+            {
+                WriteStdoutLine("WIN_GEO:fail");
+            }
+            finally
+            {
+                if (watcher != null)
+                {
+                    try { watcher.Stop(); } catch { }
+                    try { watcher.Dispose(); } catch { }
+                }
+                Interlocked.Exchange(ref geoLocateBusy, 0);
+            }
+        });
+        t.IsBackground = true;
+        t.Start();
+    }
 
     static void WriteStdoutLine(string line)
     {
@@ -7091,6 +7188,10 @@ class FullscreenWatcher
                         {
                             diskPollTicks = (ms >= 1500) ? 8 : 4;
                         }
+                    }
+                    else if (line == "GEO_LOCATE")
+                    {
+                        TriggerWindowsGeoLocate();
                     }
                     else if (line == "GET_TASKBAR_AL")
                     {

@@ -528,7 +528,31 @@ let cachedWeather = {
   totalLocations: 1
 };
 let cachedWeatherList = [];
-let cachedAutoGeo = { lat: null, lon: null, name: '', fetchedAt: 0 };
+let cachedAutoGeo = { lat: null, lon: null, name: '', nameKo: '', nameEn: '', source: 'ip', fetchedAt: 0 };
+let pendingWinGeoResolvers = [];
+
+function resolveWinGeoCoords(timeoutMs = 4200) {
+  return new Promise((resolve) => {
+    if (!fullscreenWatcherProcess || fullscreenWatcherProcess.killed) {
+      return resolve(null);
+    }
+    let settled = false;
+    const tid = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, timeoutMs);
+    pendingWinGeoResolvers.push((res) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(tid);
+        resolve(res);
+      }
+    });
+    sendWatcherCommand('GEO_LOCATE');
+  });
+}
 
 try {
   if (fs.existsSync(weatherCachePath)) {
@@ -591,17 +615,64 @@ function fetchJsonWithTimeout(url, timeoutMs = 3800, redirectCount = 0) {
   });
 }
 
+async function reverseGeocodeBilingual(lat, lon, fallbackName = '') {
+  const [koRes, enRes] = await Promise.all([
+    fetchJsonWithTimeout(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=ko`, 3500),
+    fetchJsonWithTimeout(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`, 3500)
+  ]);
+  const pickName = (d) => {
+    if (!d) return '';
+    const c = (d.city || d.locality || d.principalSubdivision || '').trim();
+    return c;
+  };
+  let nameKo = pickName(koRes) || fallbackName;
+  let nameEn = pickName(enRes) || fallbackName;
+  if ((!nameKo || /^[A-Za-z0-9\s,.-]+$/.test(nameKo)) && fallbackName) {
+    const omKo = await fetchJsonWithTimeout(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(fallbackName.split(',')[0].trim())}&count=1&language=ko&format=json`, 3000);
+    if (omKo && Array.isArray(omKo.results) && omKo.results[0] && omKo.results[0].name) {
+      nameKo = omKo.results[0].name;
+    }
+  }
+  return { nameKo: nameKo || fallbackName, nameEn: nameEn || fallbackName };
+}
+
 async function resolveAutoGeoLocation() {
   const now = Date.now();
   if (cachedAutoGeo.lat !== null && cachedAutoGeo.lon !== null && (now - cachedAutoGeo.fetchedAt) < 6 * 60 * 60 * 1000) {
     return cachedAutoGeo;
   }
+  // 1st priority: Windows Location Service (via fullscreen_watcher.exe, zero spawn)
+  const winCoord = await resolveWinGeoCoords(4200);
+  if (winCoord && typeof winCoord.lat === 'number' && typeof winCoord.lon === 'number') {
+    const names = await reverseGeocodeBilingual(winCoord.lat, winCoord.lon, '');
+    cachedAutoGeo = {
+      lat: winCoord.lat,
+      lon: winCoord.lon,
+      name: names.nameKo || names.nameEn || `${winCoord.lat.toFixed(2)}, ${winCoord.lon.toFixed(2)}`,
+      nameKo: names.nameKo || '',
+      nameEn: names.nameEn || '',
+      source: 'windows',
+      fetchedAt: now
+    };
+    saveWeatherCache();
+    return cachedAutoGeo;
+  }
+  // 2nd priority fallback: IP geolocation
   const d1 = await fetchJsonWithTimeout('https://ipwho.is/', 3800);
   if (d1 && d1.success !== false && typeof d1.latitude === 'number' && typeof d1.longitude === 'number') {
     const city = (d1.city || d1.region || '').trim();
     const cc = (d1.country_code || '').trim();
-    const name = city && cc ? `${city}, ${cc}` : (city || d1.country || cc || '');
-    cachedAutoGeo = { lat: d1.latitude, lon: d1.longitude, name, fetchedAt: now };
+    const rawName = city && cc ? `${city}, ${cc}` : (city || d1.country || cc || '');
+    const names = await reverseGeocodeBilingual(d1.latitude, d1.longitude, city || rawName);
+    cachedAutoGeo = {
+      lat: d1.latitude,
+      lon: d1.longitude,
+      name: names.nameKo || rawName,
+      nameKo: names.nameKo || rawName,
+      nameEn: names.nameEn || rawName,
+      source: 'ip',
+      fetchedAt: now
+    };
     saveWeatherCache();
     return cachedAutoGeo;
   }
@@ -609,8 +680,17 @@ async function resolveAutoGeoLocation() {
   if (d2 && typeof d2.latitude === 'number' && typeof d2.longitude === 'number') {
     const city = (d2.city || d2.region || '').trim();
     const cc = (d2.country_code || '').trim();
-    const name = city && cc ? `${city}, ${cc}` : (city || d2.country_name || cc || '');
-    cachedAutoGeo = { lat: d2.latitude, lon: d2.longitude, name, fetchedAt: now };
+    const rawName = city && cc ? `${city}, ${cc}` : (city || d2.country_name || cc || '');
+    const names = await reverseGeocodeBilingual(d2.latitude, d2.longitude, city || rawName);
+    cachedAutoGeo = {
+      lat: d2.latitude,
+      lon: d2.longitude,
+      name: names.nameKo || rawName,
+      nameKo: names.nameKo || rawName,
+      nameEn: names.nameEn || rawName,
+      source: 'ip',
+      fetchedAt: now
+    };
     saveWeatherCache();
     return cachedAutoGeo;
   }
@@ -651,11 +731,16 @@ function applyActiveWeatherFromCache() {
   config.activeWeatherIndex = idx;
   const entry = cachedWeatherList[idx];
   const loc = locs[idx];
-  const fallbackName = (idx === 0) ? (cachedAutoGeo.name || '') : (loc && loc.name ? loc.name : '');
+  const fallbackName = (idx === 0) ? (cachedAutoGeo.nameKo || cachedAutoGeo.name || '') : (loc && (loc.nameKo || loc.name) ? (loc.nameKo || loc.name) : '');
+  const fallbackNameEn = (idx === 0) ? (cachedAutoGeo.nameEn || cachedAutoGeo.name || '') : (loc && (loc.nameEn || loc.name) ? (loc.nameEn || loc.name) : '');
+  const geoSource = (idx === 0) ? (cachedAutoGeo.source || 'ip') : 'manual';
   if (entry && entry.temp !== undefined) {
     cachedWeather = {
       ...entry,
       locationName: entry.locationName || fallbackName,
+      nameKo: entry.nameKo || fallbackName,
+      nameEn: entry.nameEn || fallbackNameEn,
+      source: geoSource,
       activeIndex: idx,
       totalLocations: locs.length
     };
@@ -663,6 +748,9 @@ function applyActiveWeatherFromCache() {
     cachedWeather = {
       ...cachedWeather,
       locationName: fallbackName,
+      nameKo: fallbackName,
+      nameEn: fallbackNameEn,
+      source: geoSource,
       activeIndex: idx,
       totalLocations: locs.length
     };
@@ -678,7 +766,7 @@ async function fetchWeather() {
       : [{ mode: 'auto', name: '', lat: null, lon: null }];
     const geo = await resolveAutoGeoLocation();
     if (geo && geo.lat !== null && geo.lon !== null) {
-      locs[0] = { mode: 'auto', name: geo.name || '', lat: geo.lat, lon: geo.lon };
+      locs[0] = { mode: 'auto', name: geo.nameKo || geo.name || '', nameKo: geo.nameKo || geo.name || '', nameEn: geo.nameEn || geo.name || '', source: geo.source || 'ip', lat: geo.lat, lon: geo.lon };
     }
 
     const reqIndices = [];
@@ -713,7 +801,10 @@ async function fetchWeather() {
           desc: mapped.condition,
           icon: mapped.icon,
           humidity: hum,
-          locationName: (locs[idx] && locs[idx].name) ? locs[idx].name : ''
+          locationName: (locs[idx] && (locs[idx].nameKo || locs[idx].name)) ? (locs[idx].nameKo || locs[idx].name) : '',
+          nameKo: (locs[idx] && (locs[idx].nameKo || locs[idx].name)) ? (locs[idx].nameKo || locs[idx].name) : '',
+          nameEn: (locs[idx] && (locs[idx].nameEn || locs[idx].name)) ? (locs[idx].nameEn || locs[idx].name) : '',
+          source: (idx === 0) ? (cachedAutoGeo.source || 'ip') : 'manual'
         };
       } else if (cachedWeatherList[idx]) {
         nextList[idx] = cachedWeatherList[idx];
@@ -1559,6 +1650,19 @@ function startFullscreenWatcher() {
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('taskbar-align-changed', alVal);
           }
+        } else if (line.startsWith('WIN_GEO:')) {
+          const gRaw = line.substring(8).trim();
+          let geoRes = null;
+          if (gRaw.startsWith('ok|')) {
+            const gp = gRaw.split('|');
+            const lat = parseFloat(gp[1]);
+            const lon = parseFloat(gp[2]);
+            if (!isNaN(lat) && !isNaN(lon)) {
+              geoRes = { lat, lon };
+            }
+          }
+          const resolvers = pendingWinGeoResolvers.splice(0);
+          resolvers.forEach((fn) => { try { fn(geoRes); } catch (_) {} });
         } else if (line.startsWith('NPP_MB:')) {
           const v = parseInt(line.substring(7).trim(), 10);
           if (!isNaN(v) && v >= 0) {
@@ -2536,17 +2640,27 @@ ipcMain.on('open-release-page', () => {
 ipcMain.handle('search-weather-locations', async (event, query) => {
   const q = typeof query === 'string' ? query.trim() : '';
   if (!q || q.length < 1) return [];
-  const lang = config.lang === 'en' ? 'en' : 'ko';
-  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=${lang}&format=json`;
-  const data = await fetchJsonWithTimeout(url, 6000);
-  if (!data || !Array.isArray(data.results)) return [];
-  return data.results.map((r) => {
+  const [koData, enData] = await Promise.all([
+    fetchJsonWithTimeout(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=ko&format=json`, 4500),
+    fetchJsonWithTimeout(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=en&format=json`, 4500)
+  ]);
+  const primary = (config.lang === 'en' ? enData : koData) || koData || enData;
+  if (!primary || !Array.isArray(primary.results)) return [];
+  const koMap = new Map((koData && Array.isArray(koData.results) ? koData.results : []).map(r => [r.id, r]));
+  const enMap = new Map((enData && Array.isArray(enData.results) ? enData.results : []).map(r => [r.id, r]));
+  return primary.results.map((r) => {
+    const rk = koMap.get(r.id) || r;
+    const re = enMap.get(r.id) || r;
     const parts = [r.name];
     if (r.admin1 && r.admin1 !== r.name) parts.push(r.admin1);
     if (r.country_code) parts.push(r.country_code);
+    const shortKo = rk.country_code ? `${rk.name}, ${rk.country_code}` : rk.name;
+    const shortEn = re.country_code ? `${re.name}, ${re.country_code}` : re.name;
     return {
       name: parts.join(', '),
-      shortName: r.country_code ? `${r.name}, ${r.country_code}` : r.name,
+      shortName: config.lang === 'en' ? shortEn : shortKo,
+      nameKo: shortKo,
+      nameEn: shortEn,
       lat: r.latitude,
       lon: r.longitude
     };
@@ -2572,6 +2686,8 @@ ipcMain.handle('add-weather-location', async (event, loc) => {
   const newLoc = {
     mode: 'manual',
     name: (typeof loc.name === 'string' ? loc.name.trim() : '') || `${loc.lat.toFixed(2)}, ${loc.lon.toFixed(2)}`,
+    nameKo: (typeof loc.nameKo === 'string' ? loc.nameKo.trim() : '') || (typeof loc.name === 'string' ? loc.name.trim() : ''),
+    nameEn: (typeof loc.nameEn === 'string' ? loc.nameEn.trim() : '') || (typeof loc.name === 'string' ? loc.name.trim() : ''),
     lat: loc.lat,
     lon: loc.lon
   };

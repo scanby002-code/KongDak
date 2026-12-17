@@ -2469,10 +2469,16 @@ function renderWeatherUI(w) {
   if (weatherTemp) weatherTemp.textContent = `${w.temp}°C`;
   if (cardWeatherVal) cardWeatherVal.textContent = `${w.temp}°C ${condText}`;
   if (cardWeatherSub) {
-    const baseLoc = w.locationName || (isEn ? 'Auto' : '자동 위치');
+    const rawLoc = isEn
+      ? (w.nameEn || w.locationName || 'Auto')
+      : (w.nameKo || w.locationName || '자동 위치');
     const total = Number(w.totalLocations) || 1;
     const idx = Number(w.activeIndex) || 0;
-    const locLabel = total > 1 ? `${baseLoc} (${idx + 1}/${total})` : baseLoc;
+    const ipSuffix = (idx === 0 && w.source === 'ip')
+      ? (typeof window.t === 'function' ? window.t('weatherIpSuffix') : (isEn ? ' · by IP' : ' · IP 기준'))
+      : '';
+    const countSuffix = total > 1 ? ` (${idx + 1}/${total})` : '';
+    const locLabel = `${rawLoc}${ipSuffix}${countSuffix}`;
     cardWeatherSub.textContent = typeof window.t === 'function'
       ? window.t('weatherHumidity', { hum: w.humidity, loc: locLabel })
       : `습도: ${w.humidity}% · ${locLabel}`;
@@ -2517,13 +2523,19 @@ function renderSavedWeatherList(locs, activeIdx) {
   const autoRow = document.createElement('div');
   autoRow.className = 'gear-weather-saved-item' + ((activeIdx || 0) === 0 ? ' active' : '');
   const autoLbl = document.createElement('span');
-  const autoName = (autoItem && autoItem.name) ? autoItem.name.trim() : '';
+  const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
+  const autoName = autoItem
+    ? (isEn ? (autoItem.nameEn || autoItem.name || '') : (autoItem.nameKo || autoItem.name || '')).trim()
+    : '';
+  const isIpSrc = autoItem && autoItem.source === 'ip';
   if (typeof window.t === 'function') {
     autoLbl.textContent = autoName
-      ? window.t('weatherCurrentLoc', { loc: autoName })
+      ? window.t(isIpSrc ? 'weatherCurrentLocIp' : 'weatherCurrentLoc', { loc: autoName })
       : window.t('weatherCurrentLocSimple');
   } else {
-    autoLbl.textContent = autoName ? `📍 현재 위치 (${autoName} · 자동)` : '📍 현재 위치 (자동)';
+    autoLbl.textContent = autoName
+      ? `📍 현재 위치 (${autoName} · ${isIpSrc ? 'IP 기준' : '자동'})`
+      : '📍 현재 위치 (자동)';
   }
   autoRow.appendChild(autoLbl);
   autoRow.addEventListener('click', async (e) => {
@@ -2541,7 +2553,7 @@ function renderSavedWeatherList(locs, activeIdx) {
     const row = document.createElement('div');
     row.className = 'gear-weather-saved-item' + (activeIdx === i ? ' active' : '');
     const lbl = document.createElement('span');
-    lbl.textContent = item.name || `${item.lat.toFixed(2)}, ${item.lon.toFixed(2)}`;
+    lbl.textContent = (isEn ? (item.nameEn || item.name) : (item.nameKo || item.name)) || `${item.lat.toFixed(2)}, ${item.lon.toFixed(2)}`;
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'gear-weather-del-btn';
@@ -2610,7 +2622,13 @@ async function runWeatherLocationSearch() {
         weatherLocResults.style.display = 'none';
         weatherLocInput.value = '';
         if (window.api.addWeatherLocation) {
-          const res = await window.api.addWeatherLocation({ name: item.shortName || item.name, lat: item.lat, lon: item.lon });
+          const res = await window.api.addWeatherLocation({
+            name: item.shortName || item.name,
+            nameKo: item.nameKo || item.shortName || item.name,
+            nameEn: item.nameEn || item.shortName || item.name,
+            lat: item.lat,
+            lon: item.lon
+          });
           if (res && res.weather) renderWeatherUI(res.weather);
           if (res && res.weatherLocations) renderSavedWeatherList(res.weatherLocations, res.activeWeatherIndex);
         }
