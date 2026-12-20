@@ -5575,38 +5575,29 @@ class FullscreenWatcher
             float line2H = stripFontVal.Height;
             float gapY = (float)Math.Max(1.0, 2.0 * scale);
             float topY = slotY + Math.Max(0f, (slotH - (line1H + gapY + line2H)) / 2.0f);
+            bool cardLightNow = GetEffectiveStripLightTheme();
+            System.Drawing.SolidBrush modLblBrush = (slot.Kind == "cpu") ? (stripBrushModCpu ?? stripBrushLabel)
+                : (slot.Kind == "gpu" ? (stripBrushModGpu ?? stripBrushLabel) : (stripBrushModRam ?? stripBrushLabel));
 
-            DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, lbl, textX, topY, textW, false);
-            string valStr = valPct >= 0 ? (valPct.ToString() + "%") : "--%";
-            System.Drawing.SolidBrush vb = stripBrushVal;
-            if (useWarn)
-            {
-                if (valPct >= 95) vb = stripBrushCritRed;
-                else if (valPct >= 85) vb = stripBrushWarnOrange;
-            }
-            float line2Y = topY + line1H + gapY;
+            DrawNarrowClipped(g, stripFontLabel, modLblBrush, lbl, textX, topY, textW, false);
+            float lblW = MeasureGdiPlusWidth(g, stripFontLabel, lbl + " ");
             if (tempC >= 0)
             {
-                string pctPart = valStr;
-                string sepPart = " \u00B7 ";
                 string tempPart = tempC.ToString(CultureInfo.InvariantCulture) + "\u00B0C";
-                float pctW = MeasureGdiPlusWidth(g, stripFontVal, pctPart);
-                float sepW = MeasureGdiPlusWidth(g, stripFontLabel, sepPart);
-                float xCursor = textX;
-                DrawNarrowClipped(g, stripFontVal, vb, pctPart, xCursor, line2Y, Math.Min(pctW + 2f, textW), false);
-                xCursor += pctW;
-                if (xCursor + sepW < textX + textW)
-                {
-                    float tempY = line2Y + Math.Max(0f, (line2H - stripFontLabel.Height) * 0.65f);
-                    DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, sepPart, xCursor, tempY, Math.Max(6f, (textX + textW) - xCursor), false);
-                    xCursor += sepW;
-                    System.Drawing.SolidBrush tb = (tempC >= 85) ? stripBrushCritRed : (tempC >= 75 ? stripBrushWarnOrange : stripBrushLabel);
-                    DrawNarrowClipped(g, stripFontLabel, tb, tempPart, xCursor, tempY, Math.Max(10f, (textX + textW) - xCursor), false);
-                }
+                System.Drawing.SolidBrush tb = (tempC >= 82) ? stripBrushCritRed : (tempC >= 70 ? stripBrushWarnOrange : stripBrushLabel);
+                DrawNarrowClipped(g, stripFontLabel, tb, tempPart, textX + lblW, topY, Math.Max(10f, textW - lblW), false);
             }
-            else
+            else if (slot.Kind == "cpu" && stripCpuMhzVal > 0)
             {
-                DrawNarrowClipped(g, stripFontVal, vb, valStr, textX, line2Y, textW, false);
+                string clkPart = FormatCpuGhzCompact(stripCpuMhzVal);
+                DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, clkPart, textX + lblW, topY, Math.Max(10f, textW - lblW), false);
+            }
+
+            string valStr = valPct >= 0 ? (valPct.ToString() + "%") : "--%";
+            float line2Y = topY + line1H + gapY;
+            using (var gradBrush = new System.Drawing.SolidBrush(GetTextOnlyValueColor(valPct, cardLightNow)))
+            {
+                DrawNarrowClipped(g, stripFontVal, gradBrush, valStr, textX, line2Y, textW, false);
             }
         }
         else if (slot.Kind == "net")
@@ -5673,7 +5664,27 @@ class FullscreenWatcher
             DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, ioTxt, textX, topY, textW, false);
 
             string capTxt = GetFormattedDiskDisplayLine(true);
-            DrawNarrowClipped(g, stripFontVal, stripBrushVal, capTxt, textX, topY + line1H + gapY, textW, false);
+            float line2Y = topY + line1H + gapY;
+            bool diskLightNow = GetEffectiveStripLightTheme();
+            int colonIdx = capTxt.IndexOf(':');
+            if (colonIdx > 0)
+            {
+                string pfx = capTxt.Substring(0, colonIdx + 1);
+                string rest = capTxt.Substring(colonIdx + 1);
+                DrawNarrowClipped(g, stripFontVal, stripBrushModDisk ?? stripBrushLabel, pfx, textX, line2Y, textW, false);
+                float pfxW = MeasureGdiPlusWidth(g, stripFontVal, pfx);
+                using (var gradBrush = new System.Drawing.SolidBrush(GetTextOnlyValueColor(exactPct, diskLightNow)))
+                {
+                    DrawNarrowClipped(g, stripFontVal, gradBrush, rest, textX + pfxW, line2Y, Math.Max(10f, textW - pfxW), false);
+                }
+            }
+            else
+            {
+                using (var gradBrush = new System.Drawing.SolidBrush(GetTextOnlyValueColor(exactPct, diskLightNow)))
+                {
+                    DrawNarrowClipped(g, stripFontVal, gradBrush, capTxt, textX, line2Y, textW, false);
+                }
+            }
         }
         else if (slot.Kind == "weather")
         {
