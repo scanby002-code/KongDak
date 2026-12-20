@@ -66,6 +66,7 @@ contextBridge.exposeInMainWorld('api', {
   removeWeatherLocation: (index) => ipcRenderer.invoke('remove-weather-location', index),
   rotateWeatherLocation: () => ipcRenderer.invoke('rotate-weather-location'),
   selectWeatherIndex: (index) => ipcRenderer.invoke('select-weather-index', index),
+  setWeatherHideAuto: (hide) => ipcRenderer.invoke('set-weather-hide-auto', !!hide),
   onWeatherUpdated: (callback) => {
     ipcRenderer.on('weather-updated', (event, payload) => callback(payload));
   },
@@ -100,6 +101,7 @@ contextBridge.exposeInMainWorld('api', {
   setModules: (modules) => ipcRenderer.send('set-modules', modules),
   setModuleOrder: (order) => ipcRenderer.send('set-module-order', order),
   setShowTemperature: (enabled) => ipcRenderer.send('set-show-temperature', enabled),
+  setShowCpuClock: (enabled) => ipcRenderer.send('set-show-cpu-clock', enabled),
   onStripModeChanged: (callback) => {
     ipcRenderer.on('strip-mode-changed', (event, enabled) => callback(!!enabled));
   },

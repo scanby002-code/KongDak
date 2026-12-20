@@ -286,6 +286,7 @@ let config = {
   modules: { cpu: true, gpu: true, ram: true, net: true, weather: true, disk: false },
   moduleOrder: [...DEFAULT_MODULE_ORDER],
   showTemperature: false,
+  showCpuClock: false,
   stripSize: 'normal',
   stripStyle: 'default',
   diskDisplayMode: 'gb',
@@ -296,7 +297,8 @@ let config = {
   sideOpacity: 95,
   weatherLocation: { mode: 'auto', name: '', lat: null, lon: null },
   weatherLocations: [{ mode: 'auto', name: '', lat: null, lon: null }],
-  activeWeatherIndex: 0
+  activeWeatherIndex: 0,
+  weatherHideAuto: false
 };
 
 // Load config
@@ -321,6 +323,9 @@ try {
     }
     if (typeof config.showTemperature !== 'boolean') {
       config.showTemperature = false;
+    }
+    if (typeof config.showCpuClock !== 'boolean') {
+      config.showCpuClock = false;
     }
     if (!['normal', 'compact'].includes(config.stripSize)) {
       config.stripSize = 'normal';
@@ -384,6 +389,12 @@ try {
     }
     if (config.activeWeatherIndex >= config.weatherLocations.length) {
       config.activeWeatherIndex = 0;
+    }
+    if (typeof config.weatherHideAuto !== 'boolean') {
+      config.weatherHideAuto = false;
+    }
+    if (config.weatherLocations.length <= 1) {
+      config.weatherHideAuto = false;
     }
     // M4 Section 2: Always start in native taskbar strip mode regardless of any legacy saved value
     config.taskbarStrip = true;
@@ -636,9 +647,20 @@ async function reverseGeocodeBilingual(lat, lon, fallbackName = '') {
   return { nameKo: nameKo || fallbackName, nameEn: nameEn || fallbackName };
 }
 
+let cachedCpuMhz = 0;
 async function resolveAutoGeoLocation() {
   const now = Date.now();
   if (cachedAutoGeo.lat !== null && cachedAutoGeo.lon !== null && (now - cachedAutoGeo.fetchedAt) < 6 * 60 * 60 * 1000) {
+    // Re-localize once if cached Korean name is missing or still ASCII-only
+    if (!cachedAutoGeo.nameKo || /^[A-Za-z0-9\s,.-]+$/.test(cachedAutoGeo.nameKo)) {
+      const fixed = await reverseGeocodeBilingual(cachedAutoGeo.lat, cachedAutoGeo.lon, cachedAutoGeo.nameEn || cachedAutoGeo.name || '');
+      if (fixed && fixed.nameKo && !/^[A-Za-z0-9\s,.-]+$/.test(fixed.nameKo)) {
+        cachedAutoGeo.nameKo = fixed.nameKo;
+        cachedAutoGeo.name = fixed.nameKo;
+        if (!cachedAutoGeo.nameEn && fixed.nameEn) cachedAutoGeo.nameEn = fixed.nameEn;
+        saveWeatherCache();
+      }
+    }
     return cachedAutoGeo;
   }
   // 1st priority: Windows Location Service (via fullscreen_watcher.exe, zero spawn)
@@ -716,7 +738,8 @@ function pushWeatherToUI() {
       mainWindow.webContents.send('weather-updated', {
         weather: cachedWeather,
         weatherLocations: config.weatherLocations,
-        activeWeatherIndex: config.activeWeatherIndex
+        activeWeatherIndex: config.activeWeatherIndex,
+        weatherHideAuto: !!config.weatherHideAuto
       });
     } catch (_) {}
   }
@@ -726,9 +749,17 @@ function applyActiveWeatherFromCache() {
   const locs = Array.isArray(config.weatherLocations) && config.weatherLocations.length > 0
     ? config.weatherLocations
     : [{ mode: 'auto', name: '', lat: null, lon: null }];
+  if (locs.length <= 1 && config.weatherHideAuto) {
+    config.weatherHideAuto = false;
+  }
   let idx = config.activeWeatherIndex || 0;
-  if (idx < 0 || idx >= locs.length) idx = 0;
+  if (config.weatherHideAuto && locs.length > 1 && idx === 0) {
+    idx = 1;
+  }
+  if (idx < 0 || idx >= locs.length) idx = config.weatherHideAuto && locs.length > 1 ? 1 : 0;
   config.activeWeatherIndex = idx;
+  const visibleTotal = (config.weatherHideAuto && locs.length > 1) ? (locs.length - 1) : locs.length;
+  const visibleIdx = (config.weatherHideAuto && locs.length > 1) ? Math.max(0, idx - 1) : idx;
   const entry = cachedWeatherList[idx];
   const loc = locs[idx];
   const fallbackName = (idx === 0) ? (cachedAutoGeo.nameKo || cachedAutoGeo.name || '') : (loc && (loc.nameKo || loc.name) ? (loc.nameKo || loc.name) : '');
@@ -737,12 +768,13 @@ function applyActiveWeatherFromCache() {
   if (entry && entry.temp !== undefined) {
     cachedWeather = {
       ...entry,
-      locationName: entry.locationName || fallbackName,
-      nameKo: entry.nameKo || fallbackName,
-      nameEn: entry.nameEn || fallbackNameEn,
+      locationName: (idx === 0 && cachedAutoGeo.nameKo) ? cachedAutoGeo.nameKo : (entry.locationName || fallbackName),
+      nameKo: (idx === 0 && cachedAutoGeo.nameKo) ? cachedAutoGeo.nameKo : (entry.nameKo || fallbackName),
+      nameEn: (idx === 0 && cachedAutoGeo.nameEn) ? cachedAutoGeo.nameEn : (entry.nameEn || fallbackNameEn),
       source: geoSource,
       activeIndex: idx,
-      totalLocations: locs.length
+      displayIndex: visibleIdx,
+      totalLocations: visibleTotal
     };
   } else {
     cachedWeather = {
@@ -752,7 +784,8 @@ function applyActiveWeatherFromCache() {
       nameEn: fallbackNameEn,
       source: geoSource,
       activeIndex: idx,
-      totalLocations: locs.length
+      displayIndex: visibleIdx,
+      totalLocations: visibleTotal
     };
   }
   pushWeatherToUI();
@@ -1671,6 +1704,7 @@ function startFullscreenWatcher() {
         } else if (line.startsWith('CPU_MHZ:')) {
           const mhz = parseInt(line.substring(8).trim(), 10);
           if (!isNaN(mhz) && mhz > 0) {
+            cachedCpuMhz = mhz;
             cachedCpuInfo.speed = `${(mhz / 1000).toFixed(2)} GHz`;
           }
         } else if (line.startsWith('DISK_PDH_')) {
@@ -2365,7 +2399,8 @@ function sendStripMetrics() {
   const monIdx = (typeof config.targetMonitorIndex === 'number' && config.targetMonitorIndex >= 0 && config.targetMonitorIndex < dispList.length)
     ? config.targetMonitorIndex
     : 0;
-  let cmd = `STRIP_DATA:cpu=${cpuVal}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|rxb=${Math.round(rxNum)}|txb=${Math.round(txNum)}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}|st=${stripStyle}|ddm=${diskDisplayMode}|sbg=${effectiveSideBg}|spin=${sidePinnedFlag}|say=${sideAlignY}|so=${sideOpacity}|soy=${sideOffsetY}|mon=${monIdx}`;
+  const stripCpuMhz = (config.showCpuClock === true && cachedCpuMhz > 0) ? Math.round(cachedCpuMhz) : -1;
+  let cmd = `STRIP_DATA:cpu=${cpuVal}|cpumhz=${stripCpuMhz}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|rxb=${Math.round(rxNum)}|txb=${Math.round(txNum)}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}|st=${stripStyle}|ddm=${diskDisplayMode}|sbg=${effectiveSideBg}|spin=${sidePinnedFlag}|say=${sideAlignY}|so=${sideOpacity}|soy=${sideOffsetY}|mon=${monIdx}`;
   if (diskModOn) {
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     const dc = diskCache.get(selMount);
@@ -2671,17 +2706,31 @@ ipcMain.handle('get-weather-state', () => {
   return {
     weather: cachedWeather,
     weatherLocations: config.weatherLocations,
-    activeWeatherIndex: config.activeWeatherIndex
+    activeWeatherIndex: config.activeWeatherIndex,
+    weatherHideAuto: !!config.weatherHideAuto
   };
+});
+
+ipcMain.handle('set-weather-hide-auto', async (event, hide) => {
+  const manualCount = Math.max(0, (config.weatherLocations || []).length - 1);
+  config.weatherHideAuto = (manualCount >= 1) ? !!hide : false;
+  if (config.weatherHideAuto && config.activeWeatherIndex === 0) {
+    config.activeWeatherIndex = 1;
+  } else if (!config.weatherHideAuto && config.activeWeatherIndex < 0) {
+    config.activeWeatherIndex = 0;
+  }
+  saveConfig();
+  applyActiveWeatherFromCache();
+  return { ok: true, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weather: cachedWeather };
 });
 
 ipcMain.handle('add-weather-location', async (event, loc) => {
   if (!loc || typeof loc.lat !== 'number' || typeof loc.lon !== 'number') {
-    return { ok: false, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+    return { ok: false, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weather: cachedWeather };
   }
   const manualLocs = (config.weatherLocations || []).slice(1);
   if (manualLocs.length >= 2) {
-    return { ok: false, limitReached: true, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+    return { ok: false, limitReached: true, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weather: cachedWeather };
   }
   const newLoc = {
     mode: 'manual',
@@ -2696,45 +2745,54 @@ ipcMain.handle('add-weather-location', async (event, loc) => {
   saveConfig();
   applyActiveWeatherFromCache();
   await fetchWeather();
-  return { ok: true, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+  return { ok: true, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weather: cachedWeather };
 });
 
 ipcMain.handle('remove-weather-location', async (event, index) => {
   const idx = Number(index);
   if (!Number.isInteger(idx) || idx < 1 || idx >= (config.weatherLocations || []).length) {
-    return { ok: false, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+    return { ok: false, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weather: cachedWeather };
   }
   config.weatherLocations.splice(idx, 1);
   if (cachedWeatherList.length > idx) cachedWeatherList.splice(idx, 1);
-  if (config.activeWeatherIndex >= config.weatherLocations.length) {
-    config.activeWeatherIndex = Math.max(0, config.weatherLocations.length - 1);
+  if (config.weatherLocations.length <= 1) {
+    config.weatherHideAuto = false;
+    config.activeWeatherIndex = 0;
+  } else if (config.activeWeatherIndex >= config.weatherLocations.length) {
+    config.activeWeatherIndex = Math.max(config.weatherHideAuto ? 1 : 0, config.weatherLocations.length - 1);
   }
   saveConfig();
   saveWeatherCache();
   applyActiveWeatherFromCache();
-  return { ok: true, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+  return { ok: true, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weather: cachedWeather };
 });
 
 ipcMain.handle('rotate-weather-location', async () => {
   const locs = config.weatherLocations || [];
-  if (locs.length <= 1) {
+  const startIdx = (config.weatherHideAuto && locs.length > 1) ? 1 : 0;
+  const count = locs.length - startIdx;
+  if (count <= 1) {
     await fetchWeather();
-    return { rotated: false, weatherLocations: locs, activeWeatherIndex: 0, weather: cachedWeather };
+    return { rotated: false, weatherLocations: locs, activeWeatherIndex: startIdx, weatherHideAuto: !!config.weatherHideAuto, weather: cachedWeather };
   }
-  config.activeWeatherIndex = ((config.activeWeatherIndex || 0) + 1) % locs.length;
+  const curOffset = Math.max(0, (config.activeWeatherIndex || 0) - startIdx);
+  config.activeWeatherIndex = startIdx + ((curOffset + 1) % count);
   saveConfig();
   applyActiveWeatherFromCache();
   if (!cachedWeatherList[config.activeWeatherIndex]) {
     fetchWeather();
   }
-  return { rotated: true, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+  return { rotated: true, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weather: cachedWeather };
 });
 
 ipcMain.handle('select-weather-index', async (event, index) => {
   const locs = config.weatherLocations || [];
   const idx = Number(index);
   if (!Number.isInteger(idx) || idx < 0 || idx >= locs.length) {
-    return { ok: false, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+    return { ok: false, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weather: cachedWeather };
+  }
+  if (idx === 0 && config.weatherHideAuto) {
+    config.weatherHideAuto = false;
   }
   config.activeWeatherIndex = idx;
   saveConfig();
@@ -2742,7 +2800,7 @@ ipcMain.handle('select-weather-index', async (event, index) => {
   if (!cachedWeatherList[idx]) {
     fetchWeather();
   }
-  return { ok: true, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weather: cachedWeather };
+  return { ok: true, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weather: cachedWeather };
 });
 
 ipcMain.handle('set-weather-location', async (event, loc) => {
@@ -2987,6 +3045,13 @@ ipcMain.on('close-window', () => {
 
 ipcMain.on('set-show-temperature', (event, enabled) => {
   config.showTemperature = !!enabled;
+  saveConfig();
+  sendStripMetrics();
+  collectMetrics();
+});
+
+ipcMain.on('set-show-cpu-clock', (event, enabled) => {
+  config.showCpuClock = !!enabled;
   saveConfig();
   sendStripMetrics();
   collectMetrics();

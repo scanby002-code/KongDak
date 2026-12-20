@@ -2578,6 +2578,13 @@ class FullscreenWatcher
     static volatile int stripCpuVal = -1;
     static volatile int stripGpuVal = -1;
     static volatile int stripGpuTempVal = -1;
+    static volatile int stripCpuMhzVal = -1;
+
+    static string FormatCpuGhzCompact(int mhz)
+    {
+        if (mhz <= 0) return "";
+        return (mhz / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + "G";
+    }
     static volatile int stripRamVal = -1;
     static volatile string stripRxStr = "0 B/s";
     static volatile string stripTxStr = "0 B/s";
@@ -3353,13 +3360,16 @@ class FullscreenWatcher
         if (kind == "cpu" && stripModCpu)
         {
             string lbl = shortLbl ? "C" : "CPU";
+            string clkSample = (stripCpuMhzVal > 0) ? FormatCpuGhzCompact(stripCpuMhzVal) : "";
             if (isTextOnly)
             {
-                int tw = (int)Math.Ceiling(MeasureGdiPlusWidth(mg, stripFontBigLabel, lbl + " ") + MeasureGdiPlusWidth(mg, stripFontBigVal, "100%")) + textExtra;
-                rawWidth = RoundUpQuant(tw, quant);
+                float cw = MeasureGdiPlusWidth(mg, stripFontBigLabel, lbl + " ") + MeasureGdiPlusWidth(mg, stripFontBigVal, "100%");
+                if (!string.IsNullOrEmpty(clkSample)) cw += (float)Math.Max(2.0, 2.5 * scale) + MeasureGdiPlusWidth(mg, stripFontBigLabel, clkSample);
+                rawWidth = RoundUpQuant((int)Math.Ceiling(cw) + textExtra, quant);
                 return true;
             }
-            int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lbl), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
+            string lblLine = !string.IsNullOrEmpty(clkSample) ? (lbl + " " + clkSample) : lbl;
+            int txtW = (int)Math.Ceiling(Math.Max(MeasureGdiPlusWidth(mg, stripFontLabel, lblLine), MeasureGdiPlusWidth(mg, stripFontVal, "100%"))) + textExtra;
             rawWidth = RoundUpQuant(stripRingBoxSize + inner + txtW, quant);
             return true;
         }
@@ -4514,14 +4524,52 @@ class FullscreenWatcher
                 MapWindowPoints(IntPtr.Zero, hTray, ref ptRebar, 1);
                 if (ptRebar.X > 0 && ptRebar.X < anchorX - 60)
                 {
-                    rebarGuardX = ptRebar.X + 8;
-                    int availGap = anchorX - rebarGuardX - rightMargin;
-                    if (availGap >= 120)
-                    {
-                        maxW = Math.Min(maxW, availGap);
-                        if (maxW < minW) minW = Math.Max(48, maxW);
-                    }
+                    rebarGuardX = Math.Max(rebarGuardX, ptRebar.X + 8);
                 }
+            }
+        }
+        RECT taskListGuardRc;
+        if (TryGetTaskListScreenRect(hTray, out taskListGuardRc))
+        {
+            int tlRight = taskListGuardRc.Right - rTrayScreen.Left;
+            if (tlRight > 0 && tlRight < anchorX - 60)
+            {
+                rebarGuardX = Math.Max(rebarGuardX, tlRight + 8);
+            }
+        }
+        int startRightGuard = 0;
+        IntPtr hStartGuard = FindWindowEx(hTray, IntPtr.Zero, "Start", null);
+        if (hStartGuard != IntPtr.Zero)
+        {
+            RECT rStartG;
+            if (GetWindowRect(hStartGuard, out rStartG))
+            {
+                POINT ptStartG = new POINT { X = rStartG.Right, Y = rStartG.Top };
+                MapWindowPoints(IntPtr.Zero, hTray, ref ptStartG, 1);
+                if (ptStartG.X > 0 && ptStartG.X < trayW / 2)
+                {
+                    startRightGuard = ptStartG.X;
+                    rebarGuardX = Math.Max(rebarGuardX, startRightGuard + 6);
+                }
+            }
+        }
+        int taskbarAlNow, taskbarDaNow;
+        ReadTaskbarAlignmentAndWidgets(out taskbarAlNow, out taskbarDaNow);
+        string effPos = ResolveEffectiveStripPosition(taskbarAlNow);
+        if (string.Equals(effPos, "left", StringComparison.OrdinalIgnoreCase) && taskbarAlNow == 0)
+        {
+            if (rebarGuardX <= 4 && Environment.OSVersion.Version.Build >= 22000)
+            {
+                rebarGuardX = (int)Math.Round(160.0 * scale);
+            }
+        }
+        if (rebarGuardX > 4)
+        {
+            int availGap = anchorX - rebarGuardX - rightMargin;
+            if (availGap >= 120)
+            {
+                maxW = Math.Min(maxW, availGap);
+                if (maxW < minW) minW = Math.Max(48, maxW);
             }
         }
 
@@ -4569,12 +4617,9 @@ class FullscreenWatcher
         }
 
         int targetW = Math.Max(minW, Math.Min(Math.Min(maxW, worstCapW), candTotalW));
-        int taskbarAlNow, taskbarDaNow;
-        ReadTaskbarAlignmentAndWidgets(out taskbarAlNow, out taskbarDaNow);
-        string effPos = ResolveEffectiveStripPosition(taskbarAlNow);
 
-        string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}",
-            trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey, effPos, stripAutoCompactActive ? 1 : 0, stripStyleMode, stripDiskDisplayMode);
+        string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}",
+            trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey, effPos, stripAutoCompactActive ? 1 : 0, stripStyleMode, stripDiskDisplayMode, (stripCpuMhzVal > 0 ? 1 : 0));
 
         bool structuralChange = (layoutKey != stripLayoutKey) || stripLayoutDirty || stripHeldW <= 0;
         bool slotsChanged = !SlotsLayoutEquals(stripSlots, candSlots);
@@ -4628,8 +4673,15 @@ class FullscreenWatcher
             }
 
             int maxAllowedX = Math.Max(padLeft, anchorX - w - rightMargin);
-            x = Math.Min(desiredX, maxAllowedX);
-            if (x < padLeft) x = padLeft;
+            if (taskbarAlNow == 0 && rebarGuardX > 4 && maxAllowedX >= rebarGuardX)
+            {
+                x = Math.Max(rebarGuardX, Math.Min(desiredX, maxAllowedX));
+            }
+            else
+            {
+                x = Math.Min(desiredX, maxAllowedX);
+                if (x < padLeft) x = padLeft;
+            }
             stripLastAnchorX = x;
             stripLastGapPx = Math.Max(0, x - rebarGuardX);
         }
@@ -4757,6 +4809,12 @@ class FullscreenWatcher
                 else if (tempC >= 70) tempBrush = stripBrushWarnOrange;
                 g.DrawString(tempTxt, stripFontBigLabel, tempBrush, vx + vw + (float)Math.Max(2.0, 2.5 * scale), baseLineY, stripFmt);
             }
+            else if ((label == "CPU" || label == "C") && stripCpuMhzVal > 0)
+            {
+                float vw = MeasureGdiPlusWidth(g, stripFontBigVal, valStr);
+                string clkTxt = FormatCpuGhzCompact(stripCpuMhzVal);
+                g.DrawString(clkTxt, stripFontBigLabel, stripBrushLabel, vx + vw + (float)Math.Max(2.0, 2.5 * scale), baseLineY, stripFmt);
+            }
             return;
         }
 
@@ -4793,6 +4851,12 @@ class FullscreenWatcher
             if (tempC >= 85) tempBrush = stripBrushCritRed;
             else if (tempC >= 75) tempBrush = stripBrushWarnOrange;
             g.DrawString(tempTxt, stripFontLabel, tempBrush, textX + lblW, topY, stripFmt);
+        }
+        else if ((label == "CPU" || label == "C") && stripCpuMhzVal > 0)
+        {
+            float lblW = MeasureGdiPlusWidth(g, stripFontLabel, label + " ");
+            string clkTxt = FormatCpuGhzCompact(stripCpuMhzVal);
+            g.DrawString(clkTxt, stripFontLabel, stripBrushLabel, textX + lblW, topY, stripFmt);
         }
 
         float line2Y = topY + line1H + gapY;
@@ -5931,7 +5995,7 @@ class FullscreenWatcher
         System.Drawing.Graphics g = stripDibGraphics;
 
         bool shortLbl = (stripCompactTier >= 3);
-        string curCpuSig = stripCpuVal.ToString() + "|" + (shortLbl ? 1 : 0) + "|" + stripStyleMode;
+        string curCpuSig = stripCpuVal.ToString() + "|" + (stripCpuMhzVal > 0 ? FormatCpuGhzCompact(stripCpuMhzVal) : "") + "|" + (shortLbl ? 1 : 0) + "|" + stripStyleMode;
         string curGpuSig = stripGpuVal.ToString() + "|" + stripGpuTempVal.ToString() + "|" + (shortLbl ? 1 : 0) + "|" + stripStyleMode;
         string curRamSig = stripRamVal.ToString() + "|" + (shortLbl ? 1 : 0) + "|" + stripStyleMode;
         string curNetSig = FormatIStatNetRate(stripNetRxBps, stripRxStr) + "|" + FormatIStatNetRate(stripNetTxBps, stripTxStr) + "|" + stripCompactTier + "|" + ((int)Math.Round(CalcNetLedIntensity(stripNetRxBps) * 10.0f)).ToString() + "|" + ((int)Math.Round(CalcNetLedIntensity(stripNetTxBps) * 10.0f)).ToString() + "|" + stripNetSampleGen.ToString();
@@ -7350,6 +7414,15 @@ class FullscreenWatcher
                             string v = kv.Substring(eq + 1);
                             int iv;
                             if (k == "cpu") { stripCpuVal = int.TryParse(v, out iv) ? iv : -1; }
+                            else if (k == "cpumhz")
+                            {
+                                int nextMhz = int.TryParse(v, out iv) ? iv : -1;
+                                if ((nextMhz > 0) != (stripCpuMhzVal > 0))
+                                {
+                                    stripLayoutDirty = true;
+                                }
+                                stripCpuMhzVal = nextMhz;
+                            }
                             else if (k == "gpu") { stripGpuVal = int.TryParse(v, out iv) ? iv : -1; }
                             else if (k == "gputemp")
                             {
@@ -7765,7 +7838,7 @@ class FullscreenWatcher
                 if (tickCounter % 4 == 0)
                 {
                     ReadNetworkBytes();
-                    if (procsEnabled) ReadCpuClockMhz();
+                    if (procsEnabled || stripEnabled) ReadCpuClockMhz();
                 }
 
                 // 5. NVML GPU check (every 2 seconds)

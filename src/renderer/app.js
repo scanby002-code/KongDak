@@ -2171,6 +2171,8 @@ const chkKeepStart = document.getElementById('chk-keep-start');
 const chkSidePin = document.getElementById('chk-side-pin');
 const rngSideOpacity = document.getElementById('rng-side-opacity');
 const sideOpacityValEl = document.getElementById('side-opacity-val');
+let showCpuClockEnabled = false;
+const chkShowCpuClock = document.getElementById('chk-show-cpu-clock');
 const chkShowTemp = document.getElementById('chk-show-temp');
 const stripSizeBtns = document.querySelectorAll('#strip-size-switcher .gear-preset-btn');
 const stripStyleBtns = document.querySelectorAll('#strip-style-switcher .gear-preset-btn');
@@ -2328,6 +2330,8 @@ if (window.api) {
       }
       showTemperatureEnabled = !!(cfg && cfg.showTemperature);
       if (chkShowTemp) chkShowTemp.checked = showTemperatureEnabled;
+      showCpuClockEnabled = !!(cfg && cfg.showCpuClock);
+      if (chkShowCpuClock) chkShowCpuClock.checked = showCpuClockEnabled;
       currentStripSize = (cfg && cfg.stripSize === 'compact') ? 'compact' : 'normal';
       updateStripSizeUI();
       currentStripStyle = (cfg && cfg.stripStyle === 'text-only') ? 'text-only' : 'default';
@@ -2403,6 +2407,14 @@ if (window.api) {
       }
     });
   }
+  if (chkShowCpuClock) {
+    chkShowCpuClock.addEventListener('change', () => {
+      showCpuClockEnabled = !!chkShowCpuClock.checked;
+      if (window.api && window.api.setShowCpuClock) {
+        window.api.setShowCpuClock(showCpuClockEnabled);
+      }
+    });
+  }
   if (chkSidePin) {
     chkSidePin.addEventListener('change', () => {
       currentSidePinned = !!chkSidePin.checked;
@@ -2473,11 +2485,11 @@ function renderWeatherUI(w) {
       ? (w.nameEn || w.locationName || 'Auto')
       : (w.nameKo || w.locationName || '자동 위치');
     const total = Number(w.totalLocations) || 1;
-    const idx = Number(w.activeIndex) || 0;
-    const ipSuffix = (idx === 0 && w.source === 'ip')
+    const dispIdx = (typeof w.displayIndex === 'number') ? w.displayIndex : (Number(w.activeIndex) || 0);
+    const ipSuffix = (Number(w.activeIndex) === 0 && w.source === 'ip')
       ? (typeof window.t === 'function' ? window.t('weatherIpSuffix') : (isEn ? ' · by IP' : ' · IP 기준'))
       : '';
-    const countSuffix = total > 1 ? ` (${idx + 1}/${total})` : '';
+    const countSuffix = total > 1 ? ` (${dispIdx + 1}/${total})` : '';
     const locLabel = `${rawLoc}${ipSuffix}${countSuffix}`;
     cardWeatherSub.textContent = typeof window.t === 'function'
       ? window.t('weatherHumidity', { hum: w.humidity, loc: locLabel })
@@ -2501,9 +2513,9 @@ function renderWeatherUI(w) {
   const rotateBadge = document.getElementById('weather-rotate-badge');
   if (rotateBadge) {
     const total = Number(w.totalLocations) || 1;
-    const idx = Number(w.activeIndex) || 0;
+    const dispIdx = (typeof w.displayIndex === 'number') ? w.displayIndex : (Number(w.activeIndex) || 0);
     if (total >= 2) {
-      rotateBadge.textContent = `⇄ ${idx + 1}/${total}`;
+      rotateBadge.textContent = `⇄ ${dispIdx + 1}/${total}`;
       rotateBadge.style.display = 'inline-block';
     } else {
       rotateBadge.style.display = 'none';
@@ -2511,7 +2523,9 @@ function renderWeatherUI(w) {
   }
 }
 
-function renderSavedWeatherList(locs, activeIdx) {
+let currentWeatherHideAuto = false;
+function renderSavedWeatherList(locs, activeIdx, hideAuto) {
+  if (typeof hideAuto === 'boolean') currentWeatherHideAuto = hideAuto;
   if (!weatherSavedList) return;
   const list = Array.isArray(locs) && locs.length > 0 ? locs : [{ mode: 'auto', name: '' }];
   const manualCount = Math.max(0, list.length - 1);
@@ -2520,8 +2534,10 @@ function renderSavedWeatherList(locs, activeIdx) {
   weatherSavedList.innerHTML = '';
 
   const autoItem = list[0];
+  const autoHidden = manualCount >= 1 && currentWeatherHideAuto;
   const autoRow = document.createElement('div');
-  autoRow.className = 'gear-weather-saved-item' + ((activeIdx || 0) === 0 ? ' active' : '');
+  autoRow.className = 'gear-weather-saved-item' + (!autoHidden && (activeIdx || 0) === 0 ? ' active' : '');
+  if (autoHidden) autoRow.style.opacity = '0.55';
   const autoLbl = document.createElement('span');
   const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
   const autoName = autoItem
@@ -2538,12 +2554,30 @@ function renderSavedWeatherList(locs, activeIdx) {
       : '📍 현재 위치 (자동)';
   }
   autoRow.appendChild(autoLbl);
+  if (manualCount >= 1) {
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'gear-weather-del-btn';
+    toggleBtn.style.fontSize = '10px';
+    toggleBtn.textContent = typeof window.t === 'function'
+      ? window.t(autoHidden ? 'weatherAutoShowBtn' : 'weatherAutoHideBtn')
+      : (autoHidden ? '표시' : '숨김');
+    toggleBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (window.api && window.api.setWeatherHideAuto) {
+        const res = await window.api.setWeatherHideAuto(!autoHidden);
+        if (res && res.weather) renderWeatherUI(res.weather);
+        renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex, res && res.weatherHideAuto);
+      }
+    });
+    autoRow.appendChild(toggleBtn);
+  }
   autoRow.addEventListener('click', async (e) => {
     e.stopPropagation();
     if (window.api && window.api.selectWeatherIndex) {
       const res = await window.api.selectWeatherIndex(0);
       if (res && res.weather) renderWeatherUI(res.weather);
-      renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex);
+      renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex, res && res.weatherHideAuto);
     }
   });
   weatherSavedList.appendChild(autoRow);
@@ -2563,7 +2597,7 @@ function renderSavedWeatherList(locs, activeIdx) {
       if (window.api && window.api.removeWeatherLocation) {
         const res = await window.api.removeWeatherLocation(i);
         if (res && res.weather) renderWeatherUI(res.weather);
-        renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex);
+        renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex, res && res.weatherHideAuto);
       }
     });
     row.appendChild(lbl);
@@ -2573,7 +2607,7 @@ function renderSavedWeatherList(locs, activeIdx) {
       if (window.api && window.api.selectWeatherIndex) {
         const res = await window.api.selectWeatherIndex(i);
         if (res && res.weather) renderWeatherUI(res.weather);
-        renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex);
+        renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex, res && res.weatherHideAuto);
       }
     });
     weatherSavedList.appendChild(row);
@@ -2589,14 +2623,14 @@ function renderSavedWeatherList(locs, activeIdx) {
 if (window.api && window.api.onWeatherUpdated) {
   window.api.onWeatherUpdated((payload) => {
     if (payload && payload.weather) renderWeatherUI(payload.weather);
-    if (payload && payload.weatherLocations) renderSavedWeatherList(payload.weatherLocations, payload.activeWeatherIndex);
+    if (payload && payload.weatherLocations) renderSavedWeatherList(payload.weatherLocations, payload.activeWeatherIndex, payload.weatherHideAuto);
   });
 }
 
 if (window.api && window.api.getWeatherState) {
   window.api.getWeatherState().then((st) => {
     if (st && st.weather) renderWeatherUI(st.weather);
-    if (st && st.weatherLocations) renderSavedWeatherList(st.weatherLocations, st.activeWeatherIndex);
+    if (st && st.weatherLocations) renderSavedWeatherList(st.weatherLocations, st.activeWeatherIndex, st.weatherHideAuto);
   }).catch(() => {});
 }
 
