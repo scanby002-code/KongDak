@@ -380,9 +380,19 @@ try {
       const manualLocs = config.weatherLocations
         .slice(1)
         .filter(l => l && l.mode === 'manual' && typeof l.lat === 'number' && typeof l.lon === 'number')
-        .slice(0, 2)
-        .map(l => ({ mode: 'manual', name: String(l.name || '').trim(), lat: l.lat, lon: l.lon }));
+        .slice(0, 3)
+        .map(l => ({
+          mode: 'manual',
+          name: String(l.name || '').trim(),
+          nameKo: String(l.nameKo || l.name || '').trim(),
+          nameEn: String(l.nameEn || l.name || '').trim(),
+          lat: l.lat,
+          lon: l.lon
+        }));
       config.weatherLocations = [{ mode: 'auto', name: '', lat: null, lon: null }, ...manualLocs];
+      if (manualLocs.length >= 3) {
+        config.weatherHideAuto = true;
+      }
     }
     if (typeof config.activeWeatherIndex !== 'number' || !Number.isInteger(config.activeWeatherIndex) || config.activeWeatherIndex < 0) {
       config.activeWeatherIndex = 0;
@@ -676,6 +686,11 @@ async function resolveAutoGeoLocation() {
       source: 'windows',
       fetchedAt: now
     };
+    const manualCountNow = Math.max(0, (config.weatherLocations || []).length - 1);
+    if (config.weatherHideAuto && manualCountNow <= 2) {
+      config.weatherHideAuto = false;
+      saveConfig();
+    }
     saveWeatherCache();
     return cachedAutoGeo;
   }
@@ -2713,6 +2728,9 @@ ipcMain.handle('get-weather-state', () => {
 
 ipcMain.handle('set-weather-hide-auto', async (event, hide) => {
   const manualCount = Math.max(0, (config.weatherLocations || []).length - 1);
+  if (!hide && manualCount >= 3) {
+    return { ok: false, limitReached: true, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: true, weather: cachedWeather };
+  }
   config.weatherHideAuto = (manualCount >= 1) ? !!hide : false;
   if (config.weatherHideAuto && config.activeWeatherIndex === 0) {
     config.activeWeatherIndex = 1;
@@ -2729,7 +2747,8 @@ ipcMain.handle('add-weather-location', async (event, loc) => {
     return { ok: false, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weather: cachedWeather };
   }
   const manualLocs = (config.weatherLocations || []).slice(1);
-  if (manualLocs.length >= 2) {
+  const maxManual = config.weatherHideAuto ? 3 : 2;
+  if (manualLocs.length >= maxManual) {
     return { ok: false, limitReached: true, weatherLocations: config.weatherLocations, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weather: cachedWeather };
   }
   const newLoc = {
@@ -2792,6 +2811,9 @@ ipcMain.handle('select-weather-index', async (event, index) => {
     return { ok: false, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weather: cachedWeather };
   }
   if (idx === 0 && config.weatherHideAuto) {
+    if (locs.length - 1 >= 3) {
+      return { ok: false, limitReached: true, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: true, weather: cachedWeather };
+    }
     config.weatherHideAuto = false;
   }
   config.activeWeatherIndex = idx;

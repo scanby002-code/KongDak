@@ -2529,12 +2529,14 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto) {
   if (!weatherSavedList) return;
   const list = Array.isArray(locs) && locs.length > 0 ? locs : [{ mode: 'auto', name: '' }];
   const manualCount = Math.max(0, list.length - 1);
-  if (btnWeatherSearch) btnWeatherSearch.disabled = manualCount >= 2;
-  if (weatherLocInput) weatherLocInput.disabled = manualCount >= 2;
+  const autoHidden = manualCount >= 1 && (currentWeatherHideAuto || manualCount >= 3);
+  const maxManual = autoHidden ? 3 : 2;
+  const visibleCount = autoHidden ? manualCount : (1 + manualCount);
+  if (btnWeatherSearch) btnWeatherSearch.disabled = manualCount >= maxManual;
+  if (weatherLocInput) weatherLocInput.disabled = manualCount >= maxManual;
   weatherSavedList.innerHTML = '';
 
   const autoItem = list[0];
-  const autoHidden = manualCount >= 1 && currentWeatherHideAuto;
   const autoRow = document.createElement('div');
   autoRow.className = 'gear-weather-saved-item' + (!autoHidden && (activeIdx || 0) === 0 ? ' active' : '');
   if (autoHidden) autoRow.style.opacity = '0.55';
@@ -2559,6 +2561,7 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto) {
     toggleBtn.type = 'button';
     toggleBtn.className = 'gear-weather-del-btn';
     toggleBtn.style.fontSize = '10px';
+    toggleBtn.disabled = autoHidden && manualCount >= 3;
     toggleBtn.textContent = typeof window.t === 'function'
       ? window.t(autoHidden ? 'weatherAutoShowBtn' : 'weatherAutoHideBtn')
       : (autoHidden ? '표시' : '숨김');
@@ -2612,10 +2615,10 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto) {
     });
     weatherSavedList.appendChild(row);
   }
-  if (manualCount >= 2) {
+  if (visibleCount >= 3) {
     const hint = document.createElement('div');
     hint.className = 'gear-weather-limit';
-    hint.textContent = typeof window.t === 'function' ? window.t('gearWeatherLimitHint') : '추가 지역 최대 2곳 등록됨';
+    hint.textContent = typeof window.t === 'function' ? window.t('gearWeatherLimitHint') : '최대 3곳 등록됨 (3/3)';
     weatherSavedList.appendChild(hint);
   }
 }
