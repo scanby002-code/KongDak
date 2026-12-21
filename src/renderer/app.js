@@ -2538,9 +2538,11 @@ function renderWeatherUI(w) {
 }
 
 let currentWeatherHideAuto = false;
+let currentWeatherAutoUnhideNotice = false;
 let weatherAddDisabled = false;
-function renderSavedWeatherList(locs, activeIdx, hideAuto) {
+function renderSavedWeatherList(locs, activeIdx, hideAuto, autoUnhideNotice) {
   if (typeof hideAuto === 'boolean') currentWeatherHideAuto = hideAuto;
+  if (typeof autoUnhideNotice === 'boolean') currentWeatherAutoUnhideNotice = autoUnhideNotice;
   if (!weatherSavedList) return;
   const list = Array.isArray(locs) && locs.length > 0 ? locs : [{ mode: 'auto', name: '' }];
   const manualCount = Math.max(0, list.length - 1);
@@ -2596,7 +2598,7 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto) {
       if (window.api && window.api.clearWeatherHomeOverride) {
         const res = await window.api.clearWeatherHomeOverride();
         if (res && res.weather) renderWeatherUI(res.weather);
-        renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex, res && res.weatherHideAuto);
+        renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex, res && res.weatherHideAuto, res && res.weatherAutoUnhideNotice);
       }
     });
     autoRow.appendChild(clearBtn);
@@ -2614,7 +2616,7 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto) {
       if (window.api && window.api.setWeatherHideAuto) {
         const res = await window.api.setWeatherHideAuto(!autoHidden);
         if (res && res.weather) renderWeatherUI(res.weather);
-        renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex, res && res.weatherHideAuto);
+        renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex, res && res.weatherHideAuto, res && res.weatherAutoUnhideNotice);
       }
     });
     autoRow.appendChild(toggleBtn);
@@ -2628,6 +2630,31 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto) {
     }
   });
   weatherSavedList.appendChild(autoRow);
+
+  // S1: 1-time notice when legacy/IP-hidden auto location was restored by Windows Location
+  if (!isHomeOverride && !autoHidden && currentWeatherAutoUnhideNotice) {
+    const noticeEl = document.createElement('div');
+    noticeEl.className = 'gear-weather-hint gear-weather-item-row';
+    const noticeText = document.createElement('span');
+    noticeText.textContent = typeof window.t === 'function'
+      ? window.t('weatherAutoUnhideNotice')
+      : 'Windows 위치로 현재 위치를 다시 찾아 표시했습니다. 원하지 않으면 숨김을 누르세요.';
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.className = 'gear-weather-del-btn';
+    dismissBtn.textContent = '×';
+    dismissBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      currentWeatherAutoUnhideNotice = false;
+      if (window.api && window.api.dismissWeatherUnhideNotice) {
+        await window.api.dismissWeatherUnhideNotice();
+      }
+      noticeEl.remove();
+    });
+    noticeEl.appendChild(noticeText);
+    noticeEl.appendChild(dismissBtn);
+    weatherSavedList.appendChild(noticeEl);
+  }
 
   // F7: Situational 1-line guidance when IP fallback or accuracy > 10km (hidden when home override is active)
   const needsAccuracyHint = !isHomeOverride && !autoHidden && (isIpSrc || (typeof autoItem.accMeters === 'number' && autoItem.accMeters > 10000));
@@ -2705,14 +2732,14 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto) {
 if (window.api && window.api.onWeatherUpdated) {
   window.api.onWeatherUpdated((payload) => {
     if (payload && payload.weather) renderWeatherUI(payload.weather);
-    if (payload && payload.weatherLocations) renderSavedWeatherList(payload.weatherLocations, payload.activeWeatherIndex, payload.weatherHideAuto);
+    if (payload && payload.weatherLocations) renderSavedWeatherList(payload.weatherLocations, payload.activeWeatherIndex, payload.weatherHideAuto, payload.weatherAutoUnhideNotice);
   });
 }
 
 if (window.api && window.api.getWeatherState) {
   window.api.getWeatherState().then((st) => {
     if (st && st.weather) renderWeatherUI(st.weather);
-    if (st && st.weatherLocations) renderSavedWeatherList(st.weatherLocations, st.activeWeatherIndex, st.weatherHideAuto);
+    if (st && st.weatherLocations) renderSavedWeatherList(st.weatherLocations, st.activeWeatherIndex, st.weatherHideAuto, st.weatherAutoUnhideNotice);
   }).catch(() => {});
 }
 

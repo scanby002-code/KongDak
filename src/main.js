@@ -299,8 +299,10 @@ let config = {
   weatherLocations: [{ mode: 'auto', name: '', lat: null, lon: null }],
   activeWeatherIndex: 0,
   weatherHideAuto: false,
+  weatherHideAutoSource: '', // '' | 'ip' | 'windows' | 'legacy' | 'limit'
   weatherHomeOverride: null
 };
+let weatherAutoUnhideNotice = false;
 
 // Load config
 try {
@@ -393,6 +395,7 @@ try {
       config.weatherLocations = [{ mode: 'auto', name: '', lat: null, lon: null }, ...manualLocs];
       if (manualLocs.length >= 3) {
         config.weatherHideAuto = true;
+        config.weatherHideAutoSource = 'limit';
       }
     }
     if (typeof config.activeWeatherIndex !== 'number' || !Number.isInteger(config.activeWeatherIndex) || config.activeWeatherIndex < 0) {
@@ -406,6 +409,18 @@ try {
     }
     if (config.weatherLocations.length <= 1) {
       config.weatherHideAuto = false;
+      config.weatherHideAutoSource = '';
+    } else if (config.weatherHideAuto) {
+      const manualCntLoad = config.weatherLocations.length - 1;
+      if (manualCntLoad >= 3) {
+        config.weatherHideAutoSource = 'limit';
+      } else if (!['ip', 'windows', 'legacy', 'limit'].includes(data.weatherHideAutoSource)) {
+        config.weatherHideAutoSource = 'legacy';
+      } else {
+        config.weatherHideAutoSource = data.weatherHideAutoSource;
+      }
+    } else {
+      config.weatherHideAutoSource = '';
     }
     if (!config.weatherHomeOverride || typeof config.weatherHomeOverride !== 'object' ||
         typeof config.weatherHomeOverride.lat !== 'number' || typeof config.weatherHomeOverride.lon !== 'number') {
@@ -421,6 +436,7 @@ try {
       };
       if (config.weatherLocations.slice(1).length <= 2) {
         config.weatherHideAuto = false;
+        config.weatherHideAutoSource = '';
       }
     }
     // M4 Section 2: Always start in native taskbar strip mode regardless of any legacy saved value
@@ -459,6 +475,10 @@ function saveConfig() {
 
 function getAutoStartExecutablePath() {
   if (app.isPackaged) {
+    const portableFile = (process.env.PORTABLE_EXECUTABLE_FILE || '').trim();
+    if (portableFile) {
+      return portableFile;
+    }
     return process.execPath;
   }
   const kongdakExe = path.join(__dirname, '..', 'KongDak.exe');
@@ -470,6 +490,68 @@ function getAutoStartExecutablePath() {
   const rootExe = path.join(__dirname, '..', 'wStat.exe');
   if (fs.existsSync(rootExe)) return rootExe;
   return process.execPath;
+}
+
+function parseRunKeyExePath(rawVal) {
+  const s = String(rawVal || '').trim();
+  if (!s) return '';
+  if (s.startsWith('"')) {
+    const endQuote = s.indexOf('"', 1);
+    return endQuote > 1 ? s.slice(1, endQuote).trim() : s.slice(1).trim();
+  }
+  const exeIdx = s.toLowerCase().indexOf('.exe');
+  if (exeIdx !== -1) {
+    return s.slice(0, exeIdx + 4).trim();
+  }
+  return s.split(/\s+/)[0].trim();
+}
+
+function isPathUnderTemp(filePath) {
+  if (!filePath) return false;
+  const norm = path.normalize(String(filePath)).toLowerCase();
+  const osTmp = path.normalize(os.tmpdir()).toLowerCase();
+  const envTmp = (process.env.TEMP || '').trim();
+  const envTmpNorm = envTmp ? path.normalize(envTmp).toLowerCase() : '';
+  if (osTmp && norm.startsWith(osTmp)) return true;
+  if (envTmpNorm && norm.startsWith(envTmpNorm)) return true;
+  return norm.includes('\\appdata\\local\\temp\\');
+}
+
+function checkAndRepairAutoStartRunValue(rawVal) {
+  const trimmed = String(rawVal || '').trim();
+  const targetExe = getAutoStartExecutablePath();
+  if (!trimmed) {
+    try {
+      const settings = app.getLoginItemSettings({
+        path: targetExe,
+        args: app.isPackaged ? [] : [path.join(__dirname, '..')]
+      });
+      if (typeof settings.openAtLogin === 'boolean' && config.autoStart !== settings.openAtLogin) {
+        config.autoStart = settings.openAtLogin;
+        saveConfig();
+        if (tray && typeof updateContextMenu === 'function') updateContextMenu();
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('auto-start-changed', config.autoStart);
+      }
+    } catch (_) {}
+    return;
+  }
+
+  const regExe = parseRunKeyExePath(trimmed);
+  const exists = Boolean(regExe) && fs.existsSync(regExe);
+  const inTemp = isPathUnderTemp(regExe);
+  const isPortable = app.isPackaged && Boolean((process.env.PORTABLE_EXECUTABLE_FILE || '').trim());
+  const portableMoved = isPortable && regExe.toLowerCase() !== path.normalize(targetExe).toLowerCase();
+
+  if (!exists || inTemp || portableMoved) {
+    const reason = !exists ? 'missing' : (inTemp ? 'temp' : 'moved');
+    logDebug(`AUTOSTART_REPAIRED:reason=${reason}|to=${targetExe}`);
+    setAutoStart(true);
+  } else if (!config.autoStart) {
+    config.autoStart = true;
+    saveConfig();
+    if (tray && typeof updateContextMenu === 'function') updateContextMenu();
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('auto-start-changed', true);
+  }
 }
 
 function setAutoStart(enable) {
@@ -506,9 +588,17 @@ function setAutoStart(enable) {
 function syncAutoStartState() {
   if (process.platform === 'win32') {
     try {
-      const settings = app.getLoginItemSettings();
+      const targetExe = getAutoStartExecutablePath();
+      const settings = app.getLoginItemSettings({
+        path: targetExe,
+        args: app.isPackaged ? [] : [path.join(__dirname, '..')]
+      });
       if (typeof settings.openAtLogin === 'boolean') {
-        config.autoStart = settings.openAtLogin;
+        if (settings.openAtLogin) {
+          config.autoStart = true;
+        } else if (!app.isPackaged || !process.env.PORTABLE_EXECUTABLE_FILE) {
+          config.autoStart = false;
+        }
       }
       saveConfig();
       if (tray && typeof updateContextMenu === 'function') {
@@ -917,10 +1007,15 @@ async function resolveAutoGeoLocation({ forceRetryWindows = false, allowIpFallba
     }
     cachedAutoGeo = nextGeo;
     const manualCountNow = Math.max(0, (config.weatherLocations || []).length - 1);
-    if (config.weatherHideAuto && manualCountNow <= 2) {
+    const hideSrc = config.weatherHideAutoSource || '';
+    if (config.weatherHideAuto && manualCountNow <= 2 && (hideSrc === 'ip' || hideSrc === 'legacy' || hideSrc === 'limit')) {
       config.weatherHideAuto = false;
+      config.weatherHideAutoSource = '';
+      if (hideSrc === 'ip' || hideSrc === 'legacy') {
+        weatherAutoUnhideNotice = true;
+      }
       saveConfig();
-      logDebug(`AUTO_GEO_UNHIDE:manual=${manualCountNow}`);
+      logDebug(`AUTO_GEO_UNHIDE:manual=${manualCountNow}|prevSrc=${hideSrc}`);
     }
     saveWeatherCache();
     logDebug(`AUTO_GEO:source=windows|bucket=${winBucket}|acc=${cachedAutoGeo.accMeters}`);
@@ -1074,6 +1169,8 @@ function pushWeatherToUI() {
         weatherLocations: buildWeatherLocationsForUI(),
         activeWeatherIndex: config.activeWeatherIndex,
         weatherHideAuto: !!config.weatherHideAuto,
+        weatherHideAutoSource: config.weatherHideAutoSource || '',
+        weatherAutoUnhideNotice: !!weatherAutoUnhideNotice,
         weatherHomeOverride: config.weatherHomeOverride || null
       });
     } catch (_) {}
@@ -1859,6 +1956,7 @@ function startFullscreenWatcher() {
     if (!runKeyCleanedAtStartup && process.platform === 'win32') {
       runKeyCleanedAtStartup = true;
       sendWatcherCommand(`RUNKEY_CLEAN:${config.autoStart ? 'on' : 'off'}`);
+      sendWatcherCommand('RUNKEY_CHECK:com.pulsedock.app');
     }
     sendDockHwnd();
     if (config.taskbarStrip) {
@@ -2137,6 +2235,16 @@ function startFullscreenWatcher() {
           }
           const resolvers = pendingWinGeoResolvers.splice(0);
           resolvers.forEach((fn) => { try { fn(geoRes); } catch (_) {} });
+        } else if (line.startsWith('RUNKEY_VAL:')) {
+          const rkBody = line.substring('RUNKEY_VAL:'.length);
+          const sepIdx = rkBody.indexOf('|');
+          if (sepIdx > 0) {
+            const rkName = rkBody.substring(0, sepIdx).trim();
+            const rkVal = rkBody.substring(sepIdx + 1).trim();
+            if (rkName.toLowerCase() === 'com.pulsedock.app') {
+              checkAndRepairAutoStartRunValue(rkVal);
+            }
+          }
         } else if (line.startsWith('NPP_MB:')) {
           const v = parseInt(line.substring(7).trim(), 10);
           if (!isNaN(v) && v >= 0) {
@@ -3150,8 +3258,16 @@ ipcMain.handle('get-weather-state', () => {
     weatherLocations: buildWeatherLocationsForUI(),
     activeWeatherIndex: config.activeWeatherIndex,
     weatherHideAuto: !!config.weatherHideAuto,
+    weatherHideAutoSource: config.weatherHideAutoSource || '',
+    weatherAutoUnhideNotice: !!weatherAutoUnhideNotice,
     weatherHomeOverride: config.weatherHomeOverride || null
   };
+});
+
+ipcMain.handle('dismiss-weather-unhide-notice', () => {
+  weatherAutoUnhideNotice = false;
+  pushWeatherToUI();
+  return { ok: true, weatherAutoUnhideNotice: false };
 });
 
 ipcMain.handle('set-weather-home-override', async (event, payload) => {
@@ -3184,13 +3300,15 @@ ipcMain.handle('set-weather-home-override', async (event, payload) => {
     country_code: String(loc.country_code || '').trim().toUpperCase()
   };
   config.weatherHideAuto = false;
+  config.weatherHideAutoSource = '';
+  weatherAutoUnhideNotice = false;
   config.activeWeatherIndex = 0;
   cachedWeatherList[0] = null;
   saveConfig();
   saveWeatherCache();
   applyActiveWeatherFromCache();
   await fetchWeather({ reason: 'home_override' });
-  return { ok: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: false, weatherHomeOverride: config.weatherHomeOverride, weather: cachedWeather };
+  return { ok: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: false, weatherHideAutoSource: '', weatherAutoUnhideNotice: false, weatherHomeOverride: config.weatherHomeOverride, weather: cachedWeather };
 });
 
 ipcMain.handle('clear-weather-home-override', async () => {
@@ -3215,9 +3333,11 @@ ipcMain.handle('clear-weather-home-override', async () => {
       ];
       if (config.weatherLocations.length - 1 >= 3) {
         config.weatherHideAuto = true;
+        config.weatherHideAutoSource = 'limit';
         config.activeWeatherIndex = 1;
       } else {
         config.weatherHideAuto = false;
+        config.weatherHideAutoSource = '';
         config.activeWeatherIndex = 0;
       }
     } else {
@@ -3231,18 +3351,26 @@ ipcMain.handle('clear-weather-home-override', async () => {
   saveWeatherCache();
   applyActiveWeatherFromCache();
   await fetchWeather({ reason: 'clear_home' });
-  return { ok: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHomeOverride: null, weather: cachedWeather };
+  return { ok: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHideAutoSource: config.weatherHideAutoSource || '', weatherAutoUnhideNotice: !!weatherAutoUnhideNotice, weatherHomeOverride: null, weather: cachedWeather };
 });
 
 ipcMain.handle('set-weather-hide-auto', async (event, hide) => {
   if (config.weatherHomeOverride) {
-    return { ok: false, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: false, weatherHomeOverride: config.weatherHomeOverride, weather: cachedWeather };
+    return { ok: false, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: false, weatherHideAutoSource: '', weatherAutoUnhideNotice: !!weatherAutoUnhideNotice, weatherHomeOverride: config.weatherHomeOverride, weather: cachedWeather };
   }
   const manualCount = Math.max(0, (config.weatherLocations || []).length - 1);
   if (!hide && manualCount >= 3) {
-    return { ok: false, limitReached: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: true, weatherHomeOverride: null, weather: cachedWeather };
+    return { ok: false, limitReached: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: true, weatherHideAutoSource: config.weatherHideAutoSource || 'limit', weatherAutoUnhideNotice: !!weatherAutoUnhideNotice, weatherHomeOverride: null, weather: cachedWeather };
   }
-  config.weatherHideAuto = (manualCount >= 1) ? !!hide : false;
+  const nextHide = (manualCount >= 1) ? !!hide : false;
+  config.weatherHideAuto = nextHide;
+  if (nextHide) {
+    config.weatherHideAutoSource = (cachedAutoGeo && cachedAutoGeo.source === 'windows') ? 'windows' : 'ip';
+    weatherAutoUnhideNotice = false;
+  } else {
+    config.weatherHideAutoSource = '';
+    weatherAutoUnhideNotice = false;
+  }
   if (config.weatherHideAuto && config.activeWeatherIndex === 0) {
     config.activeWeatherIndex = 1;
   } else if (!config.weatherHideAuto && config.activeWeatherIndex < 0) {
@@ -3250,7 +3378,7 @@ ipcMain.handle('set-weather-hide-auto', async (event, hide) => {
   }
   saveConfig();
   applyActiveWeatherFromCache();
-  return { ok: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHomeOverride: null, weather: cachedWeather };
+  return { ok: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHideAutoSource: config.weatherHideAutoSource || '', weatherAutoUnhideNotice: !!weatherAutoUnhideNotice, weatherHomeOverride: null, weather: cachedWeather };
 });
 
 ipcMain.handle('add-weather-location', async (event, loc) => {
@@ -3288,9 +3416,16 @@ ipcMain.handle('remove-weather-location', async (event, index) => {
   if (cachedWeatherList.length > idx) cachedWeatherList.splice(idx, 1);
   if (config.weatherLocations.length <= 1) {
     config.weatherHideAuto = false;
+    config.weatherHideAutoSource = '';
     config.activeWeatherIndex = 0;
-  } else if (config.activeWeatherIndex >= config.weatherLocations.length) {
-    config.activeWeatherIndex = Math.max((!config.weatherHomeOverride && config.weatherHideAuto) ? 1 : 0, config.weatherLocations.length - 1);
+  } else {
+    if (config.weatherHideAuto && config.weatherHideAutoSource === 'limit' && config.weatherLocations.length - 1 <= 2) {
+      config.weatherHideAuto = false;
+      config.weatherHideAutoSource = '';
+    }
+    if (config.activeWeatherIndex >= config.weatherLocations.length) {
+      config.activeWeatherIndex = Math.max((!config.weatherHomeOverride && config.weatherHideAuto) ? 1 : 0, config.weatherLocations.length - 1);
+    }
   }
   saveConfig();
   saveWeatherCache();
@@ -3324,9 +3459,11 @@ ipcMain.handle('select-weather-index', async (event, index) => {
   }
   if (idx === 0 && !config.weatherHomeOverride && config.weatherHideAuto) {
     if (locs.length - 1 >= 3) {
-      return { ok: false, limitReached: true, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: true, weatherHomeOverride: null, weather: cachedWeather };
+      return { ok: false, limitReached: true, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: true, weatherHideAutoSource: config.weatherHideAutoSource || 'limit', weatherAutoUnhideNotice: !!weatherAutoUnhideNotice, weatherHomeOverride: null, weather: cachedWeather };
     }
     config.weatherHideAuto = false;
+    config.weatherHideAutoSource = '';
+    weatherAutoUnhideNotice = false;
   }
   config.activeWeatherIndex = idx;
   saveConfig();
@@ -3334,7 +3471,7 @@ ipcMain.handle('select-weather-index', async (event, index) => {
   if (!cachedWeatherList[idx]) {
     fetchWeather({ reason: 'select' });
   }
-  return { ok: true, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
+  return { ok: true, weatherLocations: locs, activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHideAutoSource: config.weatherHideAutoSource || '', weatherAutoUnhideNotice: !!weatherAutoUnhideNotice, weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
 });
 
 ipcMain.handle('set-weather-location', async (event, loc) => {

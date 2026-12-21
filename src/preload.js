@@ -67,6 +67,7 @@ contextBridge.exposeInMainWorld('api', {
   rotateWeatherLocation: () => ipcRenderer.invoke('rotate-weather-location'),
   selectWeatherIndex: (index) => ipcRenderer.invoke('select-weather-index', index),
   setWeatherHideAuto: (hide) => ipcRenderer.invoke('set-weather-hide-auto', !!hide),
+  dismissWeatherUnhideNotice: () => ipcRenderer.invoke('dismiss-weather-unhide-notice'),
   setWeatherHomeOverride: (payload) => ipcRenderer.invoke('set-weather-home-override', payload),
   clearWeatherHomeOverride: () => ipcRenderer.invoke('clear-weather-home-override'),
   onWeatherUpdated: (callback) => {

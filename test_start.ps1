@@ -1,7 +1,7 @@
 $psi = New-Object System.Diagnostics.ProcessStartInfo
-$psi.FileName = "F:\dev\wstatus\node_modules\electron\dist\electron.exe"
+$psi.FileName = Join-Path $PSScriptRoot "node_modules\electron\dist\electron.exe"
 $psi.Arguments = "."
-$psi.WorkingDirectory = "F:\dev\wstatus"
+$psi.WorkingDirectory = $PSScriptRoot
 $psi.UseShellExecute = $true
 $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
 

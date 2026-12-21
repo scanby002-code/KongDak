@@ -7343,6 +7343,24 @@ class FullscreenWatcher
                         string mode = line.Substring("RUNKEY_CLEAN:".Length).Trim();
                         CleanRunRegistryKeys(string.Equals(mode, "on", StringComparison.OrdinalIgnoreCase));
                     }
+                    else if (line.StartsWith("RUNKEY_CHECK:"))
+                    {
+                        string valName = line.Substring("RUNKEY_CHECK:".Length).Trim();
+                        string regVal = "";
+                        try
+                        {
+                            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false))
+                            {
+                                if (key != null && !string.IsNullOrEmpty(valName))
+                                {
+                                    object raw = key.GetValue(valName, null);
+                                    if (raw != null) regVal = raw.ToString();
+                                }
+                            }
+                        }
+                        catch { }
+                        WriteStdoutLine("RUNKEY_VAL:" + valName + "|" + regVal);
+                    }
                     else if (line == "TABS_SCAN")
                     {
                         tabsScanRequested = true;

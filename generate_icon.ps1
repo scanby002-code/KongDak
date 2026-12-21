@@ -294,7 +294,7 @@ public static class SourceIconConverter
 }
 "@ -ReferencedAssemblies System.Drawing
 
-$root = "F:\dev\wstatus"
+$root = $PSScriptRoot
 $sizes = @(16, 24, 32, 48, 64, 256)
 
 $lightMaster = [SourceIconConverter]::CleanAndCropSource("$root\build\icon-source-light.png", $false)
