@@ -1399,6 +1399,61 @@ class FullscreenWatcher
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     delegate int ADL2_Overdrive5_FanSpeed_Get_Delegate(IntPtr context, int adapterIndex, int thermalControllerIndex, ref ADLFanSpeedValue lpFanSpeedValue);
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+    struct ADLAdapterInfo
+    {
+        public int iSize;
+        public int iAdapterIndex;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string strUDID;
+        public int iBusNumber;
+        public int iDeviceNumber;
+        public int iFunctionNumber;
+        public int iVendorID;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string strAdapterName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string strDisplayName;
+        public int iPresent;
+        public int iExist;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string strDriverPath;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string strDriverPathExt;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string strPNPString;
+        public int iOSDisplayIndex;
+    }
+
+    static readonly int ADL_ADAPTER_INFO_SIZE = Marshal.SizeOf(typeof(ADLAdapterInfo));
+    static readonly int ADL_OFFSET_ADAPTER_INDEX = Marshal.OffsetOf(typeof(ADLAdapterInfo), "iAdapterIndex").ToInt32();
+    static readonly int ADL_OFFSET_VENDOR_ID = Marshal.OffsetOf(typeof(ADLAdapterInfo), "iVendorID").ToInt32();
+    delegate bool AdlActiveCheckDelegate(int adapterIndex);
+
+    static int SelectAmdAdapterFromBuffer(IntPtr buf, int numAdapters, AdlActiveCheckDelegate isActiveFn)
+    {
+        if (buf == IntPtr.Zero || numAdapters <= 0) return -1;
+        if (ADL_ADAPTER_INFO_SIZE != 1572 || ADL_OFFSET_ADAPTER_INDEX != 4 || ADL_OFFSET_VENDOR_ID != 276)
+        {
+            WriteStdoutLine(string.Format("ADL_INIT:stage=layout_assert|code=-1|size={0}|offIdx={1}|offVid={2}",
+                ADL_ADAPTER_INFO_SIZE, ADL_OFFSET_ADAPTER_INDEX, ADL_OFFSET_VENDOR_ID));
+            return -1;
+        }
+        int stride = ADL_ADAPTER_INFO_SIZE;
+        int offIdx = ADL_OFFSET_ADAPTER_INDEX;
+        int offVid = ADL_OFFSET_VENDOR_ID;
+        for (int i = 0; i < numAdapters; i++)
+        {
+            IntPtr itemPtr = new IntPtr(buf.ToInt64() + (long)i * stride);
+            int idx = Marshal.ReadInt32(itemPtr, offIdx);
+            int vendorId = Marshal.ReadInt32(itemPtr, offVid);
+            if (vendorId != 1002 && vendorId != 0x1002) continue;
+            if (isActiveFn != null && !isActiveFn(idx)) continue;
+            return idx;
+        }
+        return -1;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     struct ADLTemperature
     {
@@ -1752,7 +1807,18 @@ class FullscreenWatcher
         {
             adlModule = LoadLibraryExW("atiadlxx.dll", IntPtr.Zero, LOAD_LIBRARY_SEARCH_SYSTEM32);
             if (adlModule == IntPtr.Zero) adlModule = LoadLibrary("atiadlxx.dll");
-            if (adlModule == IntPtr.Zero) return;
+            if (adlModule == IntPtr.Zero)
+            {
+                WriteStdoutLine("ADL_INIT:stage=load_dll|code=" + Marshal.GetLastWin32Error());
+                return;
+            }
+
+            if (ADL_ADAPTER_INFO_SIZE != 1572 || ADL_OFFSET_ADAPTER_INDEX != 4 || ADL_OFFSET_VENDOR_ID != 276)
+            {
+                WriteStdoutLine(string.Format("ADL_INIT:stage=layout_assert|code=-1|size={0}|offIdx={1}|offVid={2}",
+                    ADL_ADAPTER_INFO_SIZE, ADL_OFFSET_ADAPTER_INDEX, ADL_OFFSET_VENDOR_ID));
+                return;
+            }
 
             IntPtr pCreate = GetProcAddress(adlModule, "ADL2_Main_Control_Create");
             IntPtr pNumAdapters = GetProcAddress(adlModule, "ADL2_Adapter_NumberOfAdapters_Get");
@@ -1765,6 +1831,7 @@ class FullscreenWatcher
 
             if (pCreate == IntPtr.Zero || pNumAdapters == IntPtr.Zero || pAdapterInfo == IntPtr.Zero || (pOdNTemp == IntPtr.Zero && pOd5Temp == IntPtr.Zero))
             {
+                WriteStdoutLine("ADL_INIT:stage=adl2_getproc|code=0");
                 // ADL1 fallback (ADL_Main_Control_Create without context)
                 IntPtr p1Create = GetProcAddress(adlModule, "ADL_Main_Control_Create");
                 IntPtr p1Num = GetProcAddress(adlModule, "ADL_Adapter_NumberOfAdapters_Get");
@@ -1772,92 +1839,116 @@ class FullscreenWatcher
                 IntPtr p1Act = GetProcAddress(adlModule, "ADL_Adapter_Active_Get");
                 IntPtr p1Temp = GetProcAddress(adlModule, "ADL_Overdrive5_Temperature_Get");
                 IntPtr p1Fan = GetProcAddress(adlModule, "ADL_Overdrive5_FanSpeed_Get");
-                if (p1Create != IntPtr.Zero && p1Num != IntPtr.Zero && p1Info != IntPtr.Zero && p1Temp != IntPtr.Zero)
+                if (p1Create == IntPtr.Zero || p1Num == IntPtr.Zero || p1Info == IntPtr.Zero || p1Temp == IntPtr.Zero)
                 {
-                    var c1 = (ADL_Main_Control_Create_Delegate)Marshal.GetDelegateForFunctionPointer(p1Create, typeof(ADL_Main_Control_Create_Delegate));
-                    if (c1(adlMallocCallback, 1) == 0)
-                    {
-                        var n1 = (ADL_Adapter_NumberOfAdapters_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Num, typeof(ADL_Adapter_NumberOfAdapters_Get_Delegate));
-                        int nAd = 0;
-                        if (n1(out nAd) == 0 && nAd > 0)
-                        {
-                            const int aSize = 1564;
-                            IntPtr b1 = Marshal.AllocHGlobal(aSize * nAd);
-                            try
-                            {
-                                var i1 = (ADL_Adapter_AdapterInfo_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Info, typeof(ADL_Adapter_AdapterInfo_Get_Delegate));
-                                if (i1(b1, aSize * nAd) == 0)
-                                {
-                                    ADL_Adapter_Active_Get_Delegate a1 = p1Act != IntPtr.Zero
-                                        ? (ADL_Adapter_Active_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Act, typeof(ADL_Adapter_Active_Get_Delegate))
-                                        : null;
-                                    for (int i = 0; i < nAd; i++)
-                                    {
-                                        IntPtr itemPtr = new IntPtr(b1.ToInt64() + (long)i * aSize);
-                                        int idx = Marshal.ReadInt32(itemPtr, 4);
-                                        int vendorId = Marshal.ReadInt32(itemPtr, 276);
-                                        if (vendorId != 1002 && vendorId != 0x1002) continue;
-                                        if (a1 != null) { int st = 0; if (a1(idx, out st) != 0 || st == 0) continue; }
-                                        adlAdapterIndex = idx;
-                                        break;
-                                    }
-                                }
-                            }
-                            finally { Marshal.FreeHGlobal(b1); }
-                            if (adlAdapterIndex >= 0)
-                            {
-                                adl1Od5TempGet = (ADL_Overdrive5_Temperature_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Temp, typeof(ADL_Overdrive5_Temperature_Get_Delegate));
-                                if (p1Fan != IntPtr.Zero)
-                                    adl1Od5FanGet = (ADL_Overdrive5_FanSpeed_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Fan, typeof(ADL_Overdrive5_FanSpeed_Get_Delegate));
-                                adlIsV1 = true;
-                                adlLoaded = true;
-                            }
-                        }
-                    }
+                    WriteStdoutLine("ADL_INIT:stage=adl1_getproc|code=0");
+                    return;
                 }
+
+                var c1 = (ADL_Main_Control_Create_Delegate)Marshal.GetDelegateForFunctionPointer(p1Create, typeof(ADL_Main_Control_Create_Delegate));
+                int rcCreate1 = c1(adlMallocCallback, 1);
+                if (rcCreate1 != 0)
+                {
+                    WriteStdoutLine("ADL_INIT:stage=adl1_create|code=" + rcCreate1);
+                    return;
+                }
+
+                var n1 = (ADL_Adapter_NumberOfAdapters_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Num, typeof(ADL_Adapter_NumberOfAdapters_Get_Delegate));
+                int nAd = 0;
+                int rcNum1 = n1(out nAd);
+                if (rcNum1 != 0 || nAd <= 0)
+                {
+                    WriteStdoutLine("ADL_INIT:stage=adl1_num_adapters|code=" + rcNum1 + "|n=" + nAd);
+                    return;
+                }
+
+                int aSize = ADL_ADAPTER_INFO_SIZE;
+                int totalBytes1 = aSize * nAd;
+                IntPtr b1 = Marshal.AllocHGlobal(totalBytes1);
+                try
+                {
+                    var i1 = (ADL_Adapter_AdapterInfo_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Info, typeof(ADL_Adapter_AdapterInfo_Get_Delegate));
+                    int rcInfo1 = i1(b1, totalBytes1);
+                    if (rcInfo1 != 0)
+                    {
+                        WriteStdoutLine("ADL_INIT:stage=adl1_adapter_info|code=" + rcInfo1 + "|size=" + totalBytes1);
+                        return;
+                    }
+                    ADL_Adapter_Active_Get_Delegate a1 = p1Act != IntPtr.Zero
+                        ? (ADL_Adapter_Active_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Act, typeof(ADL_Adapter_Active_Get_Delegate))
+                        : null;
+                    adlAdapterIndex = SelectAmdAdapterFromBuffer(b1, nAd, a1 == null ? (AdlActiveCheckDelegate)null : delegate(int idx)
+                    {
+                        int st = 0;
+                        return a1(idx, out st) == 0 && st != 0;
+                    });
+                }
+                finally { Marshal.FreeHGlobal(b1); }
+
+                if (adlAdapterIndex < 0)
+                {
+                    WriteStdoutLine("ADL_INIT:stage=adl1_select_adapter|code=-1|n=" + nAd);
+                    return;
+                }
+                adl1Od5TempGet = (ADL_Overdrive5_Temperature_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Temp, typeof(ADL_Overdrive5_Temperature_Get_Delegate));
+                if (p1Fan != IntPtr.Zero)
+                    adl1Od5FanGet = (ADL_Overdrive5_FanSpeed_Get_Delegate)Marshal.GetDelegateForFunctionPointer(p1Fan, typeof(ADL_Overdrive5_FanSpeed_Get_Delegate));
+                adlIsV1 = true;
+                adlLoaded = true;
+                WriteStdoutLine("ADL_INIT:stage=adl1_ok|code=0|idx=" + adlAdapterIndex + "|size=" + aSize);
                 return;
             }
 
             var createFn = (ADL2_Main_Control_Create_Delegate)Marshal.GetDelegateForFunctionPointer(pCreate, typeof(ADL2_Main_Control_Create_Delegate));
-            if (createFn(adlMallocCallback, 1, out adlContext) != 0 || adlContext == IntPtr.Zero) return;
+            int rcCreate2 = createFn(adlMallocCallback, 1, out adlContext);
+            if (rcCreate2 != 0 || adlContext == IntPtr.Zero)
+            {
+                WriteStdoutLine("ADL_INIT:stage=adl2_create|code=" + rcCreate2);
+                return;
+            }
 
             var numFn = (ADL2_Adapter_NumberOfAdapters_Get_Delegate)Marshal.GetDelegateForFunctionPointer(pNumAdapters, typeof(ADL2_Adapter_NumberOfAdapters_Get_Delegate));
             int numAdapters = 0;
-            if (numFn(adlContext, out numAdapters) != 0 || numAdapters <= 0) return;
+            int rcNum2 = numFn(adlContext, out numAdapters);
+            if (rcNum2 != 0 || numAdapters <= 0)
+            {
+                WriteStdoutLine("ADL_INIT:stage=adl2_num_adapters|code=" + rcNum2 + "|n=" + numAdapters);
+                return;
+            }
 
-            // ADL AdapterInfo struct size is 1564 bytes on Windows x64/x86
-            const int adapterInfoSize = 1564;
-            IntPtr buf = Marshal.AllocHGlobal(adapterInfoSize * numAdapters);
+            int adapterInfoSize = ADL_ADAPTER_INFO_SIZE;
+            int totalBytes2 = adapterInfoSize * numAdapters;
+            IntPtr buf = Marshal.AllocHGlobal(totalBytes2);
             try
             {
                 var infoFn = (ADL2_Adapter_AdapterInfo_Get_Delegate)Marshal.GetDelegateForFunctionPointer(pAdapterInfo, typeof(ADL2_Adapter_AdapterInfo_Get_Delegate));
-                if (infoFn(adlContext, buf, adapterInfoSize * numAdapters) != 0) return;
+                int rcInfo2 = infoFn(adlContext, buf, totalBytes2);
+                if (rcInfo2 != 0)
+                {
+                    WriteStdoutLine("ADL_INIT:stage=adl2_adapter_info|code=" + rcInfo2 + "|size=" + totalBytes2);
+                    return;
+                }
 
                 ADL2_Adapter_Active_Get_Delegate activeFn = pAdapterActive != IntPtr.Zero
                     ? (ADL2_Adapter_Active_Get_Delegate)Marshal.GetDelegateForFunctionPointer(pAdapterActive, typeof(ADL2_Adapter_Active_Get_Delegate))
                     : null;
 
-                for (int i = 0; i < numAdapters; i++)
+                adlAdapterIndex = SelectAmdAdapterFromBuffer(buf, numAdapters, activeFn == null ? (AdlActiveCheckDelegate)null : delegate(int idx)
                 {
-                    IntPtr itemPtr = new IntPtr(buf.ToInt64() + (long)i * adapterInfoSize);
-                    int idx = Marshal.ReadInt32(itemPtr, 4);        // iAdapterIndex
-                    int vendorId = Marshal.ReadInt32(itemPtr, 276); // iVendorID
-                    if (vendorId != 1002 && vendorId != 0x1002) continue;
-                    if (activeFn != null)
-                    {
-                        int active = 0;
-                        if (activeFn(adlContext, idx, out active) != 0 || active == 0) continue;
-                    }
-                    adlAdapterIndex = idx;
-                    break;
-                }
+                    int active = 0;
+                    return activeFn(adlContext, idx, out active) == 0 && active != 0;
+                });
             }
             finally
             {
                 Marshal.FreeHGlobal(buf);
             }
 
-            if (adlAdapterIndex < 0) return;
+            if (adlAdapterIndex < 0)
+            {
+                WriteStdoutLine("ADL_INIT:stage=adl2_select_adapter|code=-1|n=" + numAdapters);
+                return;
+            }
             if (pOdNTemp != IntPtr.Zero)
                 adl2OdNTempGet = (ADL2_OverdriveN_Temperature_Get_Delegate)Marshal.GetDelegateForFunctionPointer(pOdNTemp, typeof(ADL2_OverdriveN_Temperature_Get_Delegate));
             if (pOd5Temp != IntPtr.Zero)
@@ -1867,10 +1958,17 @@ class FullscreenWatcher
             if (pOd5Fan != IntPtr.Zero)
                 adl2Od5FanGet = (ADL2_Overdrive5_FanSpeed_Get_Delegate)Marshal.GetDelegateForFunctionPointer(pOd5Fan, typeof(ADL2_Overdrive5_FanSpeed_Get_Delegate));
             adlLoaded = (adl2OdNTempGet != null || adl2Od5TempGet != null || adl2OdNFanGet != null || adl2Od5FanGet != null);
+            if (!adlLoaded)
+            {
+                WriteStdoutLine("ADL_INIT:stage=adl2_od_procs|code=-1");
+                return;
+            }
+            WriteStdoutLine("ADL_INIT:stage=adl2_ok|code=0|idx=" + adlAdapterIndex + "|size=" + adapterInfoSize);
         }
-        catch
+        catch (Exception ex)
         {
             adlLoaded = false;
+            WriteStdoutLine("ADL_INIT:stage=exception|code=" + ex.HResult + "|type=" + ex.GetType().Name);
         }
     }
 
@@ -2744,7 +2842,13 @@ class FullscreenWatcher
     static System.Drawing.Bitmap stripTrackDiskBmp = null;
     static string stripCacheDiskBadge = "C";
     static System.Drawing.Bitmap stripWeatherSunnyBmp = null;
+    static System.Drawing.Bitmap stripWeatherClearNightBmp = null;
+    static System.Drawing.Bitmap stripWeatherPartlyBmp = null;
+    static System.Drawing.Bitmap stripWeatherPartlyNightBmp = null;
     static System.Drawing.Bitmap stripWeatherRainBmp = null;
+    static System.Drawing.Bitmap stripWeatherThunderBmp = null;
+    static System.Drawing.Bitmap stripWeatherFogBmp = null;
+    static System.Drawing.Bitmap stripWeatherSnowBmp = null;
     static System.Drawing.Bitmap stripWeatherCloudyBmp = null;
 
     static int stripRingBoxSize = 24;
@@ -2923,7 +3027,13 @@ class FullscreenWatcher
         if (stripTrackRamBmp != null) { stripTrackRamBmp.Dispose(); stripTrackRamBmp = null; }
         if (stripTrackDiskBmp != null) { stripTrackDiskBmp.Dispose(); stripTrackDiskBmp = null; }
         if (stripWeatherSunnyBmp != null) { stripWeatherSunnyBmp.Dispose(); stripWeatherSunnyBmp = null; }
+        if (stripWeatherClearNightBmp != null) { stripWeatherClearNightBmp.Dispose(); stripWeatherClearNightBmp = null; }
+        if (stripWeatherPartlyBmp != null) { stripWeatherPartlyBmp.Dispose(); stripWeatherPartlyBmp = null; }
+        if (stripWeatherPartlyNightBmp != null) { stripWeatherPartlyNightBmp.Dispose(); stripWeatherPartlyNightBmp = null; }
         if (stripWeatherRainBmp != null) { stripWeatherRainBmp.Dispose(); stripWeatherRainBmp = null; }
+        if (stripWeatherThunderBmp != null) { stripWeatherThunderBmp.Dispose(); stripWeatherThunderBmp = null; }
+        if (stripWeatherFogBmp != null) { stripWeatherFogBmp.Dispose(); stripWeatherFogBmp = null; }
+        if (stripWeatherSnowBmp != null) { stripWeatherSnowBmp.Dispose(); stripWeatherSnowBmp = null; }
         if (stripWeatherCloudyBmp != null) { stripWeatherCloudyBmp.Dispose(); stripWeatherCloudyBmp = null; }
         stripThemeResourcesValid = false;
     }
@@ -3047,6 +3157,19 @@ class FullscreenWatcher
         return bmp;
     }
 
+    static System.Drawing.Bitmap GetWeatherStripBitmap(string kind)
+    {
+        if (kind == "sunny") return stripWeatherSunnyBmp;
+        if (kind == "clear-night") return stripWeatherClearNightBmp;
+        if (kind == "partly") return stripWeatherPartlyBmp;
+        if (kind == "partly-night") return stripWeatherPartlyNightBmp;
+        if (kind == "rain") return stripWeatherRainBmp;
+        if (kind == "thunder") return stripWeatherThunderBmp;
+        if (kind == "fog") return stripWeatherFogBmp;
+        if (kind == "snow") return stripWeatherSnowBmp;
+        return stripWeatherCloudyBmp;
+    }
+
     static System.Drawing.Bitmap CreateWeatherSvgBitmap(string kind, int iconSize, bool lightTheme)
     {
         // Exact vector geometry from index.html & app.js weather-svg (viewBox="0 0 24 24", stroke-width="2")
@@ -3078,6 +3201,81 @@ class FullscreenWatcher
                     g.DrawLine(p, 19.07f, 4.93f, 17.66f, 6.34f);
                 }
             }
+            else if (kind == "clear-night")
+            {
+                System.Drawing.Color strokeCol = lightTheme ? System.Drawing.Color.FromArgb(79, 70, 229) : System.Drawing.Color.FromArgb(165, 180, 252);
+                System.Drawing.Color fillCol = lightTheme ? System.Drawing.Color.FromArgb(56, 79, 70, 229) : System.Drawing.Color.FromArgb(64, 165, 180, 252);
+                using (System.Drawing.Pen p = new System.Drawing.Pen(strokeCol, 2.0f))
+                using (System.Drawing.SolidBrush fb = new System.Drawing.SolidBrush(fillCol))
+                using (System.Drawing.SolidBrush sb = new System.Drawing.SolidBrush(strokeCol))
+                using (System.Drawing.Drawing2D.GraphicsPath path = new System.Drawing.Drawing2D.GraphicsPath())
+                {
+                    p.StartCap = p.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    p.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                    path.AddArc(3.5f, 3.5f, 17.0f, 17.0f, 15.0f, 250.0f);
+                    path.AddArc(10.3f, -0.7f, 14.4f, 14.4f, -154.5f, -134.9f);
+                    path.CloseFigure();
+                    g.FillPath(fb, path);
+                    g.DrawPath(p, path);
+                    g.FillEllipse(sb, 16.4f, 4.6f, 2.2f, 2.2f);
+                }
+            }
+            else if (kind == "partly")
+            {
+                System.Drawing.Color sunCol = lightTheme ? System.Drawing.Color.FromArgb(217, 119, 6) : System.Drawing.Color.FromArgb(245, 158, 11);
+                System.Drawing.Color cloudStroke = lightTheme ? System.Drawing.Color.FromArgb(37, 99, 235) : System.Drawing.Color.FromArgb(147, 197, 253);
+                System.Drawing.Color cloudFill = lightTheme ? System.Drawing.Color.FromArgb(215, 239, 246, 255) : System.Drawing.Color.FromArgb(205, 30, 58, 138);
+                using (System.Drawing.Pen sp = new System.Drawing.Pen(sunCol, 1.9f))
+                {
+                    sp.StartCap = sp.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    g.DrawArc(sp, 4.5f, 5.2f, 6.4f, 6.4f, 135.0f, 225.0f);
+                    g.DrawLine(sp, 7.7f, 2.2f, 7.7f, 3.5f);
+                    g.DrawLine(sp, 2.2f, 8.4f, 3.3f, 8.4f);
+                    g.DrawLine(sp, 3.8f, 4.3f, 4.8f, 5.3f);
+                }
+                using (System.Drawing.Pen cp = new System.Drawing.Pen(cloudStroke, 2.0f))
+                using (System.Drawing.SolidBrush fb = new System.Drawing.SolidBrush(cloudFill))
+                using (System.Drawing.Drawing2D.GraphicsPath path = new System.Drawing.Drawing2D.GraphicsPath())
+                {
+                    cp.StartCap = cp.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    cp.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                    path.AddLine(18.0f, 20.0f, 10.2f, 20.0f);
+                    path.AddArc(4.2f, 8.0f, 12.0f, 12.0f, 90.0f, 250.0f);
+                    path.AddLine(16.2f, 12.2f, 18.0f, 12.2f);
+                    path.AddArc(14.1f, 12.2f, 7.8f, 7.8f, -90.0f, 180.0f);
+                    path.CloseFigure();
+                    g.FillPath(fb, path);
+                    g.DrawPath(cp, path);
+                }
+            }
+            else if (kind == "partly-night")
+            {
+                System.Drawing.Color moonCol = lightTheme ? System.Drawing.Color.FromArgb(79, 70, 229) : System.Drawing.Color.FromArgb(165, 180, 252);
+                System.Drawing.Color cloudStroke = lightTheme ? System.Drawing.Color.FromArgb(37, 99, 235) : System.Drawing.Color.FromArgb(147, 197, 253);
+                System.Drawing.Color cloudFill = lightTheme ? System.Drawing.Color.FromArgb(215, 239, 246, 255) : System.Drawing.Color.FromArgb(205, 30, 58, 138);
+                using (System.Drawing.Pen mp = new System.Drawing.Pen(moonCol, 1.9f))
+                using (System.Drawing.Drawing2D.GraphicsPath mPath = new System.Drawing.Drawing2D.GraphicsPath())
+                {
+                    mp.StartCap = mp.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    mPath.AddArc(3.2f, 2.8f, 9.2f, 9.2f, 110.0f, 175.0f);
+                    mPath.AddArc(7.2f, 1.4f, 7.8f, 7.8f, -150.0f, -115.0f);
+                    g.DrawPath(mp, mPath);
+                }
+                using (System.Drawing.Pen cp = new System.Drawing.Pen(cloudStroke, 2.0f))
+                using (System.Drawing.SolidBrush fb = new System.Drawing.SolidBrush(cloudFill))
+                using (System.Drawing.Drawing2D.GraphicsPath path = new System.Drawing.Drawing2D.GraphicsPath())
+                {
+                    cp.StartCap = cp.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    cp.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                    path.AddLine(18.0f, 20.0f, 10.2f, 20.0f);
+                    path.AddArc(4.2f, 8.0f, 12.0f, 12.0f, 90.0f, 250.0f);
+                    path.AddLine(16.2f, 12.2f, 18.0f, 12.2f);
+                    path.AddArc(14.1f, 12.2f, 7.8f, 7.8f, -90.0f, 180.0f);
+                    path.CloseFigure();
+                    g.FillPath(fb, path);
+                    g.DrawPath(cp, path);
+                }
+            }
             else if (kind == "rain")
             {
                 System.Drawing.Color strokeCol = lightTheme ? System.Drawing.Color.FromArgb(2, 132, 199) : System.Drawing.Color.FromArgb(56, 189, 248);
@@ -3094,6 +3292,67 @@ class FullscreenWatcher
                     g.DrawLine(p, 8.0f, 19.0f, 8.0f, 21.0f);
                     g.DrawLine(p, 12.0f, 17.0f, 12.0f, 19.0f);
                     g.DrawLine(p, 16.0f, 19.0f, 16.0f, 21.0f);
+                }
+            }
+            else if (kind == "thunder")
+            {
+                System.Drawing.Color cloudCol = lightTheme ? System.Drawing.Color.FromArgb(59, 130, 246) : System.Drawing.Color.FromArgb(147, 197, 253);
+                System.Drawing.Color boltCol = lightTheme ? System.Drawing.Color.FromArgb(217, 119, 6) : System.Drawing.Color.FromArgb(250, 204, 21);
+                using (System.Drawing.Pen cp = new System.Drawing.Pen(cloudCol, 2.0f))
+                using (System.Drawing.Pen bp = new System.Drawing.Pen(boltCol, 2.2f))
+                using (System.Drawing.Drawing2D.GraphicsPath path = new System.Drawing.Drawing2D.GraphicsPath())
+                {
+                    cp.StartCap = cp.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    cp.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                    path.AddArc(2.0f, 3.0f, 14.0f, 14.0f, 135.58f, 207.82f);
+                    path.AddLine(15.71f, 8.0f, 17.5f, 8.0f);
+                    path.AddArc(13.0f, 8.0f, 9.0f, 9.0f, -90.0f, 146.25f);
+                    g.DrawPath(cp, path);
+
+                    bp.StartCap = bp.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    bp.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                    System.Drawing.PointF[] bolt = new System.Drawing.PointF[]
+                    {
+                        new System.Drawing.PointF(13.0f, 11.5f),
+                        new System.Drawing.PointF(9.3f, 16.8f),
+                        new System.Drawing.PointF(13.3f, 16.8f),
+                        new System.Drawing.PointF(10.8f, 22.0f)
+                    };
+                    g.DrawLines(bp, bolt);
+                }
+            }
+            else if (kind == "fog")
+            {
+                System.Drawing.Color fogCol = lightTheme ? System.Drawing.Color.FromArgb(100, 116, 139) : System.Drawing.Color.FromArgb(148, 163, 184);
+                using (System.Drawing.Pen p = new System.Drawing.Pen(fogCol, 2.0f))
+                using (System.Drawing.Drawing2D.GraphicsPath path = new System.Drawing.Drawing2D.GraphicsPath())
+                {
+                    p.StartCap = p.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    p.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                    path.AddArc(2.0f, 3.0f, 14.0f, 14.0f, 140.0f, 203.0f);
+                    path.AddLine(15.71f, 8.0f, 17.5f, 8.0f);
+                    path.AddArc(13.0f, 8.0f, 9.0f, 9.0f, -90.0f, 130.0f);
+                    g.DrawPath(p, path);
+                    g.DrawLine(p, 4.0f, 16.5f, 20.0f, 16.5f);
+                    g.DrawLine(p, 6.0f, 20.2f, 18.0f, 20.2f);
+                }
+            }
+            else if (kind == "snow")
+            {
+                System.Drawing.Color snowCol = lightTheme ? System.Drawing.Color.FromArgb(2, 132, 199) : System.Drawing.Color.FromArgb(186, 230, 253);
+                using (System.Drawing.Pen p = new System.Drawing.Pen(snowCol, 2.0f))
+                using (System.Drawing.SolidBrush sb = new System.Drawing.SolidBrush(snowCol))
+                using (System.Drawing.Drawing2D.GraphicsPath path = new System.Drawing.Drawing2D.GraphicsPath())
+                {
+                    p.StartCap = p.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                    p.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                    path.AddArc(2.0f, 3.0f, 14.0f, 14.0f, 135.58f, 207.82f);
+                    path.AddLine(15.71f, 8.0f, 17.5f, 8.0f);
+                    path.AddArc(13.0f, 8.0f, 9.0f, 9.0f, -90.0f, 146.25f);
+                    g.DrawPath(p, path);
+                    g.FillEllipse(sb, 7.0f, 18.5f, 2.2f, 2.2f);
+                    g.FillEllipse(sb, 11.0f, 16.8f, 2.2f, 2.2f);
+                    g.FillEllipse(sb, 15.0f, 18.5f, 2.2f, 2.2f);
                 }
             }
             else // cloudy (default weather-svg from index.html & app.js)
@@ -3261,7 +3520,13 @@ class FullscreenWatcher
         stripTrackDiskBmp = CreateRingTrackBitmap(stripRingBoxSize, vScale, lt, dkChar);
 
         stripWeatherSunnyBmp = CreateWeatherSvgBitmap("sunny", stripWeatherIconSize, lt);
+        stripWeatherClearNightBmp = CreateWeatherSvgBitmap("clear-night", stripWeatherIconSize, lt);
+        stripWeatherPartlyBmp = CreateWeatherSvgBitmap("partly", stripWeatherIconSize, lt);
+        stripWeatherPartlyNightBmp = CreateWeatherSvgBitmap("partly-night", stripWeatherIconSize, lt);
         stripWeatherRainBmp = CreateWeatherSvgBitmap("rain", stripWeatherIconSize, lt);
+        stripWeatherThunderBmp = CreateWeatherSvgBitmap("thunder", stripWeatherIconSize, lt);
+        stripWeatherFogBmp = CreateWeatherSvgBitmap("fog", stripWeatherIconSize, lt);
+        stripWeatherSnowBmp = CreateWeatherSvgBitmap("snow", stripWeatherIconSize, lt);
         stripWeatherCloudyBmp = CreateWeatherSvgBitmap("cloudy", stripWeatherIconSize, lt);
 
         stripThemeResourcesValid = true;
@@ -5136,7 +5401,7 @@ class FullscreenWatcher
         int slotY = slot.Y;
         int slotH = (slot.RowH > 0) ? slot.RowH : h;
         string kind = stripWeatherIconKind ?? "cloudy";
-        System.Drawing.Bitmap wBmp = (kind == "sunny") ? stripWeatherSunnyBmp : (kind == "rain") ? stripWeatherRainBmp : stripWeatherCloudyBmp;
+        System.Drawing.Bitmap wBmp = GetWeatherStripBitmap(kind);
         if (wBmp != null)
         {
             int icoY = slotY + (slotH - stripWeatherIconSize) / 2;
@@ -5526,7 +5791,7 @@ class FullscreenWatcher
         else if (slot.Kind == "weather")
         {
             string kind = stripWeatherIconKind ?? "cloudy";
-            System.Drawing.Bitmap wBmp = (kind == "sunny") ? stripWeatherSunnyBmp : (kind == "rain") ? stripWeatherRainBmp : stripWeatherCloudyBmp;
+            System.Drawing.Bitmap wBmp = GetWeatherStripBitmap(kind);
             string cond = stripWeatherCondStr ?? "\uD750\uB9BC";
             string temp = string.IsNullOrEmpty(stripTempStr) ? "--\u00B0C" : stripTempStr;
 
@@ -5709,7 +5974,7 @@ class FullscreenWatcher
         else if (slot.Kind == "weather")
         {
             string kind = stripWeatherIconKind ?? "cloudy";
-            System.Drawing.Bitmap wBmp = (kind == "sunny") ? stripWeatherSunnyBmp : (kind == "rain") ? stripWeatherRainBmp : stripWeatherCloudyBmp;
+            System.Drawing.Bitmap wBmp = GetWeatherStripBitmap(kind);
             string cond = stripWeatherCondStr ?? "\uD750\uB9BC";
             string temp = string.IsNullOrEmpty(stripTempStr) ? "--\u00B0C" : stripTempStr;
 
@@ -7186,8 +7451,44 @@ class FullscreenWatcher
         }
     }
 
-    static void Main(string[] args)
+    static int RunAdlSelfTest()
     {
+        Console.WriteLine(string.Format("ADL_STRUCT size={0} offIdx={1} offVid={2}",
+            ADL_ADAPTER_INFO_SIZE, ADL_OFFSET_ADAPTER_INDEX, ADL_OFFSET_VENDOR_ID));
+        if (ADL_ADAPTER_INFO_SIZE != 1572 || ADL_OFFSET_ADAPTER_INDEX != 4 || ADL_OFFSET_VENDOR_ID != 276)
+        {
+            return 1;
+        }
+        int count = 3;
+        IntPtr fakeBuf = Marshal.AllocHGlobal(ADL_ADAPTER_INFO_SIZE * count);
+        try
+        {
+            for (int b = 0; b < ADL_ADAPTER_INFO_SIZE * count; b++) Marshal.WriteByte(fakeBuf, b, 0);
+            int[] fakeIndices = new int[] { 0, 7, 12 };
+            int[] fakeVendors = new int[] { 0x8086, 1002, 0x10DE };
+            for (int i = 0; i < count; i++)
+            {
+                IntPtr p = new IntPtr(fakeBuf.ToInt64() + (long)i * ADL_ADAPTER_INFO_SIZE);
+                Marshal.WriteInt32(p, 0, ADL_ADAPTER_INFO_SIZE);
+                Marshal.WriteInt32(p, ADL_OFFSET_ADAPTER_INDEX, fakeIndices[i]);
+                Marshal.WriteInt32(p, ADL_OFFSET_VENDOR_ID, fakeVendors[i]);
+            }
+            int selected = SelectAmdAdapterFromBuffer(fakeBuf, count, null);
+            Console.WriteLine("ADL_FAKE_SELECT selected=" + selected);
+            return (selected == 7) ? 0 : 2;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(fakeBuf);
+        }
+    }
+
+    static int Main(string[] args)
+    {
+        if (args.Length > 0 && args[0] == "--test-adl")
+        {
+            return RunAdlSelfTest();
+        }
         try
         {
             utf8Stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };

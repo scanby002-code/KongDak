@@ -393,10 +393,6 @@ try {
           lon: l.lon
         }));
       config.weatherLocations = [{ mode: 'auto', name: '', lat: null, lon: null }, ...manualLocs];
-      if (manualLocs.length >= 3) {
-        config.weatherHideAuto = true;
-        config.weatherHideAutoSource = 'limit';
-      }
     }
     if (typeof config.activeWeatherIndex !== 'number' || !Number.isInteger(config.activeWeatherIndex) || config.activeWeatherIndex < 0) {
       config.activeWeatherIndex = 0;
@@ -407,18 +403,21 @@ try {
     if (typeof config.weatherHideAuto !== 'boolean') {
       config.weatherHideAuto = false;
     }
+    const manualCntLoad = config.weatherLocations.length - 1;
     if (config.weatherLocations.length <= 1) {
       config.weatherHideAuto = false;
       config.weatherHideAutoSource = '';
-    } else if (config.weatherHideAuto) {
-      const manualCntLoad = config.weatherLocations.length - 1;
-      if (manualCntLoad >= 3) {
-        config.weatherHideAutoSource = 'limit';
-      } else if (!['ip', 'windows', 'legacy', 'limit'].includes(data.weatherHideAutoSource)) {
-        config.weatherHideAutoSource = 'legacy';
-      } else {
+    } else if (manualCntLoad >= 3) {
+      if (config.weatherHideAuto && ['ip', 'windows', 'legacy', 'limit'].includes(data.weatherHideAutoSource)) {
         config.weatherHideAutoSource = data.weatherHideAutoSource;
+      } else {
+        config.weatherHideAuto = true;
+        config.weatherHideAutoSource = 'limit';
       }
+    } else if (config.weatherHideAuto) {
+      config.weatherHideAutoSource = ['ip', 'windows', 'legacy', 'limit'].includes(data.weatherHideAutoSource)
+        ? data.weatherHideAutoSource
+        : 'legacy';
     } else {
       config.weatherHideAutoSource = '';
     }
@@ -539,11 +538,9 @@ function checkAndRepairAutoStartRunValue(rawVal) {
   const regExe = parseRunKeyExePath(trimmed);
   const exists = Boolean(regExe) && fs.existsSync(regExe);
   const inTemp = isPathUnderTemp(regExe);
-  const isPortable = app.isPackaged && Boolean((process.env.PORTABLE_EXECUTABLE_FILE || '').trim());
-  const portableMoved = isPortable && regExe.toLowerCase() !== path.normalize(targetExe).toLowerCase();
 
-  if (!exists || inTemp || portableMoved) {
-    const reason = !exists ? 'missing' : (inTemp ? 'temp' : 'moved');
+  if (!exists || inTemp) {
+    const reason = !exists ? 'missing' : 'temp';
     logDebug(`AUTOSTART_REPAIRED:reason=${reason}|to=${targetExe}`);
     setAutoStart(true);
   } else if (!config.autoStart) {
@@ -1111,13 +1108,16 @@ async function resolveAutoGeoLocation({ forceRetryWindows = false, allowIpFallba
   return null;
 }
 
-function mapWmoWeatherCode(code) {
+function mapWmoWeatherCode(code, isDay = 1) {
   const c = Number(code);
-  if (c === 0) return { icon: 'sunny', condition: '맑음' };
-  if (c === 1 || c === 2 || c === 3) return { icon: 'cloudy', condition: '흐림' };
+  const night = (isDay === 0 || isDay === false);
+  if (c === 0 || c === 1) return { icon: night ? 'clear-night' : 'sunny', condition: '맑음' };
+  if (c === 2) return { icon: night ? 'partly-night' : 'partly', condition: '구름 조금' };
+  if (c === 3) return { icon: 'cloudy', condition: '흐림' };
   if (c === 45 || c === 48) return { icon: 'fog', condition: '안개' };
-  if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82) || c >= 95) return { icon: 'rain', condition: '비' };
+  if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82)) return { icon: 'rain', condition: '비' };
   if ((c >= 71 && c <= 77) || c === 85 || c === 86) return { icon: 'snow', condition: '눈' };
+  if (c >= 95 && c <= 99) return { icon: 'thunder', condition: '뇌우' };
   return { icon: 'cloudy', condition: '흐림' };
 }
 
@@ -1354,12 +1354,14 @@ async function fetchWeather({ reason = 'timer' } = {}) {
         const hum = (typeof item.current.relative_humidity_2m === 'number')
           ? Math.round(item.current.relative_humidity_2m)
           : '--';
-        const mapped = mapWmoWeatherCode(item.current.weather_code);
+        const isDayVal = (typeof item.current.is_day === 'number') ? item.current.is_day : 1;
+        const mapped = mapWmoWeatherCode(item.current.weather_code, isDayVal);
         nextList[idx] = {
           temp,
           condition: mapped.condition,
           desc: mapped.condition,
           icon: mapped.icon,
+          isDay: isDayVal,
           humidity: hum,
           locationName: (locs[idx] && (locs[idx].nameKo || locs[idx].name)) ? (locs[idx].nameKo || locs[idx].name) : '',
           nameKo: (locs[idx] && (locs[idx].nameKo || locs[idx].name)) ? (locs[idx].nameKo || locs[idx].name) : '',
@@ -2204,7 +2206,7 @@ function startFullscreenWatcher() {
           logDebug(line.trim());
           const isLight = line.substring('STRIP_THEME:light='.length).trim() === '1';
           updateTrayTheme(isLight);
-        } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_ORDER:') || line.startsWith('STRIP_GAP:') || line.startsWith('STRIP_TRACE:') || line.startsWith('SLIDE_IN:') || line.startsWith('SLIDE_OUT:') || line.startsWith('APPBAR_')) {
+        } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_ORDER:') || line.startsWith('STRIP_GAP:') || line.startsWith('STRIP_TRACE:') || line.startsWith('SLIDE_IN:') || line.startsWith('SLIDE_OUT:') || line.startsWith('APPBAR_') || line.startsWith('ADL_INIT:')) {
           logDebug(line.trim());
         } else if (line.startsWith('FULLSCREEN_WHY:')) {
           logDebug(line.trim());
@@ -2918,7 +2920,7 @@ function sendStripMetrics() {
   let wcond = (cachedWeather && cachedWeather.condition) ? String(cachedWeather.condition) : '흐림';
   const isEn = config.lang === 'en' || (config.lang === 'auto' && !(app.getLocale() || '').toLowerCase().startsWith('ko'));
   if (isEn) {
-    const condMap = { '맑음': 'Clear', '흐림': 'Cloudy', '비': 'Rain', '눈': 'Snow', '안개': 'Fog' };
+    const condMap = { '맑음': 'Clear', '구름 조금': 'Partly Cloudy', '흐림': 'Cloudy', '비': 'Rain', '눈': 'Snow', '안개': 'Fog', '뇌우': 'Thunderstorm' };
     wcond = condMap[wcond] || wcond;
   }
   const rxNum = Number(lastStripMetrics.rx) || 0;
@@ -3383,12 +3385,12 @@ ipcMain.handle('set-weather-hide-auto', async (event, hide) => {
 
 ipcMain.handle('add-weather-location', async (event, loc) => {
   if (!loc || typeof loc.lat !== 'number' || typeof loc.lon !== 'number') {
-    return { ok: false, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
+    return { ok: false, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHideAutoSource: config.weatherHideAutoSource || '', weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
   }
   const manualLocs = (config.weatherLocations || []).slice(1);
   const maxManual = (!config.weatherHomeOverride && config.weatherHideAuto) ? 3 : 2;
   if (manualLocs.length >= maxManual) {
-    return { ok: false, limitReached: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
+    return { ok: false, limitReached: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHideAutoSource: config.weatherHideAutoSource || '', weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
   }
   const newLoc = {
     mode: 'manual',
@@ -3404,13 +3406,13 @@ ipcMain.handle('add-weather-location', async (event, loc) => {
   saveConfig();
   applyActiveWeatherFromCache();
   await fetchWeather({ reason: 'add_loc' });
-  return { ok: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
+  return { ok: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHideAutoSource: config.weatherHideAutoSource || '', weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
 });
 
 ipcMain.handle('remove-weather-location', async (event, index) => {
   const idx = Number(index);
   if (!Number.isInteger(idx) || idx < 1 || idx >= (config.weatherLocations || []).length) {
-    return { ok: false, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
+    return { ok: false, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHideAutoSource: config.weatherHideAutoSource || '', weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
   }
   config.weatherLocations.splice(idx, 1);
   if (cachedWeatherList.length > idx) cachedWeatherList.splice(idx, 1);
@@ -3430,7 +3432,7 @@ ipcMain.handle('remove-weather-location', async (event, index) => {
   saveConfig();
   saveWeatherCache();
   applyActiveWeatherFromCache();
-  return { ok: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
+  return { ok: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHideAutoSource: config.weatherHideAutoSource || '', weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
 });
 
 ipcMain.handle('rotate-weather-location', async () => {

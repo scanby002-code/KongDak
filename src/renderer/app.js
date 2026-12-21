@@ -2469,12 +2469,44 @@ const btnWeatherAuto = document.getElementById('btn-weather-auto');
 const weatherLocResults = document.getElementById('weather-loc-results');
 const weatherSavedList = document.getElementById('weather-saved-list');
 
+function buildWeatherSvg(condition, size, isCard) {
+  const sw = isCard ? '2.2' : '2';
+  const fillAlpha = isCard ? '0.25' : '0.2';
+  if (condition === 'sunny') {
+    const fill = isCard ? ' fill="rgba(245, 158, 11, 0.2)"' : '';
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="${sw}"><circle cx="12" cy="12" r="4"${fill}/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
+  }
+  if (condition === 'clear-night') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#a5b4fc" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a7 7 0 0 0 11 11z" fill="rgba(165, 180, 252, ${fillAlpha})"/><circle cx="17.5" cy="5.7" r="1" fill="#a5b4fc" stroke="none"/></svg>`;
+  }
+  if (condition === 'partly') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v1.5M2.2 8.5h1.3M3.8 4.2l1 1" stroke="#f59e0b"/><path d="M4.6 10.6a3.4 3.4 0 1 1 5.8-3.4" stroke="#f59e0b"/><path d="M18 20H10a5.8 5.8 0 1 1 5.6-7.6h2.1a3.8 3.8 0 1 1 .3 7.6Z" stroke="#93c5fd" fill="rgba(147, 197, 253, ${fillAlpha})"/></svg>`;
+  }
+  if (condition === 'partly-night') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3.4a4.4 4.4 0 1 0 3.7 7.1 3.8 3.8 0 0 1-3.7-7.1Z" stroke="#a5b4fc"/><path d="M18 20H10a5.8 5.8 0 1 1 5.6-7.6h2.1a3.8 3.8 0 1 1 .3 7.6Z" stroke="#93c5fd" fill="rgba(147, 197, 253, ${fillAlpha})"/></svg>`;
+  }
+  if (condition === 'rain') {
+    const fill = isCard ? ' fill="rgba(56, 189, 248, 0.2)"' : '';
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="${sw}" stroke-linecap="round"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 19v2M12 17v2M16 19v2"${fill}/></svg>`;
+  }
+  if (condition === 'thunder') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242" stroke="#93c5fd"/><path d="M13 11.5 9.3 16.8h4l-2.5 5.2" stroke="#facc15"/></svg>`;
+  }
+  if (condition === 'fog') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="${sw}" stroke-linecap="round"><path d="M4 13.5A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.2 5.5M4 16.5h16M6 20h12"/></svg>`;
+  }
+  if (condition === 'snow') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#bae6fd" stroke-width="${sw}" stroke-linecap="round"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><circle cx="8" cy="19.5" r="1" fill="#bae6fd" stroke="none"/><circle cx="12" cy="17.8" r="1" fill="#bae6fd" stroke="none"/><circle cx="16" cy="19.5" r="1" fill="#bae6fd" stroke="none"/></svg>`;
+  }
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="${sw}"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" fill="rgba(147, 197, 253, ${fillAlpha})"/></svg>`;
+}
+
 function renderWeatherUI(w) {
   if (!w) return;
   const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
   let condText = w.condition || '흐림';
   if (isEn) {
-    const condMap = { '맑음': 'Clear', '흐림': 'Cloudy', '비': 'Rain', '눈': 'Snow', '안개': 'Fog' };
+    const condMap = { '맑음': 'Clear', '구름 조금': 'Partly Cloudy', '흐림': 'Cloudy', '비': 'Rain', '눈': 'Snow', '안개': 'Fog', '뇌우': 'Thunderstorm' };
     condText = condMap[condText] || condText;
   }
   if (weatherDesc) weatherDesc.textContent = condText;
@@ -2510,18 +2542,8 @@ function renderWeatherUI(w) {
       : `습도: ${w.humidity}% · ${locLabel}`;
   }
   const condition = w.icon || 'cloudy';
-  let iconSvgPill = '';
-  let iconSvgCard = '';
-  if (condition === 'sunny') {
-    iconSvgPill = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
-    iconSvgCard = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.2"><circle cx="12" cy="12" r="4" fill="rgba(245, 158, 11, 0.2)"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
-  } else if (condition === 'rain') {
-    iconSvgPill = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 19v2M12 17v2M16 19v2"/></svg>`;
-    iconSvgCard = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 19v2M12 17v2M16 19v2" fill="rgba(56, 189, 248, 0.2)"/></svg>`;
-  } else {
-    iconSvgPill = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" fill="rgba(147, 197, 253, 0.2)"/></svg>`;
-    iconSvgCard = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2.2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" fill="rgba(147, 197, 253, 0.25)"/></svg>`;
-  }
+  const iconSvgPill = buildWeatherSvg(condition, 18, false);
+  const iconSvgCard = buildWeatherSvg(condition, 22, true);
   if (weatherIconBox) weatherIconBox.innerHTML = iconSvgPill;
   if (cardWeatherIconBox) cardWeatherIconBox.innerHTML = iconSvgCard;
   const rotateBadge = document.getElementById('weather-rotate-badge');
