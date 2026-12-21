@@ -3237,6 +3237,12 @@ body.bg-light .gear-weather-results {
   justify-content: space-between;
   gap: 6px;
 }
+.gear-weather-item-row.add-disabled {
+  cursor: default;
+}
+.gear-weather-item-row.add-disabled > span {
+  opacity: 0.72;
+}
 .gear-weather-pin-btn {
   border: 1px solid rgba(56, 189, 248, 0.35);
   background: rgba(56, 189, 248, 0.12);

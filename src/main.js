@@ -577,6 +577,9 @@ let cachedAutoGeo = {
   accMeters: -1,
   winGeoDisabled: false,
   nameResolvedFor: '',
+  nameRetryBucket: '',
+  nameRetryAt: 0,
+  nameFailCount: 0,
   fetchedAt: 0
 };
 let pendingWinGeoResolvers = [];
@@ -586,8 +589,52 @@ let watcherStdoutReady = false;
 let weatherFetchTimer = null;
 let weatherRetryStep = 0;
 let netChangeWeatherTimer = null;
+let netChangeCoalesceTimer = null;
+let lastNetChangeFetchAt = 0;
 let upgradeIpRecheckDone = false;
 const WEATHER_RETRY_DELAYS_MS = [30000, 60000, 120000, 300000];
+const NAME_RETRY_DELAYS_MS = [30 * 60 * 1000, 2 * 60 * 60 * 1000, 6 * 60 * 60 * 1000];
+const NET_CHANGE_MIN_INTERVAL_MS = 60 * 1000;
+
+function hasGeoName(geo) {
+  return Boolean(geo && ((geo.nameKo && String(geo.nameKo).trim()) || (geo.nameEn && String(geo.nameEn).trim())));
+}
+
+function shouldAttemptReverseGeo(geo, bucket, now) {
+  if (!geo || geo.nameResolvedFor !== bucket || !hasGeoName(geo)) {
+    if (geo && geo.nameRetryBucket === bucket && (Number(geo.nameRetryAt) || 0) > now) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function recordReverseGeoOutcome(target, fixed, bucket, now) {
+  const ko = fixed && fixed.nameKo ? String(fixed.nameKo).trim() : '';
+  const en = fixed && fixed.nameEn ? String(fixed.nameEn).trim() : '';
+  if (ko || en) {
+    target.nameKo = ko || en;
+    target.nameEn = en || ko;
+    target.name = target.nameKo || target.nameEn;
+    if (fixed.country_code) target.country_code = fixed.country_code;
+    target.nameResolvedFor = bucket;
+    target.nameRetryBucket = '';
+    target.nameRetryAt = 0;
+    target.nameFailCount = 0;
+    logDebug(`REVERSE_GEO_OK:bucket=${bucket}|resolved=1`);
+  } else {
+    const prevFails = (target.nameRetryBucket === bucket) ? (Number(target.nameFailCount) || 0) : 0;
+    const delayMs = NAME_RETRY_DELAYS_MS[Math.min(prevFails, NAME_RETRY_DELAYS_MS.length - 1)];
+    if (target.nameResolvedFor === bucket && !hasGeoName(target)) {
+      target.nameResolvedFor = '';
+    }
+    target.nameRetryBucket = bucket;
+    target.nameFailCount = prevFails + 1;
+    target.nameRetryAt = now + delayMs;
+    logDebug(`REVERSE_GEO_FAIL:bucket=${bucket}|fails=${target.nameFailCount}|retryInMs=${delayMs}`);
+  }
+}
 
 function resetWatcherReadyPromise() {
   if (!watcherStdoutReady && watcherReadyResolve) {
@@ -683,7 +730,10 @@ try {
         accMeters: (typeof wc.autoGeo.accMeters === 'number') ? wc.autoGeo.accMeters : -1,
         winGeoDisabled: !!wc.autoGeo.winGeoDisabled,
         country_code: String(wc.autoGeo.country_code || '').trim().toUpperCase(),
-        nameResolvedFor: String(wc.autoGeo.nameResolvedFor || '')
+        nameResolvedFor: String(wc.autoGeo.nameResolvedFor || ''),
+        nameRetryBucket: String(wc.autoGeo.nameRetryBucket || ''),
+        nameRetryAt: Number(wc.autoGeo.nameRetryAt) || 0,
+        nameFailCount: Number(wc.autoGeo.nameFailCount) || 0
       };
     }
     if (wc && Array.isArray(wc.weatherList)) {
@@ -749,6 +799,10 @@ function fetchJsonWithTimeout(url, timeoutMs = 3800, redirectCount = 0) {
 }
 
 async function reverseGeocodeBilingual(lat, lon, fallbackName = '', expectedCountryCode = '') {
+  if (process.env.PULSEDOCK_TEST_BIGDATACLOUD_FAIL === '1') {
+    logDebug(`REVERSE_GEO_CALL:bucket=${formatCoordBucket(lat, lon)}|test_fail=1`);
+    return { nameKo: '', nameEn: '', country_code: expectedCountryCode || '' };
+  }
   logDebug(`REVERSE_GEO_CALL:bucket=${formatCoordBucket(lat, lon)}`);
   const [koRes, enRes] = await Promise.all([
     fetchJsonWithTimeout(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=ko`, 3500),
@@ -781,7 +835,7 @@ async function reverseGeocodeBilingual(lat, lon, fallbackName = '', expectedCoun
 }
 
 let cachedCpuMhz = 0;
-async function resolveAutoGeoLocation({ forceRetryWindows = false } = {}) {
+async function resolveAutoGeoLocation({ forceRetryWindows = false, allowIpFallback = true } = {}) {
   const now = Date.now();
   // F6: Never perform auto geolocation when home override is pinned
   if (config.weatherHomeOverride && typeof config.weatherHomeOverride.lat === 'number' && typeof config.weatherHomeOverride.lon === 'number') {
@@ -806,19 +860,15 @@ async function resolveAutoGeoLocation({ forceRetryWindows = false } = {}) {
   // F2: 6-hour cache applies ONLY to source === 'windows'.
   // For source === 'ip', cache is display-only and Windows Location is retried every cycle (and once on upgrade).
   if (hasCoord && cachedAutoGeo.source === 'windows' && ageMs < 6 * 60 * 60 * 1000 && !forceRetryWindows) {
-    // F3: Reverse-geocode at most once per 0.01° coordinate bucket
-    if (cachedAutoGeo.nameResolvedFor !== bucketNow) {
+    // R1/F3: Reverse-geocode only when bucket is unresolved or retry window has arrived (never permanently lock empty names)
+    if (shouldAttemptReverseGeo(cachedAutoGeo, bucketNow, now)) {
       const fixed = await reverseGeocodeBilingual(
         cachedAutoGeo.lat,
         cachedAutoGeo.lon,
         cachedAutoGeo.nameEn || cachedAutoGeo.name || '',
         cachedAutoGeo.country_code || ''
       );
-      cachedAutoGeo.nameKo = fixed.nameKo || cachedAutoGeo.nameKo || '';
-      cachedAutoGeo.nameEn = fixed.nameEn || cachedAutoGeo.nameEn || '';
-      cachedAutoGeo.name = cachedAutoGeo.nameKo || cachedAutoGeo.nameEn || '';
-      if (fixed.country_code) cachedAutoGeo.country_code = fixed.country_code;
-      cachedAutoGeo.nameResolvedFor = bucketNow;
+      recordReverseGeoOutcome(cachedAutoGeo, fixed, bucketNow, now);
       saveWeatherCache();
     }
     return cachedAutoGeo;
@@ -826,7 +876,7 @@ async function resolveAutoGeoLocation({ forceRetryWindows = false } = {}) {
 
   // F2: On startup, if disk cache is IP, ignore it once and recheck (don't block startup paint!)
   let wasUpgradeIpRecheck = false;
-  if (hasCoord && cachedAutoGeo.source === 'ip' && !upgradeIpRecheckDone) {
+  if (allowIpFallback && hasCoord && cachedAutoGeo.source === 'ip' && !upgradeIpRecheckDone) {
     upgradeIpRecheckDone = true;
     wasUpgradeIpRecheck = true;
   }
@@ -836,40 +886,55 @@ async function resolveAutoGeoLocation({ forceRetryWindows = false } = {}) {
   const winDisabled = !!(winRes && winRes.disabled);
   if (winRes && winRes.ok && typeof winRes.lat === 'number' && typeof winRes.lon === 'number') {
     const winBucket = formatCoordBucket(winRes.lat, winRes.lon);
-    let nameKo = '';
-    let nameEn = '';
-    let cc = '';
-    if (cachedAutoGeo.source === 'windows' && cachedAutoGeo.nameResolvedFor === winBucket) {
-      nameKo = cachedAutoGeo.nameKo || '';
-      nameEn = cachedAutoGeo.nameEn || '';
-      cc = cachedAutoGeo.country_code || '';
-    } else {
-      const names = await reverseGeocodeBilingual(winRes.lat, winRes.lon, '', '');
-      nameKo = names.nameKo || '';
-      nameEn = names.nameEn || '';
-      cc = names.country_code || '';
-    }
-    cachedAutoGeo = {
+    const nextGeo = {
       lat: winRes.lat,
       lon: winRes.lon,
-      name: nameKo || nameEn || '',
-      nameKo,
-      nameEn,
-      country_code: cc,
+      name: '',
+      nameKo: '',
+      nameEn: '',
+      country_code: '',
       source: 'windows',
       accMeters: (typeof winRes.accMeters === 'number') ? winRes.accMeters : -1,
       winGeoDisabled: false,
-      nameResolvedFor: winBucket,
+      nameResolvedFor: '',
+      nameRetryBucket: (cachedAutoGeo.nameRetryBucket === winBucket) ? cachedAutoGeo.nameRetryBucket : '',
+      nameRetryAt: (cachedAutoGeo.nameRetryBucket === winBucket) ? (Number(cachedAutoGeo.nameRetryAt) || 0) : 0,
+      nameFailCount: (cachedAutoGeo.nameRetryBucket === winBucket) ? (Number(cachedAutoGeo.nameFailCount) || 0) : 0,
       fetchedAt: now
     };
+    if (cachedAutoGeo.source === 'windows' && cachedAutoGeo.nameResolvedFor === winBucket && hasGeoName(cachedAutoGeo)) {
+      nextGeo.nameKo = cachedAutoGeo.nameKo || '';
+      nextGeo.nameEn = cachedAutoGeo.nameEn || '';
+      nextGeo.name = nextGeo.nameKo || nextGeo.nameEn;
+      nextGeo.country_code = cachedAutoGeo.country_code || '';
+      nextGeo.nameResolvedFor = winBucket;
+      nextGeo.nameRetryBucket = '';
+      nextGeo.nameRetryAt = 0;
+      nextGeo.nameFailCount = 0;
+    } else if (shouldAttemptReverseGeo(cachedAutoGeo, winBucket, now)) {
+      const names = await reverseGeocodeBilingual(winRes.lat, winRes.lon, '', '');
+      recordReverseGeoOutcome(nextGeo, names, winBucket, now);
+    }
+    cachedAutoGeo = nextGeo;
     const manualCountNow = Math.max(0, (config.weatherLocations || []).length - 1);
     if (config.weatherHideAuto && manualCountNow <= 2) {
       config.weatherHideAuto = false;
       saveConfig();
+      logDebug(`AUTO_GEO_UNHIDE:manual=${manualCountNow}`);
     }
     saveWeatherCache();
     logDebug(`AUTO_GEO:source=windows|bucket=${winBucket}|acc=${cachedAutoGeo.accMeters}`);
     return cachedAutoGeo;
+  }
+
+  // R3: When auto location is hidden, never fall back to IP geolocation
+  if (!allowIpFallback) {
+    if (hasCoord && cachedAutoGeo.winGeoDisabled !== winDisabled) {
+      cachedAutoGeo.winGeoDisabled = winDisabled;
+      saveWeatherCache();
+    }
+    logDebug(`AUTO_GEO_WIN_ONLY_MISS:winDisabled=${winDisabled}`);
+    return null;
   }
 
   // Record disabled state even if we fall back to IP
@@ -879,13 +944,9 @@ async function resolveAutoGeoLocation({ forceRetryWindows = false } = {}) {
       cachedAutoGeo.winGeoDisabled = winDisabled;
       saveWeatherCache();
     }
-    if (cachedAutoGeo.nameResolvedFor !== bucketNow) {
+    if (shouldAttemptReverseGeo(cachedAutoGeo, bucketNow, now)) {
       const fixed = await reverseGeocodeBilingual(cachedAutoGeo.lat, cachedAutoGeo.lon, cachedAutoGeo.nameEn || cachedAutoGeo.name || '', cachedAutoGeo.country_code || '');
-      cachedAutoGeo.nameKo = fixed.nameKo || cachedAutoGeo.nameKo || '';
-      cachedAutoGeo.nameEn = fixed.nameEn || cachedAutoGeo.nameEn || '';
-      cachedAutoGeo.name = cachedAutoGeo.nameKo || cachedAutoGeo.nameEn || '';
-      if (fixed.country_code) cachedAutoGeo.country_code = fixed.country_code;
-      cachedAutoGeo.nameResolvedFor = bucketNow;
+      recordReverseGeoOutcome(cachedAutoGeo, fixed, bucketNow, now);
       saveWeatherCache();
     }
     return cachedAutoGeo;
@@ -901,31 +962,44 @@ async function resolveAutoGeoLocation({ forceRetryWindows = false } = {}) {
     const parsed = cand.parse(raw);
     if (parsed) {
       const ipBucket = formatCoordBucket(parsed.lat, parsed.lon);
-      let nameKo = '';
-      let nameEn = parsed.city || '';
-      let cc = parsed.cc || '';
-      if (cachedAutoGeo.source === 'ip' && cachedAutoGeo.nameResolvedFor === ipBucket) {
-        nameKo = cachedAutoGeo.nameKo || '';
-        nameEn = cachedAutoGeo.nameEn || parsed.city || '';
-      } else {
-        const names = await reverseGeocodeBilingual(parsed.lat, parsed.lon, parsed.city || '', cc);
-        nameKo = names.nameKo || parsed.city || '';
-        nameEn = names.nameEn || parsed.city || '';
-        if (names.country_code) cc = names.country_code;
-      }
-      cachedAutoGeo = {
+      const nextGeo = {
         lat: parsed.lat,
         lon: parsed.lon,
-        name: nameKo || nameEn || '',
-        nameKo,
-        nameEn,
-        country_code: cc,
+        name: '',
+        nameKo: '',
+        nameEn: '',
+        country_code: parsed.cc || '',
         source: 'ip',
         accMeters: -1,
         winGeoDisabled: winDisabled,
-        nameResolvedFor: ipBucket,
+        nameResolvedFor: '',
+        nameRetryBucket: (cachedAutoGeo.nameRetryBucket === ipBucket) ? cachedAutoGeo.nameRetryBucket : '',
+        nameRetryAt: (cachedAutoGeo.nameRetryBucket === ipBucket) ? (Number(cachedAutoGeo.nameRetryAt) || 0) : 0,
+        nameFailCount: (cachedAutoGeo.nameRetryBucket === ipBucket) ? (Number(cachedAutoGeo.nameFailCount) || 0) : 0,
         fetchedAt: now
       };
+      if (cachedAutoGeo.source === 'ip' && cachedAutoGeo.nameResolvedFor === ipBucket && hasGeoName(cachedAutoGeo)) {
+        nextGeo.nameKo = cachedAutoGeo.nameKo || '';
+        nextGeo.nameEn = cachedAutoGeo.nameEn || parsed.city || '';
+        nextGeo.name = nextGeo.nameKo || nextGeo.nameEn;
+        nextGeo.nameResolvedFor = ipBucket;
+        nextGeo.nameRetryBucket = '';
+        nextGeo.nameRetryAt = 0;
+        nextGeo.nameFailCount = 0;
+      } else if (shouldAttemptReverseGeo(cachedAutoGeo, ipBucket, now)) {
+        const names = await reverseGeocodeBilingual(parsed.lat, parsed.lon, parsed.city || '', parsed.cc || '');
+        const merged = {
+          nameKo: (names && names.nameKo) || parsed.city || '',
+          nameEn: (names && names.nameEn) || parsed.city || '',
+          country_code: (names && names.country_code) || parsed.cc || ''
+        };
+        recordReverseGeoOutcome(nextGeo, merged, ipBucket, now);
+      } else if (parsed.city) {
+        nextGeo.nameKo = parsed.city;
+        nextGeo.nameEn = parsed.city;
+        nextGeo.name = parsed.city;
+      }
+      cachedAutoGeo = nextGeo;
       saveWeatherCache();
       logDebug(`AUTO_GEO:source=ip|bucket=${ipBucket}|winDisabled=${winDisabled}`);
       return cachedAutoGeo;
@@ -1077,6 +1151,51 @@ function scheduleNextWeatherFetch(succeeded) {
   weatherFetchTimer = setTimeout(() => { fetchWeather(); }, delayMs);
 }
 
+function handleNetChangeSignal() {
+  const now = Date.now();
+  const elapsed = now - lastNetChangeFetchAt;
+  const immediateRetry = (weatherRetryStep > 0);
+
+  if (lastNetChangeFetchAt === 0 || elapsed >= NET_CHANGE_MIN_INTERVAL_MS) {
+    if (netChangeWeatherTimer) {
+      if (immediateRetry) {
+        clearTimeout(netChangeWeatherTimer);
+        netChangeWeatherTimer = null;
+      } else {
+        return;
+      }
+    }
+    if (netChangeCoalesceTimer) {
+      clearTimeout(netChangeCoalesceTimer);
+      netChangeCoalesceTimer = null;
+    }
+    const run = () => {
+      netChangeWeatherTimer = null;
+      lastNetChangeFetchAt = Date.now();
+      logDebug(`NET_CHANGE_FETCH:immediate=${immediateRetry ? 1 : 0}|retryStep=${weatherRetryStep}`);
+      fetchWeather({ reason: 'net_change' });
+    };
+    if (immediateRetry) {
+      run();
+    } else {
+      netChangeWeatherTimer = setTimeout(run, 2000);
+    }
+    return;
+  }
+
+  if (netChangeCoalesceTimer) {
+    return;
+  }
+  const waitMs = Math.max(0, NET_CHANGE_MIN_INTERVAL_MS - elapsed);
+  logDebug(`NET_CHANGE_COALESCED:waitMs=${waitMs}`);
+  netChangeCoalesceTimer = setTimeout(() => {
+    netChangeCoalesceTimer = null;
+    lastNetChangeFetchAt = Date.now();
+    logDebug(`NET_CHANGE_FETCH:coalesced=1|retryStep=${weatherRetryStep}`);
+    fetchWeather({ reason: 'net_change' });
+  }, waitMs);
+}
+
 async function fetchWeather({ reason = 'timer' } = {}) {
   const t0 = Date.now();
   let ok = false;
@@ -1085,12 +1204,20 @@ async function fetchWeather({ reason = 'timer' } = {}) {
       ? config.weatherLocations.slice()
       : [{ mode: 'auto', name: '', lat: null, lon: null }];
     const hasHome = Boolean(config.weatherHomeOverride && typeof config.weatherHomeOverride.lat === 'number');
-    const skipAuto = (!hasHome && config.weatherHideAuto && locs.length > 1);
+    let skipAuto = (!hasHome && config.weatherHideAuto && locs.length > 1);
 
     if (hasHome) {
       const ho = config.weatherHomeOverride;
       locs[0] = { mode: 'manual_home', name: ho.nameKo || ho.nameEn || '', nameKo: ho.nameKo || '', nameEn: ho.nameEn || '', source: 'manual_home', lat: ho.lat, lon: ho.lon };
-    } else if (!skipAuto) {
+    } else if (skipAuto) {
+      // R3: When auto location is hidden, probe Windows Location ONLY (0 IP calls), respecting 6h cache
+      const geo = await resolveAutoGeoLocation({ forceRetryWindows: false, allowIpFallback: false });
+      const manualCountNow = Math.max(0, locs.length - 1);
+      if (geo && geo.source === 'windows' && !config.weatherHideAuto && manualCountNow <= 2) {
+        skipAuto = false;
+        locs[0] = { mode: 'auto', name: geo.nameKo || geo.name || '', nameKo: geo.nameKo || '', nameEn: geo.nameEn || '', source: 'windows', lat: geo.lat, lon: geo.lon };
+      }
+    } else {
       const geo = await resolveAutoGeoLocation({ forceRetryWindows: (reason === 'net_change' || reason === 'manual') });
       if (geo && typeof geo.lat === 'number' && typeof geo.lon === 'number') {
         locs[0] = { mode: 'auto', name: geo.nameKo || geo.name || '', nameKo: geo.nameKo || '', nameEn: geo.nameEn || '', source: geo.source || 'ip', lat: geo.lat, lon: geo.lon };
@@ -1993,11 +2120,7 @@ function startFullscreenWatcher() {
           }
         } else if (line.trim() === 'NET_CHANGE') {
           logDebug('NET_CHANGE received');
-          if (netChangeWeatherTimer) clearTimeout(netChangeWeatherTimer);
-          netChangeWeatherTimer = setTimeout(() => {
-            netChangeWeatherTimer = null;
-            fetchWeather({ reason: 'net_change' });
-          }, 2000);
+          handleNetChangeSignal();
         } else if (line.startsWith('WIN_GEO:')) {
           const gRaw = line.substring(8).trim();
           let geoRes = { ok: false, disabled: false };
@@ -3033,17 +3156,25 @@ ipcMain.handle('get-weather-state', () => {
 
 ipcMain.handle('set-weather-home-override', async (event, payload) => {
   let loc = payload;
+  let promotedFromIndex = -1;
   if (payload && typeof payload.fromIndex === 'number') {
     const idx = payload.fromIndex;
     const list = config.weatherLocations || [];
     if (idx >= 1 && idx < list.length) {
       loc = list[idx];
-      config.weatherLocations.splice(idx, 1);
-      if (cachedWeatherList.length > idx) cachedWeatherList.splice(idx, 1);
+      promotedFromIndex = idx;
     }
   }
   if (!loc || typeof loc.lat !== 'number' || typeof loc.lon !== 'number') {
     return { ok: false, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
+  }
+  const manualAfter = (config.weatherLocations || []).slice(1).filter((_, i) => (i + 1) !== promotedFromIndex);
+  if (manualAfter.length > 2) {
+    return { ok: false, limitReached: true, weatherLocations: buildWeatherLocationsForUI(), activeWeatherIndex: config.activeWeatherIndex, weatherHideAuto: !!config.weatherHideAuto, weatherHomeOverride: config.weatherHomeOverride || null, weather: cachedWeather };
+  }
+  if (promotedFromIndex >= 1) {
+    config.weatherLocations.splice(promotedFromIndex, 1);
+    if (cachedWeatherList.length > promotedFromIndex) cachedWeatherList.splice(promotedFromIndex, 1);
   }
   config.weatherHomeOverride = {
     lat: loc.lat,
@@ -3063,7 +3194,38 @@ ipcMain.handle('set-weather-home-override', async (event, payload) => {
 });
 
 ipcMain.handle('clear-weather-home-override', async () => {
+  const prevHome = config.weatherHomeOverride;
   config.weatherHomeOverride = null;
+  const manualLocs = (config.weatherLocations || []).slice(1);
+  if (prevHome && typeof prevHome.lat === 'number' && typeof prevHome.lon === 'number' && manualLocs.length <= 2) {
+    const dup = manualLocs.some((m) => Math.abs(m.lat - prevHome.lat) < 0.01 && Math.abs(m.lon - prevHome.lon) < 0.01);
+    if (!dup) {
+      config.weatherLocations = [
+        config.weatherLocations[0] || { mode: 'auto', name: '', lat: null, lon: null },
+        ...manualLocs,
+        {
+          mode: 'manual',
+          name: prevHome.nameKo || prevHome.nameEn || '',
+          nameKo: prevHome.nameKo || '',
+          nameEn: prevHome.nameEn || '',
+          country_code: prevHome.country_code || '',
+          lat: prevHome.lat,
+          lon: prevHome.lon
+        }
+      ];
+      if (config.weatherLocations.length - 1 >= 3) {
+        config.weatherHideAuto = true;
+        config.activeWeatherIndex = 1;
+      } else {
+        config.weatherHideAuto = false;
+        config.activeWeatherIndex = 0;
+      }
+    } else {
+      config.activeWeatherIndex = 0;
+    }
+  } else {
+    config.activeWeatherIndex = 0;
+  }
   cachedWeatherList[0] = null;
   saveConfig();
   saveWeatherCache();

@@ -2538,6 +2538,7 @@ function renderWeatherUI(w) {
 }
 
 let currentWeatherHideAuto = false;
+let weatherAddDisabled = false;
 function renderSavedWeatherList(locs, activeIdx, hideAuto) {
   if (typeof hideAuto === 'boolean') currentWeatherHideAuto = hideAuto;
   if (!weatherSavedList) return;
@@ -2547,9 +2548,12 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto) {
   const isHomeOverride = !!autoItem.isHomeOverride || autoItem.source === 'manual_home';
   const autoHidden = !isHomeOverride && manualCount >= 1 && (currentWeatherHideAuto || manualCount >= 3);
   const maxManual = autoHidden ? 3 : 2;
+  const isHomeAndFull = isHomeOverride && manualCount >= 2;
+  weatherAddDisabled = isHomeAndFull;
+  const searchDisabled = !isHomeAndFull && manualCount >= maxManual;
   const visibleCount = autoHidden ? manualCount : (1 + manualCount);
-  if (btnWeatherSearch) btnWeatherSearch.disabled = manualCount >= maxManual;
-  if (weatherLocInput) weatherLocInput.disabled = manualCount >= maxManual;
+  if (btnWeatherSearch) btnWeatherSearch.disabled = searchDisabled;
+  if (weatherLocInput) weatherLocInput.disabled = searchDisabled;
   weatherSavedList.innerHTML = '';
 
   const autoRow = document.createElement('div');
@@ -2691,7 +2695,9 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto) {
   if (visibleCount >= 3) {
     const hint = document.createElement('div');
     hint.className = 'gear-weather-limit';
-    hint.textContent = typeof window.t === 'function' ? window.t('gearWeatherLimitHint') : '최대 3곳 등록됨 (3/3)';
+    hint.textContent = typeof window.t === 'function'
+      ? window.t(isHomeAndFull ? 'gearWeatherPinOnlyHint' : 'gearWeatherLimitHint')
+      : (isHomeAndFull ? '최대 3곳 등록됨 (3/3) · 검색 후 📌 내 위치로 변경 가능' : '최대 3곳 등록됨 (3/3)');
     weatherSavedList.appendChild(hint);
   }
 }
@@ -2725,7 +2731,7 @@ async function runWeatherLocationSearch() {
     weatherLocResults.innerHTML = '';
     items.forEach((item) => {
       const div = document.createElement('div');
-      div.className = 'gear-weather-item gear-weather-item-row';
+      div.className = 'gear-weather-item gear-weather-item-row' + (weatherAddDisabled ? ' add-disabled' : '');
       const nameSpan = document.createElement('span');
       nameSpan.textContent = item.name;
       const pinBtn = document.createElement('button');
@@ -2752,6 +2758,7 @@ async function runWeatherLocationSearch() {
       div.appendChild(pinBtn);
       div.addEventListener('click', async (e) => {
         e.stopPropagation();
+        if (weatherAddDisabled) return;
         weatherLocResults.style.display = 'none';
         weatherLocInput.value = '';
         if (window.api.addWeatherLocation) {
