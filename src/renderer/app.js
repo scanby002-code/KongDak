@@ -2504,9 +2504,10 @@ function buildWeatherSvg(condition, size, isCard) {
 function renderWeatherUI(w) {
   if (!w) return;
   const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
-  let condText = w.condition || '흐림';
+  const rawCond = w.condition || '흐림';
+  let condText = (rawCond === '구름 조금') ? '구름조금' : rawCond;
   if (isEn) {
-    const condMap = { '맑음': 'Clear', '구름 조금': 'Partly Cloudy', '흐림': 'Cloudy', '비': 'Rain', '눈': 'Snow', '안개': 'Fog', '뇌우': 'Thunderstorm' };
+    const condMap = { '맑음': 'Clear', '구름조금': 'Fair', '구름 조금': 'Fair', '흐림': 'Cloudy', '비': 'Rain', '눈': 'Snow', '안개': 'Fog', '뇌우': 'Storm' };
     condText = condMap[condText] || condText;
   }
   if (weatherDesc) weatherDesc.textContent = condText;

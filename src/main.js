@@ -824,7 +824,16 @@ try {
       };
     }
     if (wc && Array.isArray(wc.weatherList)) {
-      cachedWeatherList = wc.weatherList;
+      cachedWeatherList = wc.weatherList.map((entry) => {
+        if (entry && (entry.condition === '구름 조금' || entry.desc === '구름 조금')) {
+          return {
+            ...entry,
+            condition: entry.condition === '구름 조금' ? '구름조금' : entry.condition,
+            desc: entry.desc === '구름 조금' ? '구름조금' : entry.desc
+          };
+        }
+        return entry;
+      });
     }
     const hasHomeInit = Boolean(config.weatherHomeOverride && typeof config.weatherHomeOverride.lat === 'number');
     const idx = Math.min(Math.max(0, config.activeWeatherIndex || 0), Math.max(0, (config.weatherLocations || []).length - 1));
@@ -1112,7 +1121,7 @@ function mapWmoWeatherCode(code, isDay = 1) {
   const c = Number(code);
   const night = (isDay === 0 || isDay === false);
   if (c === 0 || c === 1) return { icon: night ? 'clear-night' : 'sunny', condition: '맑음' };
-  if (c === 2) return { icon: night ? 'partly-night' : 'partly', condition: '구름 조금' };
+  if (c === 2) return { icon: night ? 'partly-night' : 'partly', condition: '구름조금' };
   if (c === 3) return { icon: 'cloudy', condition: '흐림' };
   if (c === 45 || c === 48) return { icon: 'fog', condition: '안개' };
   if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82)) return { icon: 'rain', condition: '비' };
@@ -1354,8 +1363,15 @@ async function fetchWeather({ reason = 'timer' } = {}) {
         const hum = (typeof item.current.relative_humidity_2m === 'number')
           ? Math.round(item.current.relative_humidity_2m)
           : '--';
-        const isDayVal = (typeof item.current.is_day === 'number') ? item.current.is_day : 1;
-        const mapped = mapWmoWeatherCode(item.current.weather_code, isDayVal);
+        const testWmoRaw = process.env.PULSEDOCK_TEST_WMO_CODE;
+        const wmoCodeEffective = (testWmoRaw !== undefined && testWmoRaw !== '' && !isNaN(Number(testWmoRaw)))
+          ? Number(testWmoRaw)
+          : item.current.weather_code;
+        const testDayRaw = process.env.PULSEDOCK_TEST_WMO_DAY;
+        const isDayVal = (testDayRaw === '0' || testDayRaw === '1')
+          ? Number(testDayRaw)
+          : ((typeof item.current.is_day === 'number') ? item.current.is_day : 1);
+        const mapped = mapWmoWeatherCode(wmoCodeEffective, isDayVal);
         nextList[idx] = {
           temp,
           condition: mapped.condition,
@@ -2920,7 +2936,7 @@ function sendStripMetrics() {
   let wcond = (cachedWeather && cachedWeather.condition) ? String(cachedWeather.condition) : '흐림';
   const isEn = config.lang === 'en' || (config.lang === 'auto' && !(app.getLocale() || '').toLowerCase().startsWith('ko'));
   if (isEn) {
-    const condMap = { '맑음': 'Clear', '구름 조금': 'Partly Cloudy', '흐림': 'Cloudy', '비': 'Rain', '눈': 'Snow', '안개': 'Fog', '뇌우': 'Thunderstorm' };
+    const condMap = { '맑음': 'Clear', '구름조금': 'Fair', '구름 조금': 'Fair', '흐림': 'Cloudy', '비': 'Rain', '눈': 'Snow', '안개': 'Fog', '뇌우': 'Storm' };
     wcond = condMap[wcond] || wcond;
   }
   const rxNum = Number(lastStripMetrics.rx) || 0;
