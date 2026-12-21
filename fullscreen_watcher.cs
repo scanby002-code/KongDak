@@ -18,6 +18,7 @@ class FullscreenWatcher
     static StreamWriter utf8Stdout = null;
 
     static int geoLocateBusy = 0;
+    static long lastNetChangeEmitTicks = 0;
 
     static void TriggerWindowsGeoLocate()
     {
@@ -27,15 +28,24 @@ class FullscreenWatcher
             GeoCoordinateWatcher watcher = null;
             try
             {
+                string testGeoMode = Environment.GetEnvironmentVariable("PULSEDOCK_TEST_WIN_GEO");
+                if (string.Equals(testGeoMode, "disabled", StringComparison.OrdinalIgnoreCase))
+                {
+                    WriteStdoutLine("WIN_GEO:fail|disabled");
+                    return;
+                }
                 ManualResetEvent doneEvt = new ManualResetEvent(false);
                 double outLat = double.NaN;
                 double outLon = double.NaN;
+                double outAcc = -1;
                 bool ok = false;
+                bool isDisabled = false;
                 watcher = new GeoCoordinateWatcher(GeoPositionAccuracy.Default);
                 watcher.StatusChanged += delegate(object sender, GeoPositionStatusChangedEventArgs e)
                 {
                     if (e.Status == GeoPositionStatus.Disabled)
                     {
+                        isDisabled = true;
                         try { doneEvt.Set(); } catch { }
                     }
                     else if (e.Status == GeoPositionStatus.Ready)
@@ -47,6 +57,8 @@ class FullscreenWatcher
                             {
                                 outLat = coord.Latitude;
                                 outLon = coord.Longitude;
+                                outAcc = (!double.IsNaN(coord.HorizontalAccuracy) && !double.IsInfinity(coord.HorizontalAccuracy) && coord.HorizontalAccuracy >= 0)
+                                    ? Math.Round(coord.HorizontalAccuracy) : -1;
                                 ok = true;
                                 doneEvt.Set();
                             }
@@ -63,6 +75,8 @@ class FullscreenWatcher
                         {
                             outLat = coord.Latitude;
                             outLon = coord.Longitude;
+                            outAcc = (!double.IsNaN(coord.HorizontalAccuracy) && !double.IsInfinity(coord.HorizontalAccuracy) && coord.HorizontalAccuracy >= 0)
+                                ? Math.Round(coord.HorizontalAccuracy) : -1;
                             ok = true;
                             doneEvt.Set();
                         }
@@ -71,33 +85,39 @@ class FullscreenWatcher
                 };
                 if (watcher.TryStart(false, TimeSpan.FromMilliseconds(1500)))
                 {
-                    if (!ok)
+                    if (!ok && !isDisabled)
                     {
                         var coord = watcher.Position.Location;
                         if (!coord.IsUnknown && !double.IsNaN(coord.Latitude) && !double.IsNaN(coord.Longitude))
                         {
                             outLat = coord.Latitude;
                             outLon = coord.Longitude;
+                            outAcc = (!double.IsNaN(coord.HorizontalAccuracy) && !double.IsInfinity(coord.HorizontalAccuracy) && coord.HorizontalAccuracy >= 0)
+                                ? Math.Round(coord.HorizontalAccuracy) : -1;
                             ok = true;
                         }
                     }
-                    if (!ok)
+                    if (!ok && !isDisabled)
                     {
                         doneEvt.WaitOne(2500);
                     }
                 }
+                if (watcher.Permission == GeoPositionPermission.Denied || watcher.Status == GeoPositionStatus.Disabled)
+                {
+                    isDisabled = true;
+                }
                 if (ok)
                 {
-                    WriteStdoutLine(string.Format(CultureInfo.InvariantCulture, "WIN_GEO:ok|{0:F5}|{1:F5}", outLat, outLon));
+                    WriteStdoutLine(string.Format(CultureInfo.InvariantCulture, "WIN_GEO:ok|{0:F5}|{1:F5}|{2:F0}", outLat, outLon, outAcc));
                 }
                 else
                 {
-                    WriteStdoutLine("WIN_GEO:fail");
+                    WriteStdoutLine(isDisabled ? "WIN_GEO:fail|disabled" : "WIN_GEO:fail|unavailable");
                 }
             }
             catch
             {
-                WriteStdoutLine("WIN_GEO:fail");
+                WriteStdoutLine("WIN_GEO:fail|unavailable");
             }
             finally
             {
@@ -7201,6 +7221,20 @@ class FullscreenWatcher
 
         EmitDrivesIfChanged(true);
         WriteStdoutLine("TRAY_THEME:light=" + (ReadSystemUsesLightTheme() ? "1" : "0"));
+        try
+        {
+            NetworkChange.NetworkAddressChanged += delegate
+            {
+                long nowTicks = DateTime.UtcNow.Ticks;
+                long prevTicks = Interlocked.Read(ref lastNetChangeEmitTicks);
+                if (nowTicks - prevTicks >= TimeSpan.TicksPerMillisecond * 1500)
+                {
+                    Interlocked.Exchange(ref lastNetChangeEmitTicks, nowTicks);
+                    WriteStdoutLine("NET_CHANGE");
+                }
+            };
+        }
+        catch { }
         if (!forceDxgiGpuTest) InitNVML();
         if (!nvmlLoaded || forceDxgiGpuTest)
         {

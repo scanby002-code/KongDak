@@ -2481,16 +2481,30 @@ function renderWeatherUI(w) {
   if (weatherTemp) weatherTemp.textContent = `${w.temp}°C`;
   if (cardWeatherVal) cardWeatherVal.textContent = `${w.temp}°C ${condText}`;
   if (cardWeatherSub) {
-    const rawLoc = isEn
-      ? (w.nameEn || w.locationName || 'Auto')
-      : (w.nameKo || w.locationName || '자동 위치');
+    const fallbackLocName = typeof window.t === 'function'
+      ? window.t('weatherFallbackName')
+      : (isEn ? 'Current location' : '현재 위치');
+    const rawLoc = (isEn
+      ? (w.nameEn || w.nameKo || w.locationName || '')
+      : (w.nameKo || w.nameEn || w.locationName || '')).trim() || fallbackLocName;
     const total = Number(w.totalLocations) || 1;
-    const dispIdx = (typeof w.displayIndex === 'number') ? w.displayIndex : (Number(w.activeIndex) || 0);
-    const ipSuffix = (Number(w.activeIndex) === 0 && w.source === 'ip')
-      ? (typeof window.t === 'function' ? window.t('weatherIpSuffix') : (isEn ? ' · by IP' : ' · IP 기준'))
-      : '';
+    const activeIdxNum = Number(w.activeIndex) || 0;
+    const dispIdx = (typeof w.displayIndex === 'number') ? w.displayIndex : activeIdxNum;
+    let srcSuffix = '';
+    if (activeIdxNum === 0) {
+      if (w.isHomeOverride || w.source === 'manual_home') {
+        srcSuffix = typeof window.t === 'function' ? window.t('weatherHomeSuffix') : (isEn ? ' · set manually' : ' · 직접 지정');
+      } else if (w.source === 'windows') {
+        const accKm = (typeof w.accMeters === 'number' && w.accMeters > 1000) ? Math.max(1, Math.round(w.accMeters / 1000)) : 0;
+        srcSuffix = accKm > 0
+          ? (typeof window.t === 'function' ? window.t('weatherWinAccSuffix', { km: accKm }) : (isEn ? ` · Windows location · ~${accKm}km accuracy` : ` · Windows 위치 · 약 ${accKm}km 오차`))
+          : (typeof window.t === 'function' ? window.t('weatherWinSuffix') : (isEn ? ' · Windows location' : ' · Windows 위치'));
+      } else if (w.source === 'ip') {
+        srcSuffix = typeof window.t === 'function' ? window.t('weatherIpSuffix') : (isEn ? ' · by IP · may be inaccurate' : ' · IP 기준 · 부정확할 수 있음');
+      }
+    }
     const countSuffix = total > 1 ? ` (${dispIdx + 1}/${total})` : '';
-    const locLabel = `${rawLoc}${ipSuffix}${countSuffix}`;
+    const locLabel = `${rawLoc}${srcSuffix}${countSuffix}`;
     cardWeatherSub.textContent = typeof window.t === 'function'
       ? window.t('weatherHumidity', { hum: w.humidity, loc: locLabel })
       : `습도: ${w.humidity}% · ${locLabel}`;
@@ -2529,34 +2543,60 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto) {
   if (!weatherSavedList) return;
   const list = Array.isArray(locs) && locs.length > 0 ? locs : [{ mode: 'auto', name: '' }];
   const manualCount = Math.max(0, list.length - 1);
-  const autoHidden = manualCount >= 1 && (currentWeatherHideAuto || manualCount >= 3);
+  const autoItem = list[0] || {};
+  const isHomeOverride = !!autoItem.isHomeOverride || autoItem.source === 'manual_home';
+  const autoHidden = !isHomeOverride && manualCount >= 1 && (currentWeatherHideAuto || manualCount >= 3);
   const maxManual = autoHidden ? 3 : 2;
   const visibleCount = autoHidden ? manualCount : (1 + manualCount);
   if (btnWeatherSearch) btnWeatherSearch.disabled = manualCount >= maxManual;
   if (weatherLocInput) weatherLocInput.disabled = manualCount >= maxManual;
   weatherSavedList.innerHTML = '';
 
-  const autoItem = list[0];
   const autoRow = document.createElement('div');
   autoRow.className = 'gear-weather-saved-item' + (!autoHidden && (activeIdx || 0) === 0 ? ' active' : '');
   if (autoHidden) autoRow.style.opacity = '0.55';
   const autoLbl = document.createElement('span');
   const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
-  const autoName = autoItem
-    ? (isEn ? (autoItem.nameEn || autoItem.name || '') : (autoItem.nameKo || autoItem.name || '')).trim()
-    : '';
-  const isIpSrc = autoItem && autoItem.source === 'ip';
+  const fallbackName = typeof window.t === 'function' ? window.t('weatherFallbackName') : (isEn ? 'Current location' : '현재 위치');
+  const autoName = (isEn ? (autoItem.nameEn || autoItem.nameKo || autoItem.name || '') : (autoItem.nameKo || autoItem.nameEn || autoItem.name || '')).trim() || fallbackName;
+  const isIpSrc = !isHomeOverride && autoItem.source === 'ip';
+  const accKm = (!isHomeOverride && autoItem.source === 'windows' && typeof autoItem.accMeters === 'number' && autoItem.accMeters > 1000)
+    ? Math.max(1, Math.round(autoItem.accMeters / 1000))
+    : 0;
   if (typeof window.t === 'function') {
-    autoLbl.textContent = autoName
-      ? window.t(isIpSrc ? 'weatherCurrentLocIp' : 'weatherCurrentLoc', { loc: autoName })
-      : window.t('weatherCurrentLocSimple');
+    if (isHomeOverride) {
+      autoLbl.textContent = window.t('weatherCurrentLocHome', { loc: autoName });
+    } else if (isIpSrc) {
+      autoLbl.textContent = window.t('weatherCurrentLocIp', { loc: autoName });
+    } else if (autoItem.source === 'windows') {
+      autoLbl.textContent = accKm > 0
+        ? window.t('weatherCurrentLocWinAcc', { loc: autoName, km: accKm })
+        : window.t('weatherCurrentLoc', { loc: autoName });
+    } else {
+      autoLbl.textContent = window.t('weatherCurrentLocSimple');
+    }
   } else {
-    autoLbl.textContent = autoName
-      ? `📍 현재 위치 (${autoName} · ${isIpSrc ? 'IP 기준' : '자동'})`
-      : '📍 현재 위치 (자동)';
+    autoLbl.textContent = isHomeOverride
+      ? `📍 현재 위치 (${autoName} · 직접 지정)`
+      : (isIpSrc ? `📍 현재 위치 (${autoName} · IP 기준 · 부정확할 수 있음)` : `📍 현재 위치 (${autoName} · Windows 위치)`);
   }
   autoRow.appendChild(autoLbl);
-  if (manualCount >= 1) {
+  if (isHomeOverride) {
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'gear-weather-del-btn';
+    clearBtn.style.fontSize = '10px';
+    clearBtn.textContent = typeof window.t === 'function' ? window.t('weatherPinHomeClear') : '해제';
+    clearBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (window.api && window.api.clearWeatherHomeOverride) {
+        const res = await window.api.clearWeatherHomeOverride();
+        if (res && res.weather) renderWeatherUI(res.weather);
+        renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex, res && res.weatherHideAuto);
+      }
+    });
+    autoRow.appendChild(clearBtn);
+  } else if (manualCount >= 1) {
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.className = 'gear-weather-del-btn';
@@ -2585,12 +2625,43 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto) {
   });
   weatherSavedList.appendChild(autoRow);
 
+  // F7: Situational 1-line guidance when IP fallback or accuracy > 10km (hidden when home override is active)
+  const needsAccuracyHint = !isHomeOverride && !autoHidden && (isIpSrc || (typeof autoItem.accMeters === 'number' && autoItem.accMeters > 10000));
+  if (needsAccuracyHint) {
+    const hintEl = document.createElement('div');
+    hintEl.className = 'gear-weather-hint';
+    if (autoItem.winGeoDisabled) {
+      hintEl.textContent = typeof window.t === 'function'
+        ? window.t('weatherHintWinDisabled')
+        : 'Windows 설정 › 개인 정보 › 위치를 켜면 더 정확해집니다';
+    } else {
+      hintEl.textContent = typeof window.t === 'function'
+        ? window.t('weatherHintLowAcc')
+        : '📌 내 위치로 고정하거나, Wi-Fi가 있는 PC는 Wi-Fi를 켜 두면(연결하지 않아도 됨) 더 정확해집니다';
+    }
+    weatherSavedList.appendChild(hintEl);
+  }
+
   for (let i = 1; i < list.length; i++) {
     const item = list[i];
     const row = document.createElement('div');
     row.className = 'gear-weather-saved-item' + (activeIdx === i ? ' active' : '');
     const lbl = document.createElement('span');
-    lbl.textContent = (isEn ? (item.nameEn || item.name) : (item.nameKo || item.name)) || `${item.lat.toFixed(2)}, ${item.lon.toFixed(2)}`;
+    lbl.textContent = (isEn ? (item.nameEn || item.nameKo || item.name) : (item.nameKo || item.nameEn || item.name)) || fallbackName;
+    const actions = document.createElement('div');
+    actions.className = 'gear-weather-saved-actions';
+    const pinBtn = document.createElement('button');
+    pinBtn.type = 'button';
+    pinBtn.className = 'gear-weather-pin-btn';
+    pinBtn.textContent = typeof window.t === 'function' ? window.t('weatherPinHomeBtn') : '📌 내 위치로';
+    pinBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (window.api && window.api.setWeatherHomeOverride) {
+        const res = await window.api.setWeatherHomeOverride({ fromIndex: i });
+        if (res && res.weather) renderWeatherUI(res.weather);
+        renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex, res && res.weatherHideAuto);
+      }
+    });
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'gear-weather-del-btn';
@@ -2603,8 +2674,10 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto) {
         renderSavedWeatherList(res && res.weatherLocations, res && res.activeWeatherIndex, res && res.weatherHideAuto);
       }
     });
+    actions.appendChild(pinBtn);
+    actions.appendChild(del);
     row.appendChild(lbl);
-    row.appendChild(del);
+    row.appendChild(actions);
     row.addEventListener('click', async (e) => {
       e.stopPropagation();
       if (window.api && window.api.selectWeatherIndex) {
@@ -2652,8 +2725,31 @@ async function runWeatherLocationSearch() {
     weatherLocResults.innerHTML = '';
     items.forEach((item) => {
       const div = document.createElement('div');
-      div.className = 'gear-weather-item';
-      div.textContent = item.name;
+      div.className = 'gear-weather-item gear-weather-item-row';
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = item.name;
+      const pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = 'gear-weather-pin-btn';
+      pinBtn.textContent = typeof window.t === 'function' ? window.t('weatherPinHomeBtn') : '📌 내 위치로';
+      pinBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        weatherLocResults.style.display = 'none';
+        weatherLocInput.value = '';
+        if (window.api.setWeatherHomeOverride) {
+          const res = await window.api.setWeatherHomeOverride({
+            nameKo: item.nameKo || item.shortName || item.name,
+            nameEn: item.nameEn || item.shortName || item.name,
+            country_code: item.country_code || '',
+            lat: item.lat,
+            lon: item.lon
+          });
+          if (res && res.weather) renderWeatherUI(res.weather);
+          if (res && res.weatherLocations) renderSavedWeatherList(res.weatherLocations, res.activeWeatherIndex, res.weatherHideAuto);
+        }
+      });
+      div.appendChild(nameSpan);
+      div.appendChild(pinBtn);
       div.addEventListener('click', async (e) => {
         e.stopPropagation();
         weatherLocResults.style.display = 'none';
@@ -2663,11 +2759,12 @@ async function runWeatherLocationSearch() {
             name: item.shortName || item.name,
             nameKo: item.nameKo || item.shortName || item.name,
             nameEn: item.nameEn || item.shortName || item.name,
+            country_code: item.country_code || '',
             lat: item.lat,
             lon: item.lon
           });
           if (res && res.weather) renderWeatherUI(res.weather);
-          if (res && res.weatherLocations) renderSavedWeatherList(res.weatherLocations, res.activeWeatherIndex);
+          if (res && res.weatherLocations) renderSavedWeatherList(res.weatherLocations, res.activeWeatherIndex, res.weatherHideAuto);
         }
       });
       weatherLocResults.appendChild(div);

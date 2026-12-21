@@ -3186,6 +3186,8 @@ body.bg-light .gear-weather-results {
   cursor: pointer;
   padding: 0 3px;
   font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .gear-weather-del-btn:hover {
   opacity: 1;
@@ -3228,6 +3230,46 @@ body.bg-light .gear-weather-results {
 }
 .gear-weather-saved-item {
   cursor: pointer;
+}
+.gear-weather-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.gear-weather-pin-btn {
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.12);
+  color: inherit;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.gear-weather-pin-btn:hover {
+  background: rgba(56, 189, 248, 0.28);
+}
+.gear-weather-saved-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.gear-weather-hint {
+  font-size: 10px;
+  line-height: 1.35;
+  word-break: keep-all;
+  opacity: 0.82;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+body.bg-light .gear-weather-hint {
+  background: rgba(245, 158, 11, 0.14);
+  color: #78350f;
 }
 .clickable-card {
   cursor: pointer;
