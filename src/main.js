@@ -7,6 +7,8 @@ const isWin10 = (process.platform === 'win32' && osBuildNum > 0 && osBuildNum < 
 const net = require('net');
 const https = require('https');
 const { spawn } = require('child_process');
+const { createMetricsHistory } = require('./metricsHistory');
+const metricsHistory = createMetricsHistory();
 
 // App identity & clean custom data directory
 if (process.platform === 'win32') {
@@ -201,6 +203,9 @@ function setFlyoutState(open, source = 'strip', anchorBounds = null) {
 
     const targetBounds = getTargetBounds(isFlyoutOpen);
     applyWindowBoundsSafe(mainWindow, targetBounds);
+    if (isFlyoutOpen) {
+      mainWindow.webContents.send('metrics-history-snapshot', metricsHistory.getSnapshot());
+    }
     mainWindow.webContents.send('toggle-flyout-state', {
       isOpen: isFlyoutOpen,
       stripMode: !!config.taskbarStrip,
@@ -3883,6 +3888,10 @@ ipcMain.handle('get-config', () => {
   return { ...config, isWin10 };
 });
 
+ipcMain.handle('get-metrics-history', () => {
+  return metricsHistory.getSnapshot();
+});
+
 ipcMain.handle('get-monitors', () => {
   const list = getOrderedDisplays();
   const activeIdx = (typeof config.targetMonitorIndex === 'number' && config.targetMonitorIndex >= 0 && config.targetMonitorIndex < list.length) ? config.targetMonitorIndex : 0;
@@ -4367,6 +4376,13 @@ async function collectMetrics() {
       systemSummary: systemSummary
     };
 
+    const metricsSample = metricsHistory.recordSample({
+      cpu: Math.round(load.current),
+      ram: memPercent,
+      down: Math.round(rx_sec),
+      up: Math.round(tx_sec)
+    });
+
     lastStripMetrics = {
       cpu: Math.round(load.current),
       gpu: (cachedGpu && typeof cachedGpu.usage === 'number') ? Math.round(cachedGpu.usage) : -1,
@@ -4381,6 +4397,7 @@ async function collectMetrics() {
     }
 
     if (mainWindow && !mainWindow.isDestroyed() && (!config.taskbarStrip || isFlyoutOpen)) {
+      payload.sample = metricsSample;
       mainWindow.webContents.send('metrics-update', payload);
     }
   } catch (err) {
@@ -4460,12 +4477,14 @@ app.whenReady().then(() => {
   });
   powerMonitor.on('suspend', () => {
     isSystemSuspended = true;
+    metricsHistory.markSuspend();
     logDebug('powerMonitor: suspend (DISK_OFF)');
     syncWatcherDiskState();
     updateMetricsSchedule();
   });
   powerMonitor.on('resume', () => {
     isSystemSuspended = false;
+    metricsHistory.markResume();
     stripHungCount = 0;
     stripResumeGraceUntilMs = Date.now() + 10000;
     logDebug('powerMonitor: resume (restore disk, 10s hung grace)');

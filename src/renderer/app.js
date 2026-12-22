@@ -8,37 +8,27 @@ let currentMode = 'taskbar';
 let isAlwaysOnTop = true;
 let currentRange = 'realtime'; // 'realtime' | '1m' | '10m' | '30m' | '1h'
 
-// Multi-range history buffers (60 data points per range)
-const MAX_HISTORY = 60;
-const historyBuffers = {
-  cpu: {
-    realtime: new Array(MAX_HISTORY).fill(25),
-    '1m': new Array(MAX_HISTORY).fill(25),
-    '10m': new Array(MAX_HISTORY).fill(25),
-    '30m': new Array(MAX_HISTORY).fill(25),
-    '1h': new Array(MAX_HISTORY).fill(25)
-  },
-  ram: {
-    realtime: new Array(MAX_HISTORY).fill(80),
-    '1m': new Array(MAX_HISTORY).fill(80),
-    '10m': new Array(MAX_HISTORY).fill(80),
-    '30m': new Array(MAX_HISTORY).fill(80),
-    '1h': new Array(MAX_HISTORY).fill(80)
-  },
-  netDown: {
-    realtime: new Array(MAX_HISTORY).fill(1024 * 5),
-    '1m': new Array(MAX_HISTORY).fill(1024 * 5),
-    '10m': new Array(MAX_HISTORY).fill(1024 * 5),
-    '30m': new Array(MAX_HISTORY).fill(1024 * 5),
-    '1h': new Array(MAX_HISTORY).fill(1024 * 5)
-  },
-  netUp: {
-    realtime: new Array(MAX_HISTORY).fill(1024 * 200),
-    '1m': new Array(MAX_HISTORY).fill(1024 * 200),
-    '10m': new Array(MAX_HISTORY).fill(1024 * 200),
-    '30m': new Array(MAX_HISTORY).fill(1024 * 200),
-    '1h': new Array(MAX_HISTORY).fill(1024 * 200)
-  }
+// Time-based history store fed by main.js monotonic recorder (starts empty, zero fake data)
+const RANGE_META = {
+  realtime: { key: 'raw', windowMs: 30 * 1000, bucketMs: 0, gapMs: 12 * 1000 },
+  '1m': { key: 'raw', windowMs: 60 * 1000, bucketMs: 0, gapMs: 12 * 1000 },
+  '10m': { key: 'm10', windowMs: 10 * 60 * 1000, bucketMs: 10 * 1000, gapMs: 15 * 1000 },
+  '30m': { key: 'm30', windowMs: 30 * 60 * 1000, bucketMs: 30 * 1000, gapMs: 45 * 1000 },
+  '1h': { key: 'h1', windowMs: 60 * 60 * 1000, bucketMs: 60 * 1000, gapMs: 90 * 1000 }
+};
+
+let metricsHistoryStore = {
+  now: 0,
+  raw: [],
+  m10: [],
+  m30: [],
+  h1: []
+};
+const lastChartEndpoints = {
+  cpu: null,
+  ram: null,
+  netDown: null,
+  netUp: null
 };
 
 let tickCount = 0;
@@ -62,7 +52,7 @@ const netPulse = document.getElementById('net-pulse');
 // DOM Elements - Flyout Header & Controls
 const btnClose = document.getElementById('btn-close');
 const themeDots = document.querySelectorAll('.theme-dot');
-const rangePills = document.querySelectorAll('.range-pill');
+const rangePills = document.querySelectorAll('.time-range-bar .range-pill');
 
 // DOM Elements - Cards & Badges
 const chartCpuVal = document.getElementById('chart-cpu-val');
@@ -396,46 +386,180 @@ function setRingProgress(element, percent) {
 }
 
 // ==========================================================================
-// Sparkline Chart Rendering (Smooth Bézier Curves with Neon Gradients)
+// Time-Based Sparkline Chart Rendering & Incremental Bucket Sync
 // ==========================================================================
-function drawSparkline(ctx, width, height, data, maxVal, strokeColor, fillColor) {
-  ctx.clearRect(0, 0, width, height);
+const CHART_RIGHT_PAD_PX = 10;
 
-  if (!data || data.length < 2) return;
+function applyHistorySnapshot(snap) {
+  if (!snap || typeof snap !== 'object') return;
+  metricsHistoryStore = {
+    now: Number(snap.now) || 0,
+    raw: Array.isArray(snap.raw) ? snap.raw.slice() : [],
+    m10: Array.isArray(snap.m10) ? snap.m10.slice() : [],
+    m30: Array.isArray(snap.m30) ? snap.m30.slice() : [],
+    h1: Array.isArray(snap.h1) ? snap.h1.slice() : []
+  };
+  if (isFlyoutOpen) updateCharts();
+}
 
-  const step = width / (data.length - 1);
-  const effectiveMax = Math.max(maxVal, ...data, 1);
+function upsertRendererBucket(arr, bucketMs, maxWindowMs, sample) {
+  const bStart = Math.floor(sample.t / bucketMs) * bucketMs;
+  const last = arr.length > 0 ? arr[arr.length - 1] : null;
+  if (last && last.bStart === bStart && !sample.breakBefore) {
+    const cnt = (last.count || 1) + 1;
+    last.count = cnt;
+    last.cpuSum = (last.cpuSum !== undefined ? last.cpuSum : last.cpu) + sample.cpu;
+    last.ramSum = (last.ramSum !== undefined ? last.ramSum : last.ram) + sample.ram;
+    last.downSum = (last.downSum !== undefined ? last.downSum : last.down) + sample.down;
+    last.upSum = (last.upSum !== undefined ? last.upSum : last.up) + sample.up;
+    last.t = sample.t;
+    last.cpu = Math.round(last.cpuSum / cnt);
+    last.ram = Math.round(last.ramSum / cnt);
+    last.down = Math.round(last.downSum / cnt);
+    last.up = Math.round(last.upSum / cnt);
+  } else {
+    arr.push({
+      bStart,
+      t: sample.t,
+      count: 1,
+      cpuSum: sample.cpu,
+      ramSum: sample.ram,
+      downSum: sample.down,
+      upSum: sample.up,
+      cpu: sample.cpu,
+      ram: sample.ram,
+      down: sample.down,
+      up: sample.up,
+      breakBefore: !!sample.breakBefore
+    });
+  }
+  const cutoff = sample.t - maxWindowMs - bucketMs;
+  while (arr.length > 0 && arr[0].t < cutoff) {
+    arr.shift();
+  }
+}
 
-  ctx.beginPath();
-  ctx.moveTo(0, height - (data[0] / effectiveMax) * height);
+function pushHistorySample(sample) {
+  if (!sample || typeof sample.t !== 'number') return;
+  const lastRaw = metricsHistoryStore.raw.length > 0
+    ? metricsHistoryStore.raw[metricsHistoryStore.raw.length - 1]
+    : null;
+  if (lastRaw && sample.t <= lastRaw.t) return;
 
-  for (let i = 0; i < data.length - 1; i++) {
-    const x0 = i * step;
-    const y0 = height - (data[i] / effectiveMax) * (height - 6);
-    const x1 = (i + 1) * step;
-    const y1 = height - (data[i + 1] / effectiveMax) * (height - 6);
+  metricsHistoryStore.now = sample.t;
+  metricsHistoryStore.raw.push(sample);
+  const rawCutoff = sample.t - 72000;
+  while (metricsHistoryStore.raw.length > 0 && metricsHistoryStore.raw[0].t < rawCutoff) {
+    metricsHistoryStore.raw.shift();
+  }
+  upsertRendererBucket(metricsHistoryStore.m10, 10000, 600000, sample);
+  upsertRendererBucket(metricsHistoryStore.m30, 30000, 1800000, sample);
+  upsertRendererBucket(metricsHistoryStore.h1, 60000, 3600000, sample);
+}
 
-    const xc = (x0 + x1) / 2;
-    const yc = (y0 + y1) / 2;
-    ctx.quadraticCurveTo(x0, y0, xc, yc);
+function buildTimeSegments(points, now, windowMs, gapMs) {
+  if (!Array.isArray(points) || points.length === 0 || now <= 0 || windowMs <= 0) return [];
+  const tStart = now - windowMs;
+  const segments = [];
+  let curSeg = null;
+
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i];
+    const prev = i > 0 ? points[i - 1] : null;
+    const isGap = !prev || !!pt.breakBefore || (pt.t - prev.t) > gapMs;
+    if (isGap) {
+      if (curSeg && curSeg.length > 0) segments.push(curSeg);
+      curSeg = [pt];
+    } else {
+      curSeg.push(pt);
+    }
+  }
+  if (curSeg && curSeg.length > 0) segments.push(curSeg);
+
+  const visibleSegs = [];
+  for (const seg of segments) {
+    const out = [];
+    for (let i = 0; i < seg.length; i++) {
+      const p = seg[i];
+      if (p.t < tStart) continue;
+      if (out.length === 0 && i > 0 && seg[i - 1].t < tStart) {
+        const a = seg[i - 1];
+        const frac = (tStart - a.t) / Math.max(1, p.t - a.t);
+        out.push({
+          t: tStart,
+          cpu: a.cpu + (p.cpu - a.cpu) * frac,
+          ram: a.ram + (p.ram - a.ram) * frac,
+          down: a.down + (p.down - a.down) * frac,
+          up: a.up + (p.up - a.up) * frac
+        });
+      }
+      out.push(p);
+    }
+    if (out.length > 0) visibleSegs.push(out);
+  }
+  return visibleSegs;
+}
+
+function drawTimeSeries(ctx, width, height, { segs, now, windowMs, valueKey, maxVal, strokeColor, fillColor, lineWidth = 2, lineDash = [], drawFill = true }) {
+  const plotW = Math.max(10, width - CHART_RIGHT_PAD_PX);
+  const padTop = 3;
+  const padBot = 2;
+  const usableH = Math.max(4, height - padTop - padBot);
+  const baseY = height - padBot;
+  const tStart = now - windowMs;
+  const effectiveMax = Math.max(maxVal, 1);
+
+  const toX = (t) => Math.max(0, Math.min(plotW, ((t - tStart) / windowMs) * plotW));
+  const toY = (v) => padTop + (1 - Math.max(0, Math.min(1, (Number(v) || 0) / effectiveMax))) * usableH;
+
+  let endpoint = null;
+
+  for (const seg of segs) {
+    const pts = seg.map(p => ({ x: toX(p.t), y: toY(p[valueKey]) }));
+    endpoint = pts[pts.length - 1];
+
+    ctx.save();
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.setLineDash(lineDash);
+    ctx.strokeStyle = strokeColor;
+
+    if (pts.length === 1) {
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(pts[0].x, pts[0].y, Math.max(1.5, lineWidth * 0.8), 0, Math.PI * 2);
+      ctx.fillStyle = strokeColor;
+      ctx.fill();
+      ctx.restore();
+      continue;
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const xc = (pts[i].x + pts[i + 1].x) / 2;
+      const yc = (pts[i].y + pts[i + 1].y) / 2;
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, xc, yc);
+    }
+    ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+    ctx.stroke();
+
+    if (drawFill && fillColor) {
+      ctx.setLineDash([]);
+      ctx.lineTo(pts[pts.length - 1].x, baseY);
+      ctx.lineTo(pts[0].x, baseY);
+      ctx.closePath();
+      const gradient = ctx.createLinearGradient(0, 0, 0, height);
+      gradient.addColorStop(0, fillColor);
+      gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = gradient;
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
-  // Draw Stroke
-  ctx.strokeStyle = strokeColor;
-  ctx.lineWidth = 2;
-  ctx.lineCap = 'round';
-  ctx.stroke();
-
-  // Draw Gradient Fill
-  ctx.lineTo(width, height);
-  ctx.lineTo(0, height);
-  ctx.closePath();
-
-  const gradient = ctx.createLinearGradient(0, 0, 0, height);
-  gradient.addColorStop(0, fillColor);
-  gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = gradient;
-  ctx.fill();
+  return endpoint;
 }
 
 function hexToRgba(hex, alpha) {
@@ -453,60 +577,54 @@ function hexToRgba(hex, alpha) {
 function updateCharts() {
   if (!isFlyoutOpen) return;
 
-  const range = currentRange;
+  const meta = RANGE_META[currentRange] || RANGE_META.realtime;
+  const pts = metricsHistoryStore[meta.key] || [];
+  const now = metricsHistoryStore.now || (pts.length > 0 ? pts[pts.length - 1].t : 0);
+  const segs = buildTimeSegments(pts, now, meta.windowMs, meta.gapMs);
+
   const isLight = document.body.classList.contains('bg-light');
   const compStyle = getComputedStyle(document.body);
 
   const cpuColor = compStyle.getPropertyValue('--gauge-cpu').trim() || (isLight ? '#0284c7' : '#00f2fe');
   const ramColor = compStyle.getPropertyValue('--gauge-ram').trim() || (isLight ? '#db2777' : '#f857a6');
   const netColor = compStyle.getPropertyValue('--gauge-net').trim() || (isLight ? '#059669' : '#34d399');
+  const netUpColor = isLight ? '#10b981' : '#a7f3d0';
 
-  const cpuStroke = cpuColor;
   const cpuFill = hexToRgba(cpuColor, isLight ? 0.22 : 0.25);
-
-  const ramStroke = ramColor;
   const ramFill = hexToRgba(ramColor, isLight ? 0.22 : 0.25);
-
-  const netStroke = netColor;
   const netFill = hexToRgba(netColor, isLight ? 0.2 : 0.22);
 
   // 1. CPU Chart
-  drawSparkline(
-    ctxCpu,
-    canvasCpu.width,
-    canvasCpu.height,
-    historyBuffers.cpu[range] || historyBuffers.cpu.realtime,
-    100,
-    cpuStroke,
-    cpuFill
-  );
+  ctxCpu.clearRect(0, 0, canvasCpu.width, canvasCpu.height);
+  lastChartEndpoints.cpu = drawTimeSeries(ctxCpu, canvasCpu.width, canvasCpu.height, {
+    segs, now, windowMs: meta.windowMs, valueKey: 'cpu', maxVal: 100,
+    strokeColor: cpuColor, fillColor: cpuFill, lineWidth: 2, drawFill: true
+  });
 
   // 2. RAM Chart
-  drawSparkline(
-    ctxRam,
-    canvasRam.width,
-    canvasRam.height,
-    historyBuffers.ram[range] || historyBuffers.ram.realtime,
-    100,
-    ramStroke,
-    ramFill
-  );
+  ctxRam.clearRect(0, 0, canvasRam.width, canvasRam.height);
+  lastChartEndpoints.ram = drawTimeSeries(ctxRam, canvasRam.width, canvasRam.height, {
+    segs, now, windowMs: meta.windowMs, valueKey: 'ram', maxVal: 100,
+    strokeColor: ramColor, fillColor: ramFill, lineWidth: 2, drawFill: true
+  });
 
-  // 3. Network Chart (Download in mint/green, Upload in electric blue)
+  // 3. Network Chart (Shared vertical scale; Download solid + Upload thin dashed in green family)
   ctxNet.clearRect(0, 0, canvasNet.width, canvasNet.height);
-  const downData = historyBuffers.netDown[range] || historyBuffers.netDown.realtime;
-  const upData = historyBuffers.netUp[range] || historyBuffers.netUp.realtime;
-  const maxNet = Math.max(1024 * 100, ...downData, ...upData);
-
-  drawSparkline(
-    ctxNet,
-    canvasNet.width,
-    canvasNet.height,
-    downData,
-    maxNet,
-    netStroke,
-    netFill
-  );
+  let maxNet = 1024 * 100;
+  for (const seg of segs) {
+    for (const p of seg) {
+      if (p.down > maxNet) maxNet = p.down;
+      if (p.up > maxNet) maxNet = p.up;
+    }
+  }
+  lastChartEndpoints.netDown = drawTimeSeries(ctxNet, canvasNet.width, canvasNet.height, {
+    segs, now, windowMs: meta.windowMs, valueKey: 'down', maxVal: maxNet,
+    strokeColor: netColor, fillColor: netFill, lineWidth: 2, drawFill: true
+  });
+  lastChartEndpoints.netUp = drawTimeSeries(ctxNet, canvasNet.width, canvasNet.height, {
+    segs, now, windowMs: meta.windowMs, valueKey: 'up', maxVal: maxNet,
+    strokeColor: netUpColor, fillColor: null, lineWidth: 1.35, lineDash: [3, 3], drawFill: false
+  });
 }
 
 // Time Range Switching Handler
@@ -1208,31 +1326,18 @@ if (window.api) {
       netPulse.classList.remove('active');
     }
 
-    // Buffer pushes for historical multi-range views
-    const pushBuffer = (bufObj, val) => {
-      bufObj.realtime.push(val);
-      if (bufObj.realtime.length > MAX_HISTORY) bufObj.realtime.shift();
-      bufObj['1m'].push(val);
-      if (bufObj['1m'].length > MAX_HISTORY) bufObj['1m'].shift();
-
-      if (tickCount % 10 === 0) {
-        bufObj['10m'].push(val);
-        if (bufObj['10m'].length > MAX_HISTORY) bufObj['10m'].shift();
-      }
-      if (tickCount % 30 === 0) {
-        bufObj['30m'].push(val);
-        if (bufObj['30m'].length > MAX_HISTORY) bufObj['30m'].shift();
-      }
-      if (tickCount % 60 === 0) {
-        bufObj['1h'].push(val);
-        if (bufObj['1h'].length > MAX_HISTORY) bufObj['1h'].shift();
-      }
-    };
-
-    pushBuffer(historyBuffers.cpu, cpuLoad);
-    pushBuffer(historyBuffers.ram, ramPercent);
-    pushBuffer(historyBuffers.netDown, data.net.rx_sec);
-    pushBuffer(historyBuffers.netUp, data.net.tx_sec);
+    // Incremental history append (uses main.js monotonic sample when provided)
+    const sample = (data.sample && typeof data.sample.t === 'number')
+      ? data.sample
+      : {
+          t: Math.round(performance.now()),
+          cpu: cpuLoad,
+          ram: ramPercent,
+          down: Number(data.net.rx_sec) || 0,
+          up: Number(data.net.tx_sec) || 0,
+          breakBefore: false
+        };
+    pushHistorySample(sample);
 
     // Ping / Latency
     const latency = data.net.latency || 24;
@@ -1795,6 +1900,12 @@ function toggleFlyout(forcedState) {
   if (window.api && forcedState === undefined) {
     window.api.toggleFlyout(isFlyoutOpen);
   }
+}
+
+if (window.api && window.api.onMetricsHistorySnapshot) {
+  window.api.onMetricsHistorySnapshot((snap) => {
+    applyHistorySnapshot(snap);
+  });
 }
 
 if (window.api && window.api.onToggleFlyoutState) {

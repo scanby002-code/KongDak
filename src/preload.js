@@ -5,6 +5,10 @@ contextBridge.exposeInMainWorld('api', {
   onMetricsUpdate: (callback) => {
     ipcRenderer.on('metrics-update', (event, data) => callback(data));
   },
+  onMetricsHistorySnapshot: (callback) => {
+    ipcRenderer.on('metrics-history-snapshot', (event, snap) => callback(snap));
+  },
+  getMetricsHistory: () => ipcRenderer.invoke('get-metrics-history'),
   
   // Window control & modes
   toggleFlyout: (isExpanded) => ipcRenderer.send('toggle-flyout', isExpanded),
