@@ -106,6 +106,7 @@ contextBridge.exposeInMainWorld('api', {
   setShowTemperature: (enabled) => ipcRenderer.send('set-show-temperature', enabled),
   setShowCpuClock: (enabled) => ipcRenderer.send('set-show-cpu-clock', enabled),
   setShowRamUsed: (enabled) => ipcRenderer.send('set-show-ram-used', enabled),
+  setHideLocationName: (enabled) => ipcRenderer.send('set-hide-location-name', enabled),
   onStripModeChanged: (callback) => {
     ipcRenderer.on('strip-mode-changed', (event, enabled) => callback(!!enabled));
   },

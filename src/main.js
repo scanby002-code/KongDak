@@ -288,6 +288,7 @@ let config = {
   showTemperature: false,
   showCpuClock: false,
   showRamUsed: false,
+  hideLocationName: false,
   stripSize: 'normal',
   stripStyle: 'default',
   diskDisplayMode: 'gb',
@@ -336,6 +337,7 @@ try {
     } else {
       config.showRamUsed = Boolean(config.showCpuClock || config.showTemperature);
     }
+    config.hideLocationName = (data.hideLocationName === true);
     if (!['normal', 'compact'].includes(config.stripSize)) {
       config.stripSize = 'normal';
     }
@@ -3758,6 +3760,12 @@ ipcMain.on('set-show-ram-used', (event, enabled) => {
   config.showRamUsed = !!enabled;
   saveConfig();
   sendStripMetrics();
+  collectMetrics();
+});
+
+ipcMain.on('set-hide-location-name', (event, enabled) => {
+  config.hideLocationName = (enabled === true);
+  saveConfig();
   collectMetrics();
 });
 
