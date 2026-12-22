@@ -3928,6 +3928,12 @@ class FullscreenWatcher
         return Math.Max(3, (int)Math.Round(2.2 * scale, MidpointRounding.AwayFromZero));
     }
 
+    static int GetTextOnlyAuxWideGapPx(double scale)
+    {
+        int minGap = GetTextOnlyAuxVisualGapPx(scale);
+        return Math.Max(minGap, (int)Math.Round(4.0 * scale, MidpointRounding.AwayFromZero));
+    }
+
     static int GetCachedBigValPctRightExt(string valStr)
     {
         if (stripBigValPctRightExt != null && stripBigValPctRightExt.Length >= 4 && !string.IsNullOrEmpty(valStr))
@@ -3950,12 +3956,24 @@ class FullscreenWatcher
         return 0;
     }
 
-    static float ComputeTextOnlyAuxX(float vx, string valStr, string auxTxt, double scale, bool useLeftPad)
+    static float ComputeTextOnlyAuxX(System.Drawing.Graphics g, float vx, string valStr, string auxTxt, double scale, bool useLeftPad, bool useWideGap, float slotRightEdge)
     {
         float vxInt = (float)Math.Round(vx);
         int rightExt = GetCachedBigValPctRightExt(valStr);
         int leftPad = (useLeftPad && !string.IsNullOrEmpty(auxTxt)) ? GetCachedBigLabelLeftPad(auxTxt[0]) : 0;
-        return vxInt + rightExt + 1 + GetTextOnlyAuxVisualGapPx(scale) - leftPad;
+        int minGap = GetTextOnlyAuxVisualGapPx(scale);
+        int gapPx = useWideGap ? GetTextOnlyAuxWideGapPx(scale) : minGap;
+        if (useWideGap && g != null && slotRightEdge > 0f && !string.IsNullOrEmpty(auxTxt))
+        {
+            int auxSpan = (int)Math.Ceiling(MeasureGdiPlusWidth(g, stripFontBigLabel, auxTxt));
+            int baseX = (int)vxInt + rightExt + 1 - leftPad;
+            if (baseX + gapPx + auxSpan > slotRightEdge)
+            {
+                int maxFitGap = (int)Math.Floor(slotRightEdge) - baseX - auxSpan;
+                gapPx = Math.Max(minGap, Math.Min(gapPx, maxFitGap));
+            }
+        }
+        return vxInt + rightExt + 1 + gapPx - leftPad;
     }
 
     static float MeasureTextOnlyGaugeWidth(System.Drawing.Graphics mg, string lbl, string valSample, string auxSample, double scale, bool useLeftPad)
@@ -3966,7 +3984,7 @@ class FullscreenWatcher
         {
             return vx + MeasureGdiPlusWidth(mg, stripFontBigVal, valSample);
         }
-        float auxX = ComputeTextOnlyAuxX(vx, valSample, auxSample, scale, useLeftPad);
+        float auxX = ComputeTextOnlyAuxX(mg, vx, valSample, auxSample, scale, useLeftPad, false, 0f);
         return auxX + MeasureGdiPlusWidth(mg, stripFontBigLabel, auxSample);
     }
 
@@ -5701,7 +5719,7 @@ class FullscreenWatcher
             }
             if (!string.IsNullOrEmpty(auxTxt))
             {
-                float auxX = ComputeTextOnlyAuxX(vx, valStr, auxTxt, scale, true);
+                float auxX = ComputeTextOnlyAuxX(g, vx, valStr, auxTxt, scale, true, true, (float)(slot.X + slot.Width));
                 g.DrawString(auxTxt, stripFontBigLabel, auxBrush, auxX, baseLineY, stripFmt);
             }
             return;
