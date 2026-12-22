@@ -191,6 +191,7 @@ function setFlyoutState(open, source = 'strip', anchorBounds = null) {
     flyoutOpenSource = 'strip';
     trayClickAnchor = null;
     liveDragStripPos = null;
+    disarmExplicitStripMove();
     sendWatcherCommand('POPUP_OPEN:0');
     sendWatcherCommand('PROCS_OFF');
   }
@@ -1614,7 +1615,37 @@ let dynamicFlyoutHeight = DEFAULT_FLYOUT_HEIGHT;
 
 let dynamicTrayLeft = 0;
 let stripScreenBounds = null;
-let pendingExplicitStripMove = false;
+let explicitStripMoveUntilMs = 0;
+let explicitStripMoveTimer = null;
+let explicitStripSettleTimer = null;
+
+function disarmExplicitStripMove() {
+  explicitStripMoveUntilMs = 0;
+  if (explicitStripMoveTimer) {
+    clearTimeout(explicitStripMoveTimer);
+    explicitStripMoveTimer = null;
+  }
+  if (explicitStripSettleTimer) {
+    clearTimeout(explicitStripSettleTimer);
+    explicitStripSettleTimer = null;
+  }
+}
+
+function armExplicitStripMove(windowMs = 1500) {
+  if (!isFlyoutOpen) {
+    disarmExplicitStripMove();
+    return;
+  }
+  explicitStripMoveUntilMs = Date.now() + windowMs;
+  if (explicitStripMoveTimer) clearTimeout(explicitStripMoveTimer);
+  if (explicitStripSettleTimer) {
+    clearTimeout(explicitStripSettleTimer);
+    explicitStripSettleTimer = null;
+  }
+  explicitStripMoveTimer = setTimeout(() => {
+    disarmExplicitStripMove();
+  }, windowMs);
+}
 let liveDragStripPos = null;
 let flyoutOpenSource = 'strip';
 let trayClickAnchor = null;
@@ -1659,8 +1690,15 @@ function getTargetDisplay() {
 function setTargetMonitorIndex(idx) {
   const list = getOrderedDisplays();
   const next = (typeof idx === 'number' && idx >= 0 && idx < list.length) ? idx : 0;
+  const monChanged = (config.targetMonitorIndex !== next);
   config.targetMonitorIndex = next;
   saveConfig();
+  if (monChanged) {
+    stripScreenBounds = null;
+    if (isFlyoutOpen) {
+      armExplicitStripMove(1500);
+    }
+  }
   if (config.taskbarStrip) {
     sendStripMetrics();
   }
@@ -2071,9 +2109,14 @@ function startFullscreenWatcher() {
             const b = parseInt(parts[3], 10);
             if (!isNaN(l) && !isNaN(t) && !isNaN(r) && !isNaN(b) && r > l) {
               stripScreenBounds = { left: l, top: t, right: r, bottom: b };
-              if (config.taskbarStrip && isFlyoutOpen && pendingExplicitStripMove && mainWindow && !mainWindow.isDestroyed()) {
-                pendingExplicitStripMove = false;
+              if (config.taskbarStrip && isFlyoutOpen && explicitStripMoveUntilMs > Date.now() && mainWindow && !mainWindow.isDestroyed()) {
                 mainWindow.setBounds(getTargetBounds(true));
+                if (explicitStripSettleTimer) clearTimeout(explicitStripSettleTimer);
+                explicitStripSettleTimer = setTimeout(() => {
+                  disarmExplicitStripMove();
+                }, 400);
+              } else if (!isFlyoutOpen && explicitStripMoveUntilMs > 0) {
+                disarmExplicitStripMove();
               }
             }
           }
@@ -3192,8 +3235,13 @@ ipcMain.on('set-disk-display-mode', (event, mode) => {
 
 ipcMain.on('set-strip-position', (event, pos) => {
   if (['auto', 'left', 'right', 'desktop-left', 'desktop-right'].includes(pos)) {
+    const posChanged = (config.stripPosition !== pos);
     config.stripPosition = pos;
-    pendingExplicitStripMove = true;
+    if (posChanged && isFlyoutOpen) {
+      armExplicitStripMove(1500);
+    } else if (!isFlyoutOpen) {
+      disarmExplicitStripMove();
+    }
     saveConfig();
     sendWatcherCommand(`STRIP_POS:${pos}`);
     if (config.taskbarStrip) {
