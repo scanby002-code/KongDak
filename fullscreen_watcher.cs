@@ -1398,6 +1398,31 @@ class FullscreenWatcher
     delegate int ADL2_OverdriveN_FanControl_Get_Delegate(IntPtr context, int adapterIndex, out ADLODNFanControl lpOdFanControl);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     delegate int ADL2_Overdrive5_FanSpeed_Get_Delegate(IntPtr context, int adapterIndex, int thermalControllerIndex, ref ADLFanSpeedValue lpFanSpeedValue);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int ADL2_New_QueryPMLogData_Get_Delegate(IntPtr context, int adapterIndex, IntPtr dataOutput);
+
+    // ADLPMLogDataOutput = int size + ADLSingleSensorData{int supported; int value;}[256] = 2052 bytes
+    const int ADL_PMLOG_SIZE = 4 + 256 * 8;
+    const int PMLOG_TEMPERATURE_EDGE = 8;
+    const int PMLOG_FAN_PERCENTAGE = 15;
+    const int PMLOG_TEMPERATURE_GFX = 28;
+    const int KMTQAITYPE_ADAPTERPERFDATA = 62;
+
+    static int PickPmLogSensor(IntPtr buf, int id, int min, int max)
+    {
+        if (buf == IntPtr.Zero || id < 0 || id >= 256) return -1;
+        int off = 4 + id * 8;
+        if (Marshal.ReadInt32(buf, off) == 0) return -1;
+        int v = Marshal.ReadInt32(buf, off + 4);
+        return (v >= min && v <= max) ? v : -1;
+    }
+
+    static void ParsePmLogTempAndFan(IntPtr buf, out int tempC, out int fanPct)
+    {
+        tempC = PickPmLogSensor(buf, PMLOG_TEMPERATURE_EDGE, 1, 150);
+        if (tempC < 0) tempC = PickPmLogSensor(buf, PMLOG_TEMPERATURE_GFX, 1, 150);
+        fanPct = PickPmLogSensor(buf, PMLOG_FAN_PERCENTAGE, 0, 100);
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
     struct ADLAdapterInfo
@@ -1495,6 +1520,10 @@ class FullscreenWatcher
     static ADL2_Overdrive5_Temperature_Get_Delegate adl2Od5TempGet = null;
     static ADL2_OverdriveN_FanControl_Get_Delegate adl2OdNFanGet = null;
     static ADL2_Overdrive5_FanSpeed_Get_Delegate adl2Od5FanGet = null;
+    static ADL2_New_QueryPMLogData_Get_Delegate adl2PmLogGet = null;
+    static IntPtr adlPmLogBuf = IntPtr.Zero;
+    static readonly byte[] adlPmLogZeros = new byte[ADL_PMLOG_SIZE];
+    static string lastGpuTempSrcLogged = null;
 
     // ADL1 fallback delegates (without context)
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -1517,11 +1546,130 @@ class FullscreenWatcher
     [DllImport("dxgi.dll")]
     static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr ppFactory);
 
+    [DllImport("gdi32.dll")]
+    static extern int D3DKMTOpenAdapterFromLuid(ref D3DKMT_OPENADAPTERFROMLUID pData);
+    [DllImport("gdi32.dll")]
+    static extern int D3DKMTQueryAdapterInfo(ref D3DKMT_QUERYADAPTERINFO pData);
+    [DllImport("gdi32.dll")]
+    static extern int D3DKMTCloseAdapter(ref D3DKMT_CLOSEADAPTER pData);
+
     [StructLayout(LayoutKind.Sequential)]
     struct DXGI_LUID
     {
         public uint LowPart;
         public int HighPart;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct D3DKMT_OPENADAPTERFROMLUID
+    {
+        public DXGI_LUID AdapterLuid;
+        public uint hAdapter;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct D3DKMT_CLOSEADAPTER
+    {
+        public uint hAdapter;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct D3DKMT_QUERYADAPTERINFO
+    {
+        public uint hAdapter;
+        public int Type;
+        public IntPtr pData;
+        public uint DataSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct D3DKMT_ADAPTER_PERFDATA
+    {
+        public uint PhysicalAdapterIndex;
+        public ulong MemoryFrequency;
+        public ulong MaxMemoryFrequency;
+        public ulong MaxMemoryFrequencyOC;
+        public ulong MemoryBandwidth;
+        public ulong PCIEBandwidth;
+        public uint FanRPM;
+        public uint Power;
+        public uint Temperature;
+        public byte PowerStateOverride;
+    }
+
+    static uint d3dkmtAdapterHandle = 0;
+    static IntPtr d3dkmtPerfDataBuf = IntPtr.Zero;
+    static readonly int D3DKMT_PERFDATA_SIZE = Marshal.SizeOf(typeof(D3DKMT_ADAPTER_PERFDATA));
+    static readonly byte[] d3dkmtPerfZeros = new byte[Marshal.SizeOf(typeof(D3DKMT_ADAPTER_PERFDATA))];
+
+    static void InitD3DKMT(DXGI_LUID luid)
+    {
+        try
+        {
+            D3DKMT_OPENADAPTERFROMLUID openArg = new D3DKMT_OPENADAPTERFROMLUID();
+            openArg.AdapterLuid = luid;
+            openArg.hAdapter = 0;
+            if (D3DKMTOpenAdapterFromLuid(ref openArg) == 0 && openArg.hAdapter != 0)
+            {
+                d3dkmtAdapterHandle = openArg.hAdapter;
+            }
+        }
+        catch { d3dkmtAdapterHandle = 0; }
+    }
+
+    static void CleanupGpuHandles()
+    {
+        try
+        {
+            if (d3dkmtAdapterHandle != 0)
+            {
+                D3DKMT_CLOSEADAPTER cls = new D3DKMT_CLOSEADAPTER();
+                cls.hAdapter = d3dkmtAdapterHandle;
+                d3dkmtAdapterHandle = 0;
+                D3DKMTCloseAdapter(ref cls);
+            }
+        }
+        catch { d3dkmtAdapterHandle = 0; }
+        if (d3dkmtPerfDataBuf != IntPtr.Zero)
+        {
+            try { Marshal.FreeHGlobal(d3dkmtPerfDataBuf); } catch { }
+            d3dkmtPerfDataBuf = IntPtr.Zero;
+        }
+        if (adlPmLogBuf != IntPtr.Zero)
+        {
+            try { Marshal.FreeHGlobal(adlPmLogBuf); } catch { }
+            adlPmLogBuf = IntPtr.Zero;
+        }
+    }
+
+    static int ReadD3DKMTGpuTemp(out int statusCode)
+    {
+        statusCode = -999;
+        if (d3dkmtAdapterHandle == 0) return -1;
+        try
+        {
+            if (d3dkmtPerfDataBuf == IntPtr.Zero)
+            {
+                d3dkmtPerfDataBuf = Marshal.AllocHGlobal(D3DKMT_PERFDATA_SIZE);
+            }
+            Marshal.Copy(d3dkmtPerfZeros, 0, d3dkmtPerfDataBuf, D3DKMT_PERFDATA_SIZE);
+            D3DKMT_QUERYADAPTERINFO q = new D3DKMT_QUERYADAPTERINFO();
+            q.hAdapter = d3dkmtAdapterHandle;
+            q.Type = KMTQAITYPE_ADAPTERPERFDATA;
+            q.pData = d3dkmtPerfDataBuf;
+            q.DataSize = (uint)D3DKMT_PERFDATA_SIZE;
+            int rc = D3DKMTQueryAdapterInfo(ref q);
+            statusCode = rc;
+            if (rc != 0) return -1;
+            D3DKMT_ADAPTER_PERFDATA perf = (D3DKMT_ADAPTER_PERFDATA)Marshal.PtrToStructure(d3dkmtPerfDataBuf, typeof(D3DKMT_ADAPTER_PERFDATA));
+            int deg = (int)(perf.Temperature / 10u);
+            return (deg >= 1 && deg <= 150) ? deg : -1;
+        }
+        catch
+        {
+            statusCode = -2;
+            return -1;
+        }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -1669,6 +1817,7 @@ class FullscreenWatcher
                 }
                 ReleaseComPtr(ref bestAdapter);
                 dxgiLoaded = true;
+                InitD3DKMT(bestDesc.AdapterLuid);
                 WriteStdoutLine(string.Format("GPU_STATIC:{0}|{1}", gpuModelName, gpuVramTotalMB));
             }
         }
@@ -1828,8 +1977,9 @@ class FullscreenWatcher
             IntPtr pOd5Temp = GetProcAddress(adlModule, "ADL2_Overdrive5_Temperature_Get");
             IntPtr pOdNFan = GetProcAddress(adlModule, "ADL2_OverdriveN_FanControl_Get");
             IntPtr pOd5Fan = GetProcAddress(adlModule, "ADL2_Overdrive5_FanSpeed_Get");
+            IntPtr pPmLog = GetProcAddress(adlModule, "ADL2_New_QueryPMLogData_Get");
 
-            if (pCreate == IntPtr.Zero || pNumAdapters == IntPtr.Zero || pAdapterInfo == IntPtr.Zero || (pOdNTemp == IntPtr.Zero && pOd5Temp == IntPtr.Zero))
+            if (pCreate == IntPtr.Zero || pNumAdapters == IntPtr.Zero || pAdapterInfo == IntPtr.Zero || (pPmLog == IntPtr.Zero && pOdNTemp == IntPtr.Zero && pOd5Temp == IntPtr.Zero))
             {
                 WriteStdoutLine("ADL_INIT:stage=adl2_getproc|code=0");
                 // ADL1 fallback (ADL_Main_Control_Create without context)
@@ -1957,7 +2107,12 @@ class FullscreenWatcher
                 adl2OdNFanGet = (ADL2_OverdriveN_FanControl_Get_Delegate)Marshal.GetDelegateForFunctionPointer(pOdNFan, typeof(ADL2_OverdriveN_FanControl_Get_Delegate));
             if (pOd5Fan != IntPtr.Zero)
                 adl2Od5FanGet = (ADL2_Overdrive5_FanSpeed_Get_Delegate)Marshal.GetDelegateForFunctionPointer(pOd5Fan, typeof(ADL2_Overdrive5_FanSpeed_Get_Delegate));
-            adlLoaded = (adl2OdNTempGet != null || adl2Od5TempGet != null || adl2OdNFanGet != null || adl2Od5FanGet != null);
+            if (pPmLog != IntPtr.Zero)
+            {
+                adl2PmLogGet = (ADL2_New_QueryPMLogData_Get_Delegate)Marshal.GetDelegateForFunctionPointer(pPmLog, typeof(ADL2_New_QueryPMLogData_Get_Delegate));
+                if (adlPmLogBuf == IntPtr.Zero) adlPmLogBuf = Marshal.AllocHGlobal(ADL_PMLOG_SIZE);
+            }
+            adlLoaded = (adl2PmLogGet != null || adl2OdNTempGet != null || adl2Od5TempGet != null || adl2OdNFanGet != null || adl2Od5FanGet != null);
             if (!adlLoaded)
             {
                 WriteStdoutLine("ADL_INIT:stage=adl2_od_procs|code=-1");
@@ -1970,44 +2125,6 @@ class FullscreenWatcher
             adlLoaded = false;
             WriteStdoutLine("ADL_INIT:stage=exception|code=" + ex.HResult + "|type=" + ex.GetType().Name);
         }
-    }
-
-    static int ReadAmdGpuTemp()
-    {
-        if (!adlLoaded || adlAdapterIndex < 0) return -1;
-        try
-        {
-            if (adlIsV1 && adl1Od5TempGet != null)
-            {
-                ADLTemperature t1 = new ADLTemperature();
-                t1.iSize = Marshal.SizeOf(typeof(ADLTemperature));
-                if (adl1Od5TempGet(adlAdapterIndex, 0, ref t1) == 0 && t1.iTemperature > 0)
-                {
-                    return t1.iTemperature / 1000;
-                }
-                return -1;
-            }
-            if (adlContext == IntPtr.Zero) return -1;
-            if (adl2OdNTempGet != null)
-            {
-                int milliC = 0;
-                if (adl2OdNTempGet(adlContext, adlAdapterIndex, 1, out milliC) == 0 && milliC > 0)
-                {
-                    return milliC / 1000;
-                }
-            }
-            if (adl2Od5TempGet != null)
-            {
-                ADLTemperature t = new ADLTemperature();
-                t.iSize = Marshal.SizeOf(typeof(ADLTemperature));
-                if (adl2Od5TempGet(adlContext, adlAdapterIndex, 0, ref t) == 0 && t.iTemperature > 0)
-                {
-                    return t.iTemperature / 1000;
-                }
-            }
-        }
-        catch { }
-        return -1;
     }
 
     static int ReadAmdGpuFan()
@@ -2048,6 +2165,143 @@ class FullscreenWatcher
         }
         catch { }
         return -1;
+    }
+
+    static string FmtTempSrcRc(bool called, int rc)
+    {
+        return called ? rc.ToString(CultureInfo.InvariantCulture) : "na";
+    }
+
+    static void ReadFallbackGpuTempAndFan(out int outTemp, out int outFan)
+    {
+        outTemp = -1;
+        outFan = -1;
+        string src = "none";
+        bool pmlogCalled = false, odnCalled = false, od5Called = false, d3dkmtCalled = false;
+        int pmlogRc = 0, odnRc = 0, od5Rc = 0, d3dkmtRc = 0;
+
+        if (adlLoaded && adlAdapterIndex >= 0)
+        {
+            if (adlIsV1)
+            {
+                if (adl1Od5TempGet != null)
+                {
+                    od5Called = true;
+                    try
+                    {
+                        ADLTemperature t1 = new ADLTemperature();
+                        t1.iSize = Marshal.SizeOf(typeof(ADLTemperature));
+                        od5Rc = adl1Od5TempGet(adlAdapterIndex, 0, ref t1);
+                        if (od5Rc == 0 && t1.iTemperature > 0)
+                        {
+                            int deg = t1.iTemperature / 1000;
+                            if (deg >= 1 && deg <= 150)
+                            {
+                                outTemp = deg;
+                                src = "adl1";
+                            }
+                        }
+                    }
+                    catch { od5Rc = -2; }
+                }
+                outFan = ReadAmdGpuFan();
+            }
+            else if (adlContext != IntPtr.Zero)
+            {
+                int pmFan = -1;
+                // 1. Overdrive8 PMLog
+                if (adl2PmLogGet != null)
+                {
+                    pmlogCalled = true;
+                    try
+                    {
+                        if (adlPmLogBuf == IntPtr.Zero) adlPmLogBuf = Marshal.AllocHGlobal(ADL_PMLOG_SIZE);
+                        Marshal.Copy(adlPmLogZeros, 0, adlPmLogBuf, ADL_PMLOG_SIZE);
+                        pmlogRc = adl2PmLogGet(adlContext, adlAdapterIndex, adlPmLogBuf);
+                        if (pmlogRc == 0)
+                        {
+                            int pmTemp;
+                            ParsePmLogTempAndFan(adlPmLogBuf, out pmTemp, out pmFan);
+                            if (pmTemp >= 1 && pmTemp <= 150)
+                            {
+                                outTemp = pmTemp;
+                                src = "pmlog";
+                            }
+                        }
+                    }
+                    catch { pmlogRc = -2; }
+                }
+
+                // 2. OverdriveN fallback (0.001 C)
+                if (outTemp < 0 && adl2OdNTempGet != null)
+                {
+                    odnCalled = true;
+                    try
+                    {
+                        int milliC = 0;
+                        odnRc = adl2OdNTempGet(adlContext, adlAdapterIndex, 1, out milliC);
+                        if (odnRc == 0 && milliC > 0)
+                        {
+                            int deg = milliC / 1000;
+                            if (deg >= 1 && deg <= 150)
+                            {
+                                outTemp = deg;
+                                src = "odn";
+                            }
+                        }
+                    }
+                    catch { odnRc = -2; }
+                }
+
+                // 3. Overdrive5 fallback (0.001 C)
+                if (outTemp < 0 && adl2Od5TempGet != null)
+                {
+                    od5Called = true;
+                    try
+                    {
+                        ADLTemperature t = new ADLTemperature();
+                        t.iSize = Marshal.SizeOf(typeof(ADLTemperature));
+                        od5Rc = adl2Od5TempGet(adlContext, adlAdapterIndex, 0, ref t);
+                        if (od5Rc == 0 && t.iTemperature > 0)
+                        {
+                            int deg = t.iTemperature / 1000;
+                            if (deg >= 1 && deg <= 150)
+                            {
+                                outTemp = deg;
+                                src = "od5";
+                            }
+                        }
+                    }
+                    catch { od5Rc = -2; }
+                }
+
+                outFan = (pmFan >= 0) ? pmFan : ReadAmdGpuFan();
+            }
+        }
+
+        // 4. Universal Windows D3DKMT fallback
+        if (outTemp < 0 && d3dkmtAdapterHandle != 0)
+        {
+            d3dkmtCalled = true;
+            int dkTemp = ReadD3DKMTGpuTemp(out d3dkmtRc);
+            if (dkTemp >= 1 && dkTemp <= 150)
+            {
+                outTemp = dkTemp;
+                src = "d3dkmt";
+            }
+        }
+
+        if (lastGpuTempSrcLogged == null || !string.Equals(lastGpuTempSrcLogged, src, StringComparison.Ordinal))
+        {
+            lastGpuTempSrcLogged = src;
+            WriteStdoutLine(string.Format(CultureInfo.InvariantCulture,
+                "GPU_TEMP_SRC:src={0}|temp={1}|fan={2}|pmlog={3}|odn={4}|od5={5}|d3dkmt={6}",
+                src, outTemp, outFan,
+                FmtTempSrcRc(pmlogCalled, pmlogRc),
+                FmtTempSrcRc(odnCalled, odnRc),
+                FmtTempSrcRc(od5Called, od5Rc),
+                FmtTempSrcRc(d3dkmtCalled, d3dkmtRc)));
+        }
     }
 
     static void ReadGpuStats()
@@ -2101,21 +2355,23 @@ class FullscreenWatcher
                 }
                 catch { }
             }
-            int amdTemp = adlLoaded ? ReadAmdGpuTemp() : -1;
-            int amdFan = adlLoaded ? ReadAmdGpuFan() : -1;
+            int fbTemp;
+            int fbFan;
+            ReadFallbackGpuTempAndFan(out fbTemp, out fbFan);
             WriteStdoutLine(string.Format(CultureInfo.InvariantCulture, "GPU_STATS:{0}|{1}|{2}|{3}|{4}|{5}",
                 utilPct,
-                amdTemp,
+                fbTemp,
                 memUsedMB,
                 gpuVramTotalMB,
                 gpuModelName,
-                amdFan));
+                fbFan));
         }
-        else if (adlLoaded)
+        else if (adlLoaded || d3dkmtAdapterHandle != 0)
         {
-            int amdTemp = ReadAmdGpuTemp();
-            int amdFan = ReadAmdGpuFan();
-            WriteStdoutLine(string.Format(CultureInfo.InvariantCulture, "GPU_TEMP:{0}|{1}", amdTemp, amdFan));
+            int fbTemp;
+            int fbFan;
+            ReadFallbackGpuTempAndFan(out fbTemp, out fbFan);
+            WriteStdoutLine(string.Format(CultureInfo.InvariantCulture, "GPU_TEMP:{0}|{1}", fbTemp, fbFan));
         }
     }
 
@@ -7475,12 +7731,61 @@ class FullscreenWatcher
             }
             int selected = SelectAmdAdapterFromBuffer(fakeBuf, count, null);
             Console.WriteLine("ADL_FAKE_SELECT selected=" + selected);
-            return (selected == 7) ? 0 : 2;
+            if (selected != 7) return 2;
         }
         finally
         {
             Marshal.FreeHGlobal(fakeBuf);
         }
+
+        Console.WriteLine(string.Format("PMLOG_STRUCT size={0} sensorStart={1} d3dkmtSize={2}",
+            ADL_PMLOG_SIZE, 4, D3DKMT_PERFDATA_SIZE));
+        if (ADL_PMLOG_SIZE != 2052 || D3DKMT_PERFDATA_SIZE != 64) return 3;
+
+        IntPtr pmBuf = Marshal.AllocHGlobal(ADL_PMLOG_SIZE);
+        try
+        {
+            // Case 1: EDGE=47, FAN=0 -> 47 / 0
+            Marshal.Copy(adlPmLogZeros, 0, pmBuf, ADL_PMLOG_SIZE);
+            Marshal.WriteInt32(pmBuf, 4 + PMLOG_TEMPERATURE_EDGE * 8, 1);
+            Marshal.WriteInt32(pmBuf, 4 + PMLOG_TEMPERATURE_EDGE * 8 + 4, 47);
+            Marshal.WriteInt32(pmBuf, 4 + PMLOG_FAN_PERCENTAGE * 8, 1);
+            Marshal.WriteInt32(pmBuf, 4 + PMLOG_FAN_PERCENTAGE * 8 + 4, 0);
+            int t1, f1;
+            ParsePmLogTempAndFan(pmBuf, out t1, out f1);
+            Console.WriteLine(string.Format("PMLOG_CASE1 edge=47,fan=0 -> {0} / {1}", t1, f1));
+            if (t1 != 47 || f1 != 0) return 4;
+
+            // Case 2: GFX only=52 -> 52
+            Marshal.Copy(adlPmLogZeros, 0, pmBuf, ADL_PMLOG_SIZE);
+            Marshal.WriteInt32(pmBuf, 4 + PMLOG_TEMPERATURE_GFX * 8, 1);
+            Marshal.WriteInt32(pmBuf, 4 + PMLOG_TEMPERATURE_GFX * 8 + 4, 52);
+            int t2, f2;
+            ParsePmLogTempAndFan(pmBuf, out t2, out f2);
+            Console.WriteLine(string.Format("PMLOG_CASE2 gfx=52 -> {0} / {1}", t2, f2));
+            if (t2 != 52 || f2 != -1) return 5;
+
+            // Case 3: EDGE=54000 (out of 1..150) -> -1
+            Marshal.Copy(adlPmLogZeros, 0, pmBuf, ADL_PMLOG_SIZE);
+            Marshal.WriteInt32(pmBuf, 4 + PMLOG_TEMPERATURE_EDGE * 8, 1);
+            Marshal.WriteInt32(pmBuf, 4 + PMLOG_TEMPERATURE_EDGE * 8 + 4, 54000);
+            int t3, f3;
+            ParsePmLogTempAndFan(pmBuf, out t3, out f3);
+            Console.WriteLine(string.Format("PMLOG_CASE3 edge=54000 -> {0} / {1}", t3, f3));
+            if (t3 != -1 || f3 != -1) return 6;
+
+            // Case 4: All unsupported -> -1 / -1
+            Marshal.Copy(adlPmLogZeros, 0, pmBuf, ADL_PMLOG_SIZE);
+            int t4, f4;
+            ParsePmLogTempAndFan(pmBuf, out t4, out f4);
+            Console.WriteLine(string.Format("PMLOG_CASE4 none -> {0} / {1}", t4, f4));
+            if (t4 != -1 || f4 != -1) return 7;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pmBuf);
+        }
+        return 0;
     }
 
     static int Main(string[] args)
@@ -7497,8 +7802,8 @@ class FullscreenWatcher
 
         try { SetProcessDPIAware(); } catch { }
 
-        AppDomain.CurrentDomain.ProcessExit += delegate { UnregisterAppBar(); };
-        try { Console.CancelKeyPress += delegate { UnregisterAppBar(); }; } catch { }
+        AppDomain.CurrentDomain.ProcessExit += delegate { UnregisterAppBar(); CleanupGpuHandles(); };
+        try { Console.CancelKeyPress += delegate { UnregisterAppBar(); CleanupGpuHandles(); }; } catch { }
 
         uint ownPid = 0;
         if (args.Length > 0)
@@ -8028,6 +8333,7 @@ class FullscreenWatcher
             catch { }
             ShutdownStrip();
             ClosePdhDiskQuery();
+            CleanupGpuHandles();
             if (nvmlLoaded) { try { nvmlShutdown(); } catch { } }
             Environment.Exit(0);
         })
@@ -8039,6 +8345,7 @@ class FullscreenWatcher
             {
                 ShutdownStrip();
                 ClosePdhDiskQuery();
+                CleanupGpuHandles();
                 if (nvmlLoaded) { try { nvmlShutdown(); } catch { } }
                 Environment.Exit(0);
             }

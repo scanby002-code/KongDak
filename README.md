@@ -28,8 +28,8 @@ GitHub **Releases** 페이지에서 원하는 버전을 다운로드해 바로 �
 - **날씨 아이콘 & 상태 표기 정확도 향상**:
   - `is_day=0` 야간 시간대에는 태양 대신 달(야간 맑음/구름 조금) 아이콘을 표시합니다.
   - WMO `1`은 `맑음`, `2`는 `구름조금`(`Fair`), `3`은 `흐림`, `95~99`는 `뇌우`(`Storm`) 전용 아이콘과 문구로 구분합니다.
-- **AMD 라데온 GPU ADL 구조체 레이아웃 수정 & 초기화 로그**:
-  - `atiadlxx.dll` ADL1/ADL2 `AdapterInfo` 버퍼 크기를 Windows 표준 `1572`바이트(`Marshal.SizeOf` + `Marshal.OffsetOf`)로 교정해 다중 어댑터 환경의 오프셋 불일치를 수정하고, `ADL_INIT:stage=...|code=...` 진단 로그를 추가했습니다.
+- **AMD 라데온 GPU ADL 구조체 레이아웃 · Overdrive8 PMLog · Windows 공통 온도 조회(`D3DKMT`) 보강**:
+  - `atiadlxx.dll` ADL1/ADL2 `AdapterInfo` 버퍼 크기를 Windows 표준 `1572`바이트(`Marshal.SizeOf` + `Marshal.OffsetOf`)로 교정하고, RDNA2 등 최신 라데온용 Overdrive8 `ADL2_New_QueryPMLogData_Get` 및 Windows 공통 예비 경로 `D3DKMTQueryAdapterInfo`(`KMTQAITYPE_ADAPTERPERFDATA`)를 추가해 온도 표기 호환성과 진단 로그(`ADL_INIT:`, `GPU_TEMP_SRC:`)를 **개선**했습니다 (AMD 실기기는 실사용자 확인 대기 중).
 - **Setup · Portable 공존 시 자동 실행(`Run`) 키 보존**:
   - 정상 설치(`Setup`) 경로가 존재하는 상태에서 Portable을 임시 실행해도 기존 자동 실행 대상이 바뀌지 않도록 `missing`/`temp` 조건에서만 자동 복구합니다(Portable 이동 시에는 기존 경로 미존재로 새 경로로 자동 복구).
 - **네트워크 변경 복구(`NET_CHANGE`) 개선**:
@@ -72,7 +72,7 @@ GitHub **Releases** 페이지에서 원하는 버전을 다운로드해 바로 �
 - **멀티 모니터(서브 모니터) 선택 지원**: 모니터가 2대 이상 연결된 환경에서만 ⚙ 설정 및 우클릭 메뉴에 `모니터 선택`(`주 모니터 (1)`, `모니터 2` ...) 항목이 표시되며, 선택한 보조 모니터의 작업표시줄(`Shell_SecondaryTrayWnd`)·사이드 위젯·팝업 및 전체화면 감지가 함께 연동됩니다.
 
 ### v1.1.2 주요 변경 사항 (What's New)
-- **AMD 라데온(RX 6600 XT 등) · 인텔 내장 GPU 공식 지원**: 별도 커널 드라이버나 관리자 권한, 보안 프로그램 오진 없이 Windows 공식 API(`dxgi.dll`, PDH `\GPU Engine`·`\GPU Adapter Memory`, `atiadlxx.dll` ADL2/ADL1 폴백)만으로 모델명·작업 관리자 기준 사용률·VRAM·온도·팬 속도를 정확히 표시합니다.
+- **AMD 라데온(RX 6600 XT 등) · 인텔 내장 GPU 공식 지원**: 별도 커널 드라이버나 관리자 권한, 보안 프로그램 오진 없이 Windows 공식 API(`dxgi.dll`, PDH `\GPU Engine`·`\GPU Adapter Memory`, `atiadlxx.dll` ADL2 Overdrive8/OverdriveN/Overdrive5·ADL1, Windows `D3DKMTQueryAdapterInfo`)를 사용해 모델명·작업 관리자 기준 사용률·VRAM을 표시하며, **드라이버가 값을 제공하는 경우** GPU 온도·팬 속도를 표시합니다.
 - **작업표시줄 '숫자 강조(링 없음)' 모드**: 원형 게이지 링 없이 큼직하고 선명한 숫자로만 표시하는 모드를 상단 `[링 | 숫자]` 알약 또는 ⚙ 메뉴에서 2클릭으로 전환할 수 있습니다.
 - **작업표시줄 모듈 유격 축소 & GPU 온도 ON/OFF 좌우 밀림 해소**: 모듈 간 과도한 빈 여백을 정돈하고, 기본 게이지 모드에서 GPU 온도를 상단 라벨 줄(`GPU 43°C`)에 콤팩트하게 배치해 온도를 켜고 꺼도 `NET`·`CPU`가 좌우로 크게 밀리지 않습니다.
 - **2클릭 직관 제어 UX (팝업)**:
@@ -84,7 +84,7 @@ GitHub **Releases** 페이지에서 원하는 버전을 다운로드해 바로 �
 ### v1.1.1 주요 변경 사항
 - **비페이지 풀(Non-paged pool) 메모리 누수 감시**: 커널 비페이지 풀 사용량을 상시 추적하고 임계치 초과 시 팝업 RAM 카드에 자동 경고 배지(`높음` / `누수 의심`)를 표시합니다.
 - **C: 드라이브 기본 안전 모드**: 기본으로 `C:` 드라이브만 안전 조회하며, 추가 로컬 드라이브만 팝업 UI에서 선택 추가/해제할 수 있습니다(네트워크·클라우드 가상 드라이브 자동 제외).
-- **GPU 온도 · 팬 속도(%) 표시**: NVIDIA(`nvml.dll`) 및 AMD(`atiadlxx.dll`) 드라이버 내장 API만 사용해 별도 커널 드라이버나 관리자 권한 없이 GPU 온도와 팬 속도를 표시합니다.
+- **GPU 온도 · 팬 속도(%) 표시**: NVIDIA(`nvml.dll`) 및 AMD(`atiadlxx.dll`) 드라이버 내장 API와 Windows `D3DKMT` 그래픽 조회만 사용해 별도 커널 드라이버나 관리자 권한 없이 **드라이버가 값을 제공하는 경우** GPU 온도와 팬 속도를 표시합니다.
 - **표시창 크기(보통/작게) & Win10 4방향 작업표시줄**: 톱니바퀴(`⚙`) 메뉴에서 표시창 크기를 조절할 수 있으며, Windows 10 상·하·좌·우 작업표시줄 자동 감지 및 이동을 지원합니다.
 - **통합 4버튼 위치 UI & 바탕화면 좌/우 사이드 위젯**:
   - 2x2 위치 그리드(`작업줄 왼쪽/오른쪽` · `화면 왼쪽/오른쪽`)로 직관적 전환.
