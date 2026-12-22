@@ -87,6 +87,22 @@ let candidateDrivesList = [];
 let currentSelectedDrive = 'C:';
 let latestOpenTabs = [];
 
+window.__knownStorageMount = '';
+
+function updateStorageCardTitle() {
+  if (!cardStorageName) return;
+  const mount = window.__knownStorageMount || '';
+  if (mount) {
+    cardStorageName.textContent = typeof window.t === 'function'
+      ? window.t('storageCardName', { drive: mount })
+      : `저장공간 (${mount})`;
+  } else {
+    cardStorageName.textContent = typeof window.t === 'function'
+      ? window.t('storageCardPrefix')
+      : '저장공간';
+  }
+}
+
 function renderDrivePicker() {
   if (!drivePickerList || availableDisks.length === 0) return;
   drivePickerList.innerHTML = '';
@@ -125,12 +141,9 @@ function renderDrivePicker() {
     item.addEventListener('click', (e) => {
       e.stopPropagation();
       currentSelectedDrive = d.mount;
+      window.__knownStorageMount = d.mount || '';
       localStorage.setItem('wstat_drive', d.mount);
-      if (cardStorageName) {
-        cardStorageName.textContent = typeof window.t === 'function'
-          ? window.t('storageCardName', { drive: d.mount })
-          : `저장공간 (${d.mount})`;
-      }
+      updateStorageCardTitle();
       if (drivePicker) drivePicker.classList.remove('open');
       if (window.api && window.api.setSelectedDrive) {
         window.api.setSelectedDrive(d.mount);
@@ -367,6 +380,79 @@ function formatBytes(bytes) {
   return `${val} ${units[i] || 'B/s'}`;
 }
 
+// Separate compact formatter for Storage card I/O rates (<10: 1 decimal, >=10: integer, >=1000 promotes unit; <= 3 digits)
+function formatDiskIoRate(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n < 0) return '--';
+  if (n === 0) return '0 B/s';
+  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'];
+  let idx = 0;
+  let val = n;
+  while (idx < units.length - 1 && val >= 1024) {
+    val /= 1024;
+    idx++;
+  }
+  while (idx < units.length - 1) {
+    if (idx === 0) {
+      if (Math.round(val) >= 1000) {
+        val /= 1024;
+        idx++;
+        continue;
+      }
+      return `${Math.round(val)} ${units[idx]}`;
+    }
+    if (val < 10) {
+      const rounded1 = Math.round(val * 10) / 10;
+      if (rounded1 >= 10) {
+        return `${Math.round(val)} ${units[idx]}`;
+      }
+      return `${rounded1.toFixed(1)} ${units[idx]}`;
+    }
+    const rounded0 = Math.round(val);
+    if (rounded0 >= 1000) {
+      val /= 1024;
+      idx++;
+      continue;
+    }
+    return `${rounded0} ${units[idx]}`;
+  }
+  return idx === 0
+    ? `${Math.round(val)} ${units[idx]}`
+    : (val < 10 ? `${val.toFixed(1)} ${units[idx]}` : `${Math.round(val)} ${units[idx]}`);
+}
+
+function measureDiskIoValWidth() {
+  const container = document.getElementById('card-disk-speed-detail');
+  if (!container) return;
+  const valEl = document.getElementById('disk-r-val') || container;
+  const cs = window.getComputedStyle(valEl);
+  const probe = document.createElement('span');
+  probe.style.position = 'absolute';
+  probe.style.visibility = 'hidden';
+  probe.style.pointerEvents = 'none';
+  probe.style.whiteSpace = 'nowrap';
+  probe.style.fontFamily = cs.fontFamily;
+  probe.style.fontSize = cs.fontSize;
+  probe.style.fontWeight = cs.fontWeight;
+  probe.style.fontVariantNumeric = cs.fontVariantNumeric || 'tabular-nums';
+  probe.style.letterSpacing = cs.letterSpacing;
+  container.appendChild(probe);
+  let maxW = 0;
+  try {
+    const samples = ['999 MB/s', '999 KB/s', '999 GB/s', '999 B/s', '9.8 MB/s', '0 B/s'];
+    for (const s of samples) {
+      probe.textContent = s;
+      const w = probe.getBoundingClientRect().width;
+      if (w > maxW) maxW = w;
+    }
+  } finally {
+    probe.remove();
+  }
+  if (maxW > 0) {
+    container.style.setProperty('--disk-io-val-w', `${Math.ceil(maxW) + 1}px`);
+  }
+}
+
 // Helper: Set SVG ring progress (0 to 100) for r=8 circle
 const RING_CIRCUMFERENCE = 2 * Math.PI * 8; // 50.2655
 function setRingProgress(element, percent) {
@@ -406,12 +492,13 @@ function upsertRendererBucket(arr, bucketMs, maxWindowMs, sample) {
   const bStart = Math.floor(sample.t / bucketMs) * bucketMs;
   const last = arr.length > 0 ? arr[arr.length - 1] : null;
   if (last && last.bStart === bStart && !sample.breakBefore) {
-    const cnt = (last.count || 1) + 1;
+    const prevCnt = Math.max(1, Number(last.count) || 1);
+    const cnt = prevCnt + 1;
     last.count = cnt;
-    last.cpuSum = (last.cpuSum !== undefined ? last.cpuSum : last.cpu) + sample.cpu;
-    last.ramSum = (last.ramSum !== undefined ? last.ramSum : last.ram) + sample.ram;
-    last.downSum = (last.downSum !== undefined ? last.downSum : last.down) + sample.down;
-    last.upSum = (last.upSum !== undefined ? last.upSum : last.up) + sample.up;
+    last.cpuSum = (last.cpuSum !== undefined ? last.cpuSum : last.cpu * prevCnt) + sample.cpu;
+    last.ramSum = (last.ramSum !== undefined ? last.ramSum : last.ram * prevCnt) + sample.ram;
+    last.downSum = (last.downSum !== undefined ? last.downSum : last.down * prevCnt) + sample.down;
+    last.upSum = (last.upSum !== undefined ? last.upSum : last.up * prevCnt) + sample.up;
     last.t = sample.t;
     last.cpu = Math.round(last.cpuSum / cnt);
     last.ram = Math.round(last.ramSum / cnt);
@@ -502,8 +589,8 @@ function buildTimeSegments(points, now, windowMs, gapMs) {
 
 function drawTimeSeries(ctx, width, height, { segs, now, windowMs, valueKey, maxVal, strokeColor, fillColor, lineWidth = 2, lineDash = [], drawFill = true }) {
   const plotW = Math.max(10, width - CHART_RIGHT_PAD_PX);
-  const padTop = 3;
-  const padBot = 2;
+  const padTop = 4;
+  const padBot = 4;
   const usableH = Math.max(4, height - padTop - padBot);
   const baseY = height - padBot;
   const tStart = now - windowMs;
@@ -574,6 +661,19 @@ function hexToRgba(hex, alpha) {
   return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${alpha})`;
 }
 
+function prepareChartCanvas(canvas, ctx) {
+  const cssW = Math.max(10, Math.round(canvas.clientWidth || 460));
+  const cssH = Math.max(10, Math.round(canvas.clientHeight || 26));
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const bw = Math.max(1, Math.round(cssW * dpr));
+  const bh = Math.max(1, Math.round(cssH * dpr));
+  if (canvas.width !== bw) canvas.width = bw;
+  if (canvas.height !== bh) canvas.height = bh;
+  ctx.setTransform(bw / cssW, 0, 0, bh / cssH, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+  return { cssW, cssH };
+}
+
 function updateCharts() {
   if (!isFlyoutOpen) return;
 
@@ -588,28 +688,35 @@ function updateCharts() {
   const cpuColor = compStyle.getPropertyValue('--gauge-cpu').trim() || (isLight ? '#0284c7' : '#00f2fe');
   const ramColor = compStyle.getPropertyValue('--gauge-ram').trim() || (isLight ? '#db2777' : '#f857a6');
   const netColor = compStyle.getPropertyValue('--gauge-net').trim() || (isLight ? '#059669' : '#34d399');
-  const netUpColor = isLight ? '#10b981' : '#a7f3d0';
+  const netDownColor = compStyle.getPropertyValue('--net-down').trim() || netColor;
+  const netUpColor = compStyle.getPropertyValue('--net-up').trim() || netDownColor;
 
   const cpuFill = hexToRgba(cpuColor, isLight ? 0.22 : 0.25);
   const ramFill = hexToRgba(ramColor, isLight ? 0.22 : 0.25);
-  const netFill = hexToRgba(netColor, isLight ? 0.2 : 0.22);
+  const netFill = hexToRgba(netDownColor, isLight ? 0.2 : 0.22);
 
   // 1. CPU Chart
-  ctxCpu.clearRect(0, 0, canvasCpu.width, canvasCpu.height);
-  lastChartEndpoints.cpu = drawTimeSeries(ctxCpu, canvasCpu.width, canvasCpu.height, {
+  const cpuDim = prepareChartCanvas(canvasCpu, ctxCpu);
+  hbChannels.cpu.cssW = cpuDim.cssW;
+  hbChannels.cpu.cssH = cpuDim.cssH;
+  lastChartEndpoints.cpu = drawTimeSeries(ctxCpu, cpuDim.cssW, cpuDim.cssH, {
     segs, now, windowMs: meta.windowMs, valueKey: 'cpu', maxVal: 100,
     strokeColor: cpuColor, fillColor: cpuFill, lineWidth: 2, drawFill: true
   });
 
   // 2. RAM Chart
-  ctxRam.clearRect(0, 0, canvasRam.width, canvasRam.height);
-  lastChartEndpoints.ram = drawTimeSeries(ctxRam, canvasRam.width, canvasRam.height, {
+  const ramDim = prepareChartCanvas(canvasRam, ctxRam);
+  hbChannels.ram.cssW = ramDim.cssW;
+  hbChannels.ram.cssH = ramDim.cssH;
+  lastChartEndpoints.ram = drawTimeSeries(ctxRam, ramDim.cssW, ramDim.cssH, {
     segs, now, windowMs: meta.windowMs, valueKey: 'ram', maxVal: 100,
     strokeColor: ramColor, fillColor: ramFill, lineWidth: 2, drawFill: true
   });
 
-  // 3. Network Chart (Shared vertical scale; Download solid + Upload thin dashed in green family)
-  ctxNet.clearRect(0, 0, canvasNet.width, canvasNet.height);
+  // 3. Network Chart (Shared vertical scale; Download solid first, Upload dashed drawn on top)
+  const netDim = prepareChartCanvas(canvasNet, ctxNet);
+  hbChannels.net.cssW = netDim.cssW;
+  hbChannels.net.cssH = netDim.cssH;
   let maxNet = 1024 * 100;
   for (const seg of segs) {
     for (const p of seg) {
@@ -617,11 +724,11 @@ function updateCharts() {
       if (p.up > maxNet) maxNet = p.up;
     }
   }
-  lastChartEndpoints.netDown = drawTimeSeries(ctxNet, canvasNet.width, canvasNet.height, {
+  lastChartEndpoints.netDown = drawTimeSeries(ctxNet, netDim.cssW, netDim.cssH, {
     segs, now, windowMs: meta.windowMs, valueKey: 'down', maxVal: maxNet,
-    strokeColor: netColor, fillColor: netFill, lineWidth: 2, drawFill: true
+    strokeColor: netDownColor, fillColor: netFill, lineWidth: 2, drawFill: true
   });
-  lastChartEndpoints.netUp = drawTimeSeries(ctxNet, canvasNet.width, canvasNet.height, {
+  lastChartEndpoints.netUp = drawTimeSeries(ctxNet, netDim.cssW, netDim.cssH, {
     segs, now, windowMs: meta.windowMs, valueKey: 'up', maxVal: maxNet,
     strokeColor: netUpColor, fillColor: null, lineWidth: 1.35, lineDash: [3, 3], drawFill: false
   });
@@ -632,27 +739,18 @@ function updateCharts() {
 }
 
 // ==========================================================================
-// KongDak Synchronized Lub-Dub Heartbeat Controller (E3 / E4)
+// KongDak Endpoint Lub-Dub Heartbeat Controller (F4 / F5)
 // ==========================================================================
 const HB_BASE_BPM = 55;
 const HB_BASE_PERIOD_MS = 60000 / HB_BASE_BPM;
-const HB_LOGO_FRAMES = [
-  { transform: 'scale(1)', offset: 0.00, easing: 'ease-out' },
-  { transform: 'scale(1.35)', offset: 0.06, easing: 'ease-in' },
-  { transform: 'scale(1)', offset: 0.12 },
-  { transform: 'scale(1)', offset: 0.20, easing: 'ease-out' },
-  { transform: 'scale(1.1925)', offset: 0.27, easing: 'ease-in' },
-  { transform: 'scale(1)', offset: 0.34 },
-  { transform: 'scale(1)', offset: 1.00 }
-];
 const HB_DOT_FRAMES = [
-  { transform: 'scale(1)', offset: 0.00, easing: 'ease-out' },
-  { transform: 'scale(1.8333)', offset: 0.06, easing: 'ease-in' },
-  { transform: 'scale(1)', offset: 0.12 },
-  { transform: 'scale(1)', offset: 0.20, easing: 'ease-out' },
-  { transform: 'scale(1.4583)', offset: 0.27, easing: 'ease-in' },
-  { transform: 'scale(1)', offset: 0.34 },
-  { transform: 'scale(1)', offset: 1.00 }
+  { transform: 'translate(-50%, -50%) scale(1)', offset: 0.00, easing: 'ease-out' },
+  { transform: 'translate(-50%, -50%) scale(1.8333)', offset: 0.06, easing: 'ease-in' },
+  { transform: 'translate(-50%, -50%) scale(1)', offset: 0.12 },
+  { transform: 'translate(-50%, -50%) scale(1)', offset: 0.20, easing: 'ease-out' },
+  { transform: 'translate(-50%, -50%) scale(1.4583)', offset: 0.27, easing: 'ease-in' },
+  { transform: 'translate(-50%, -50%) scale(1)', offset: 0.34 },
+  { transform: 'translate(-50%, -50%) scale(1)', offset: 1.00 }
 ];
 
 const mqlReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -660,36 +758,39 @@ let isScreenLockedForHb = false;
 
 const hbChannels = {
   cpu: {
-    logo: document.getElementById('hb-logo-cpu'),
+    anchor: document.getElementById('hb-anchor-cpu'),
     dot: document.getElementById('hb-dot-cpu'),
     canvas: canvasCpu,
+    cssW: 460,
+    cssH: 26,
     hasData: false,
     busy: 0,
     bpm: HB_BASE_BPM,
     rate: 1,
-    logoAnim: null,
     dotAnim: null
   },
   ram: {
-    logo: document.getElementById('hb-logo-ram'),
+    anchor: document.getElementById('hb-anchor-ram'),
     dot: document.getElementById('hb-dot-ram'),
     canvas: canvasRam,
+    cssW: 460,
+    cssH: 26,
     hasData: false,
     busy: 0,
     bpm: HB_BASE_BPM,
     rate: 1,
-    logoAnim: null,
     dotAnim: null
   },
   net: {
-    logo: document.getElementById('hb-logo-net'),
+    anchor: document.getElementById('hb-anchor-net'),
     dot: document.getElementById('hb-dot-net'),
     canvas: canvasNet,
+    cssW: 460,
+    cssH: 26,
     hasData: false,
     busy: 0,
     bpm: HB_BASE_BPM,
     rate: 1,
-    logoAnim: null,
     dotAnim: null
   }
 };
@@ -709,16 +810,9 @@ function canHeartbeatAnimate(ch) {
 }
 
 function ensureChannelAnimations(ch) {
-  if (!ch.logoAnim && ch.logo && typeof ch.logo.animate === 'function') {
-    ch.logoAnim = ch.logo.animate(HB_LOGO_FRAMES, { duration: HB_BASE_PERIOD_MS, iterations: Infinity });
-    ch.logoAnim.pause();
-  }
   if (!ch.dotAnim && ch.dot && typeof ch.dot.animate === 'function') {
     ch.dotAnim = ch.dot.animate(HB_DOT_FRAMES, { duration: HB_BASE_PERIOD_MS, iterations: Infinity });
     ch.dotAnim.pause();
-    if (ch.logoAnim && ch.logoAnim.currentTime !== null) {
-      ch.dotAnim.currentTime = ch.logoAnim.currentTime;
-    }
   }
 }
 
@@ -736,20 +830,12 @@ function syncChannelHeartbeat(ch) {
   const active = canHeartbeatAnimate(ch);
   ensureChannelAnimations(ch);
   if (active) {
-    setAnimRateSmooth(ch.logoAnim, ch.rate);
     setAnimRateSmooth(ch.dotAnim, ch.rate);
-    if (ch.logoAnim && ch.logoAnim.playState !== 'running') ch.logoAnim.play();
-    if (ch.dotAnim) {
-      if (ch.logoAnim && ch.dotAnim.playState !== 'running' && ch.logoAnim.currentTime !== null) {
-        ch.dotAnim.currentTime = ch.logoAnim.currentTime;
-      }
-      if (ch.dotAnim.playState !== 'running') ch.dotAnim.play();
-    }
+    if (ch.dotAnim && ch.dotAnim.playState !== 'running') ch.dotAnim.play();
   } else {
-    if (ch.logoAnim && ch.logoAnim.playState !== 'paused') ch.logoAnim.pause();
     if (ch.dotAnim && ch.dotAnim.playState !== 'paused') ch.dotAnim.pause();
-    if ((!ch.hasData || mqlReducedMotion.matches) && ch.logoAnim && ch.dotAnim) {
-      try { ch.logoAnim.currentTime = 0; ch.dotAnim.currentTime = 0; } catch (_) {}
+    if ((!ch.hasData || mqlReducedMotion.matches) && ch.dotAnim) {
+      try { ch.dotAnim.currentTime = 0; } catch (_) {}
     }
   }
 }
@@ -765,16 +851,22 @@ function updateHeartbeatDotPositions() {
   const map = [
     ['cpu', lastChartEndpoints.cpu],
     ['ram', lastChartEndpoints.ram],
-    ['net', lastChartEndpoints.netDown || lastChartEndpoints.netUp]
+    ['net', lastChartEndpoints.netDown]
   ];
   for (const [key, pt] of map) {
     const ch = hbChannels[key];
     if (!ch || !ch.dot || !ch.canvas) continue;
     if (pt && ch.hasData && isFlyoutOpen) {
-      const pctX = (pt.x / Math.max(1, ch.canvas.width)) * 100;
-      const pctY = (pt.y / Math.max(1, ch.canvas.height)) * 100;
-      ch.dot.style.left = `${pctX.toFixed(2)}%`;
-      ch.dot.style.top = `${pctY.toFixed(2)}%`;
+      if (ch.anchor) {
+        ch.anchor.style.transform = `translate(${pt.x.toFixed(3)}px, ${pt.y.toFixed(3)}px)`;
+      } else {
+        const w = Math.max(1, ch.cssW || ch.canvas.clientWidth || 460);
+        const h = Math.max(1, ch.cssH || ch.canvas.clientHeight || 26);
+        const pctX = (pt.x / w) * 100;
+        const pctY = (pt.y / h) * 100;
+        ch.dot.style.left = `${pctX.toFixed(4)}%`;
+        ch.dot.style.top = `${pctY.toFixed(4)}%`;
+      }
       ch.dot.style.opacity = '1';
     } else {
       ch.dot.style.opacity = '0';
@@ -829,11 +921,8 @@ window.__getHeartbeatState = () => {
       busy: Number(ch.busy.toFixed(2)),
       bpm: Number(ch.bpm.toFixed(2)),
       rate: Number(ch.rate.toFixed(4)),
-      logoPlayState: ch.logoAnim ? ch.logoAnim.playState : 'none',
       dotPlayState: ch.dotAnim ? ch.dotAnim.playState : 'none',
-      logoTime: ch.logoAnim && ch.logoAnim.currentTime !== null ? Number(ch.logoAnim.currentTime.toFixed(1)) : null,
       dotTime: ch.dotAnim && ch.dotAnim.currentTime !== null ? Number(ch.dotAnim.currentTime.toFixed(1)) : null,
-      logoTransform: ch.logo ? getComputedStyle(ch.logo).transform : null,
       dotTransform: ch.dot ? getComputedStyle(ch.dot).transform : null,
       dotOpacity: ch.dot ? getComputedStyle(ch.dot).opacity : null
     };
@@ -1515,7 +1604,7 @@ if (window.api) {
     const upFormatted = formatBytes(data.net.tx_sec);
     pillNetDown.textContent = downFormatted;
     pillNetUp.textContent = upFormatted;
-    chartNetVal.textContent = `↓ ${downFormatted} / ↑ ${upFormatted}`;
+    chartNetVal.innerHTML = `<span class="net-val-down">↓ ${downFormatted}</span> <span class="net-val-sep">/</span> <span class="net-val-up">↑ ${upFormatted}</span>`;
 
     // 3-1. Network IP & Active Adapter (Stats-inspired)
     if (data.netInfo) {
@@ -1605,11 +1694,8 @@ if (window.api) {
     if (data.disk) {
       latestDiskData = data.disk;
       currentSelectedDrive = data.disk.mount;
-      if (cardStorageName) {
-        cardStorageName.textContent = typeof window.t === 'function'
-          ? window.t('storageCardName', { drive: data.disk.mount })
-          : `저장공간 (${data.disk.mount})`;
-      }
+      window.__knownStorageMount = data.disk.mount || '';
+      updateStorageCardTitle();
       renderDiskCardText(data.disk, false);
 
       const pillDiskRing = document.getElementById('pill-disk-ring');
@@ -1653,18 +1739,12 @@ if (window.api) {
           ? `R ${fmtCompact(data.diskSpeed.readBytes)} · W ${fmtCompact(data.diskSpeed.writeBytes)}`
           : 'R -- · W --';
       }
-      const readFmt = hasSpeed ? formatBytes(data.diskSpeed.readBytes) : '--';
-      const writeFmt = hasSpeed ? formatBytes(data.diskSpeed.writeBytes) : '--';
-      const cardDiskSpeed = document.getElementById('card-disk-speed');
-      const cardDiskSpeedDetail = document.getElementById('card-disk-speed-detail');
-      if (cardDiskSpeed) {
-        cardDiskSpeed.innerHTML = `<span style="color:var(--io-read);">R</span> ${readFmt} · <span style="color:var(--io-write);">W</span> ${writeFmt}`;
-      }
-      if (cardDiskSpeedDetail) {
-        cardDiskSpeedDetail.innerHTML = typeof window.t === 'function'
-          ? window.t('diskSpeedDetailFormat', { r: readFmt, w: writeFmt })
-          : `<span style="color:var(--io-read);">읽기</span> <span style="color:var(--text-sub);font-weight:600;">${readFmt}</span> · <span style="color:var(--io-write);">쓰기</span> <span style="color:var(--text-sub);font-weight:600;">${writeFmt}</span>`;
-      }
+      const readFmt = hasSpeed ? formatDiskIoRate(data.diskSpeed.readBytes) : '--';
+      const writeFmt = hasSpeed ? formatDiskIoRate(data.diskSpeed.writeBytes) : '--';
+      const diskRVal = document.getElementById('disk-r-val');
+      const diskWVal = document.getElementById('disk-w-val');
+      if (diskRVal) diskRVal.textContent = readFmt;
+      if (diskWVal) diskWVal.textContent = writeFmt;
     }
 
     if (Array.isArray(data.candidateDrives)) {
@@ -1792,6 +1872,7 @@ function applyFontSizeUI(size, notifyMain = false) {
     window.api.updateFlyoutWidth(targetWidth);
   }
 
+  measureDiskIoValWidth();
   scheduleFitFlyoutHeight(true);
 }
 
@@ -1822,6 +1903,8 @@ function updateBodyClasses() {
     btn.classList.toggle('active', btn.dataset.bg === currentBgMode);
   });
 
+  measureDiskIoValWidth();
+  if (isFlyoutOpen) updateCharts();
   scheduleFitFlyoutHeight(true);
 }
 
@@ -1948,6 +2031,7 @@ function applyCompactMode(workAreaHeight, scaleFactor, workAreaWidth) {
   } else if (dpr >= 1.2 || h <= 850) {
     document.body.classList.add('compact-125');
   }
+  measureDiskIoValWidth();
 }
 
 function measureNaturalDrawerHeight(drawer) {
@@ -2083,6 +2167,7 @@ if (typeof ResizeObserver !== 'undefined') {
 }
 
 window.addEventListener('resize', () => {
+  measureDiskIoValWidth();
   if (isFlyoutOpen) {
     scheduleFitFlyoutHeight(true);
   }
@@ -2090,6 +2175,7 @@ window.addEventListener('resize', () => {
 
 if (document.fonts && document.fonts.ready) {
   document.fonts.ready.then(() => {
+    measureDiskIoValWidth();
     if (isFlyoutOpen) {
       scheduleFitFlyoutHeight(true);
     }
@@ -2108,6 +2194,7 @@ function toggleFlyout(forcedState) {
     applyCompactMode();
     appContainer.classList.add('flyout-open');
     applyFontSizeUI(currentFontSize, true);
+    measureDiskIoValWidth();
     scheduleFitFlyoutHeight(true);
     if (typeof syncAllHeartbeatPlayback === 'function') syncAllHeartbeatPlayback();
   } else {

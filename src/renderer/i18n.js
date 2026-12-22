@@ -97,7 +97,7 @@ const I18N = {
     storageCardTitle: '클릭하여 저장공간 표기(GB / %) 전환 (드라이브 변경: 우측 ▾)',
     gpuCardTitle: '클릭하여 작업줄·위젯 GPU 온도 표시 켜기/끄기',
     miniPosGroupTitle: '콩닥 표시창 위치 빠른 전환 (화면좌 / 작업줄좌 / 작업줄우 / 화면우)',
-    diskSpeedTitle: '실시간 I/O 속도',
+    diskSpeedTitle: '실시간 디스크 I/O (R: 읽기 / W: 쓰기)',
     driveTriggerTitle: '드라이브 변경',
     netIpTitle: '클릭 시 IP 주소가 클립보드에 복사됩니다',
     fontSizeGroupTitle: '글자 크기 선택',
@@ -296,7 +296,7 @@ const I18N = {
     storageCardTitle: 'Click to toggle storage format (GB / %) · Use ▾ to change drive',
     gpuCardTitle: 'Click to toggle GPU temperature on taskbar & widget',
     miniPosGroupTitle: 'Quick switch KongDak position (Screen Left / Taskbar Left / Taskbar Right / Screen Right)',
-    diskSpeedTitle: 'Real-time I/O speed',
+    diskSpeedTitle: 'Real-time Disk I/O (R: Read / W: Write)',
     driveTriggerTitle: 'Change drive',
     netIpTitle: 'Click to copy the IP address to the clipboard',
     fontSizeGroupTitle: 'Font Size',
@@ -488,10 +488,16 @@ function applyLanguage(lang) {
     }
   });
 
-  // Translate initial placeholders before first metrics tick
-  const diskDetail = document.getElementById('card-disk-speed-detail');
-  if (diskDetail && (/^(읽기|Read)\s+0 B\/s/.test(diskDetail.textContent.trim()))) {
-    diskDetail.innerHTML = t('diskSpeedDetailFormat', { r: '0 B/s', w: '0 B/s' });
+  if (typeof updateStorageCardTitle === 'function') {
+    updateStorageCardTitle();
+  } else {
+    const storageNameEl = document.getElementById('card-storage-name');
+    if (storageNameEl) {
+      const knownMount = window.__knownStorageMount || '';
+      storageNameEl.textContent = knownMount
+        ? t('storageCardName', { drive: knownMount })
+        : t('storageCardPrefix');
+    }
   }
   ['sum-proc-count', 'sum-thread-count'].forEach(id => {
     const el = document.getElementById(id);

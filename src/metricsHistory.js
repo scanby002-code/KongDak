@@ -113,10 +113,15 @@ function createMetricsHistory(opts = {}) {
     return cleanSample;
   }
 
-  function stripBucketSums(arr) {
+  function cloneBuckets(arr) {
     return arr.map(b => ({
       bStart: b.bStart,
       t: b.t,
+      count: b.count,
+      cpuSum: b.cpuSum,
+      ramSum: b.ramSum,
+      downSum: b.downSum,
+      upSum: b.upSum,
       cpu: b.cpu,
       ram: b.ram,
       down: b.down,
@@ -128,10 +133,10 @@ function createMetricsHistory(opts = {}) {
   function getSnapshot() {
     return {
       now: nowMonoMs(),
-      raw: raw.slice(),
-      m10: stripBucketSums(m10),
-      m30: stripBucketSums(m30),
-      h1: stripBucketSums(h1)
+      raw: raw.map(s => ({ ...s })),
+      m10: cloneBuckets(m10),
+      m30: cloneBuckets(m30),
+      h1: cloneBuckets(h1)
     };
   }
 
