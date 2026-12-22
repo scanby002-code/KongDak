@@ -3135,6 +3135,9 @@ class FullscreenWatcher
     static bool lastBuildAppliedUniform = false;
     static bool stripAllowRamSub = false;
     static bool stripAllowDiskIo = false;
+    static int[] stripBigValPctRightExt = null; // [0]:1-digit%, [1]:2-digit%, [2]:3-digit%, [3]:--%
+    static int[] stripBigLblDigitLeftPad = null; // [0..9] for '0'..'9'
+    static int stripBigLblMinusLeftPad = 0;
 
     static List<StripSlotLayout> stripSlots = new List<StripSlotLayout>();
     static string prevCpuSig = null;
@@ -3314,6 +3317,9 @@ class FullscreenWatcher
         stripDiskWLabelW = 0f;
         stripDiskValBoxW = 0f;
         stripDiskSpeedFixedW = 0f;
+        stripBigValPctRightExt = null;
+        stripBigLblDigitLeftPad = null;
+        stripBigLblMinusLeftPad = 0;
         stripThemeResourcesValid = false;
     }
 
@@ -3736,6 +3742,32 @@ class FullscreenWatcher
             stripDiskSpeedFixedW = stripDiskRLabelW + stripDiskValBoxW + stripDiskWGapW + stripDiskWLabelW + stripDiskValBoxW;
         }
 
+        int glyphOriginX = 8;
+        int probeW = Math.Max(96, (int)Math.Ceiling(stripFontBigVal.Height * 4.5) + glyphOriginX * 2);
+        int probeH = Math.Max(36, (int)Math.Ceiling(stripFontBigVal.Height * 1.4) + 8);
+        using (System.Drawing.Bitmap gb = new System.Drawing.Bitmap(probeW, probeH, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+        using (System.Drawing.Graphics gg = System.Drawing.Graphics.FromImage(gb))
+        using (System.Drawing.SolidBrush tb = new System.Drawing.SolidBrush(System.Drawing.Color.White))
+        {
+            gg.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            int lRel, rRel;
+            stripBigValPctRightExt = new int[4];
+            string[] pctSamples = new string[] { "0%", "88%", "100%", "--%" };
+            for (int pi = 0; pi < pctSamples.Length; pi++)
+            {
+                MeasureGlyphHorizontalBounds(gg, gb, stripFontBigVal, tb, pctSamples[pi], glyphOriginX, out lRel, out rRel);
+                stripBigValPctRightExt[pi] = rRel;
+            }
+            stripBigLblDigitLeftPad = new int[10];
+            for (int di = 0; di < 10; di++)
+            {
+                MeasureGlyphHorizontalBounds(gg, gb, stripFontBigLabel, tb, ((char)('0' + di)).ToString(), glyphOriginX, out lRel, out rRel);
+                stripBigLblDigitLeftPad[di] = Math.Max(0, lRel);
+            }
+            MeasureGlyphHorizontalBounds(gg, gb, stripFontBigLabel, tb, "-", glyphOriginX, out lRel, out rRel);
+            stripBigLblMinusLeftPad = Math.Max(0, lRel);
+        }
+
         bool lt = effectiveLight;
         System.Drawing.Color cCpu, cGpu, cRam, cNet, cDisk;
         ResolveStripGaugeColors(themeNow, lt, out cCpu, out cGpu, out cRam, out cNet, out cDisk);
@@ -3863,6 +3895,81 @@ class FullscreenWatcher
         return g.MeasureString(text, font, 1000, stripFmt).Width;
     }
 
+    static void MeasureGlyphHorizontalBounds(System.Drawing.Graphics g, System.Drawing.Bitmap bmp, System.Drawing.Font font, System.Drawing.Brush brush, string text, int originX, out int leftRelX, out int rightRelX)
+    {
+        leftRelX = 0;
+        rightRelX = 0;
+        if (g == null || bmp == null || font == null || string.IsNullOrEmpty(text)) return;
+        g.Clear(System.Drawing.Color.Transparent);
+        g.DrawString(text, font, brush, (float)originX, 4.0f, stripFmt);
+        int minX = bmp.Width;
+        int maxX = -1;
+        for (int x = 0; x < bmp.Width; x++)
+        {
+            for (int y = 0; y < bmp.Height; y++)
+            {
+                if (bmp.GetPixel(x, y).A >= 15)
+                {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    break;
+                }
+            }
+        }
+        if (maxX >= minX)
+        {
+            leftRelX = minX - originX;
+            rightRelX = maxX - originX;
+        }
+    }
+
+    static int GetTextOnlyAuxVisualGapPx(double scale)
+    {
+        return Math.Max(3, (int)Math.Round(2.2 * scale, MidpointRounding.AwayFromZero));
+    }
+
+    static int GetCachedBigValPctRightExt(string valStr)
+    {
+        if (stripBigValPctRightExt != null && stripBigValPctRightExt.Length >= 4 && !string.IsNullOrEmpty(valStr))
+        {
+            if (valStr == "--%") return stripBigValPctRightExt[3];
+            if (valStr.Length <= 2) return stripBigValPctRightExt[0];
+            if (valStr.Length == 3) return stripBigValPctRightExt[1];
+            return stripBigValPctRightExt[2];
+        }
+        return 0;
+    }
+
+    static int GetCachedBigLabelLeftPad(char firstChar)
+    {
+        if (stripBigLblDigitLeftPad != null && firstChar >= '0' && firstChar <= '9')
+        {
+            return stripBigLblDigitLeftPad[firstChar - '0'];
+        }
+        if (firstChar == '-') return stripBigLblMinusLeftPad;
+        return 0;
+    }
+
+    static float ComputeTextOnlyAuxX(float vx, string valStr, string auxTxt, double scale, bool useLeftPad)
+    {
+        float vxInt = (float)Math.Round(vx);
+        int rightExt = GetCachedBigValPctRightExt(valStr);
+        int leftPad = (useLeftPad && !string.IsNullOrEmpty(auxTxt)) ? GetCachedBigLabelLeftPad(auxTxt[0]) : 0;
+        return vxInt + rightExt + 1 + GetTextOnlyAuxVisualGapPx(scale) - leftPad;
+    }
+
+    static float MeasureTextOnlyGaugeWidth(System.Drawing.Graphics mg, string lbl, string valSample, string auxSample, double scale, bool useLeftPad)
+    {
+        float lblW = MeasureGdiPlusWidth(mg, stripFontBigLabel, lbl + " ");
+        float vx = (float)Math.Round(lblW);
+        if (string.IsNullOrEmpty(auxSample))
+        {
+            return vx + MeasureGdiPlusWidth(mg, stripFontBigVal, valSample);
+        }
+        float auxX = ComputeTextOnlyAuxX(vx, valSample, auxSample, scale, useLeftPad);
+        return auxX + MeasureGdiPlusWidth(mg, stripFontBigLabel, auxSample);
+    }
+
     static List<string> GetStripOrderSnapshot(out string orderKey)
     {
         lock (stripOrderLock)
@@ -3976,8 +4083,7 @@ class FullscreenWatcher
             if (isTextOnly)
             {
                 string clkSample = hasClk ? "8.8G" : "";
-                float cw = MeasureGdiPlusWidth(mg, stripFontBigLabel, lbl + " ") + MeasureGdiPlusWidth(mg, stripFontBigVal, "100%");
-                if (!string.IsNullOrEmpty(clkSample)) cw += (float)Math.Max(2.0, 2.5 * scale) + MeasureGdiPlusWidth(mg, stripFontBigLabel, clkSample);
+                float cw = MeasureTextOnlyGaugeWidth(mg, lbl, "100%", clkSample, scale, false);
                 rawWidth = RoundUpQuant((int)Math.Ceiling(cw) + textExtra, quant);
                 return true;
             }
@@ -3993,8 +4099,7 @@ class FullscreenWatcher
             string sampleVal = (gTemp >= 100) ? "888\u00B0C" : ((gTemp >= 0) ? "88\u00B0C" : "");
             if (isTextOnly)
             {
-                float gw = MeasureGdiPlusWidth(mg, stripFontBigLabel, lbl + " ") + MeasureGdiPlusWidth(mg, stripFontBigVal, "100%");
-                if (!string.IsNullOrEmpty(sampleVal)) gw += (float)Math.Max(2.0, 2.5 * scale) + MeasureGdiPlusWidth(mg, stripFontBigLabel, sampleVal);
+                float gw = MeasureTextOnlyGaugeWidth(mg, lbl, "100%", sampleVal, scale, false);
                 rawWidth = RoundUpQuant((int)Math.Ceiling(gw) + textExtra, quant);
                 return true;
             }
@@ -4013,8 +4118,7 @@ class FullscreenWatcher
                 : "";
             if (isTextOnly)
             {
-                float rw = MeasureGdiPlusWidth(mg, stripFontBigLabel, lbl + " ") + MeasureGdiPlusWidth(mg, stripFontBigVal, "100%");
-                if (!string.IsNullOrEmpty(ramSample)) rw += (float)Math.Max(2.0, 2.5 * scale) + MeasureGdiPlusWidth(mg, stripFontBigLabel, ramSample);
+                float rw = MeasureTextOnlyGaugeWidth(mg, lbl, "100%", ramSample, scale, false);
                 rawWidth = RoundUpQuant((int)Math.Ceiling(rw) + textExtra, quant);
                 return true;
             }
@@ -5574,31 +5678,31 @@ class FullscreenWatcher
             else if (label == "GPU" || label == "G") modBrush = stripBrushModGpu ?? stripBrushLabel;
             else if (label == "RAM" || label == "R") modBrush = stripBrushModRam ?? stripBrushLabel;
             g.DrawString(lblTxt, stripFontBigLabel, modBrush, slot.X, baseLineY, stripFmt);
-            float vx = slot.X + lblW;
+            float vx = (float)Math.Round(slot.X + lblW);
             using (var gradBrush = new System.Drawing.SolidBrush(GetTextOnlyValueColor(valPct, ltNow)))
             {
                 g.DrawString(valStr, stripFontBigVal, gradBrush, vx, baseLineY, stripFmt);
             }
+            string auxTxt = "";
+            System.Drawing.SolidBrush auxBrush = stripBrushLabel;
             if (tempC >= 0)
             {
-                float vw = MeasureGdiPlusWidth(g, stripFontBigVal, valStr);
-                string tempTxt = tempC.ToString(CultureInfo.InvariantCulture) + "\u00B0C";
-                System.Drawing.SolidBrush tempBrush = stripBrushVal;
-                if (tempC >= 82) tempBrush = stripBrushCritRed;
-                else if (tempC >= 70) tempBrush = stripBrushWarnOrange;
-                g.DrawString(tempTxt, stripFontBigLabel, tempBrush, vx + vw + (float)Math.Max(2.0, 2.5 * scale), baseLineY, stripFmt);
+                auxTxt = tempC.ToString(CultureInfo.InvariantCulture) + "\u00B0C";
+                if (tempC >= 82) auxBrush = stripBrushCritRed;
+                else if (tempC >= 70) auxBrush = stripBrushWarnOrange;
             }
             else if ((label == "CPU" || label == "C") && stripCpuMhzVal > 0)
             {
-                float vw = MeasureGdiPlusWidth(g, stripFontBigVal, valStr);
-                string clkTxt = FormatCpuGhzCompact(stripCpuMhzVal);
-                g.DrawString(clkTxt, stripFontBigLabel, stripBrushLabel, vx + vw + (float)Math.Max(2.0, 2.5 * scale), baseLineY, stripFmt);
+                auxTxt = FormatCpuGhzCompact(stripCpuMhzVal);
             }
             else if ((label == "RAM" || label == "R") && stripAllowRamSub && stripCompactTier <= 1 && stripRamUsedMB > 0)
             {
-                float vw = MeasureGdiPlusWidth(g, stripFontBigVal, valStr);
-                string ramTxt = FormatRamGbCompact(stripRamUsedMB);
-                g.DrawString(ramTxt, stripFontBigLabel, stripBrushLabel, vx + vw + (float)Math.Max(2.0, 2.5 * scale), baseLineY, stripFmt);
+                auxTxt = FormatRamGbCompact(stripRamUsedMB);
+            }
+            if (!string.IsNullOrEmpty(auxTxt))
+            {
+                float auxX = ComputeTextOnlyAuxX(vx, valStr, auxTxt, scale, true);
+                g.DrawString(auxTxt, stripFontBigLabel, auxBrush, auxX, baseLineY, stripFmt);
             }
             return;
         }
