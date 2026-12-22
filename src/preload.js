@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('metrics-history-snapshot', (event, snap) => callback(snap));
   },
   getMetricsHistory: () => ipcRenderer.invoke('get-metrics-history'),
+  onScreenLockChanged: (callback) => {
+    ipcRenderer.on('screen-lock-changed', (event, locked) => callback(!!locked));
+  },
   
   // Window control & modes
   toggleFlyout: (isExpanded) => ipcRenderer.send('toggle-flyout', isExpanded),

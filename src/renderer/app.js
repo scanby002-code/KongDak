@@ -625,7 +625,221 @@ function updateCharts() {
     segs, now, windowMs: meta.windowMs, valueKey: 'up', maxVal: maxNet,
     strokeColor: netUpColor, fillColor: null, lineWidth: 1.35, lineDash: [3, 3], drawFill: false
   });
+
+  if (typeof updateHeartbeatDotPositions === 'function') {
+    updateHeartbeatDotPositions();
+  }
 }
+
+// ==========================================================================
+// KongDak Synchronized Lub-Dub Heartbeat Controller (E3 / E4)
+// ==========================================================================
+const HB_BASE_BPM = 55;
+const HB_BASE_PERIOD_MS = 60000 / HB_BASE_BPM;
+const HB_LOGO_FRAMES = [
+  { transform: 'scale(1)', offset: 0.00, easing: 'ease-out' },
+  { transform: 'scale(1.35)', offset: 0.06, easing: 'ease-in' },
+  { transform: 'scale(1)', offset: 0.12 },
+  { transform: 'scale(1)', offset: 0.20, easing: 'ease-out' },
+  { transform: 'scale(1.1925)', offset: 0.27, easing: 'ease-in' },
+  { transform: 'scale(1)', offset: 0.34 },
+  { transform: 'scale(1)', offset: 1.00 }
+];
+const HB_DOT_FRAMES = [
+  { transform: 'scale(1)', offset: 0.00, easing: 'ease-out' },
+  { transform: 'scale(1.8333)', offset: 0.06, easing: 'ease-in' },
+  { transform: 'scale(1)', offset: 0.12 },
+  { transform: 'scale(1)', offset: 0.20, easing: 'ease-out' },
+  { transform: 'scale(1.4583)', offset: 0.27, easing: 'ease-in' },
+  { transform: 'scale(1)', offset: 0.34 },
+  { transform: 'scale(1)', offset: 1.00 }
+];
+
+const mqlReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let isScreenLockedForHb = false;
+
+const hbChannels = {
+  cpu: {
+    logo: document.getElementById('hb-logo-cpu'),
+    dot: document.getElementById('hb-dot-cpu'),
+    canvas: canvasCpu,
+    hasData: false,
+    busy: 0,
+    bpm: HB_BASE_BPM,
+    rate: 1,
+    logoAnim: null,
+    dotAnim: null
+  },
+  ram: {
+    logo: document.getElementById('hb-logo-ram'),
+    dot: document.getElementById('hb-dot-ram'),
+    canvas: canvasRam,
+    hasData: false,
+    busy: 0,
+    bpm: HB_BASE_BPM,
+    rate: 1,
+    logoAnim: null,
+    dotAnim: null
+  },
+  net: {
+    logo: document.getElementById('hb-logo-net'),
+    dot: document.getElementById('hb-dot-net'),
+    canvas: canvasNet,
+    hasData: false,
+    busy: 0,
+    bpm: HB_BASE_BPM,
+    rate: 1,
+    logoAnim: null,
+    dotAnim: null
+  }
+};
+
+function calcHeartbeatBpm(busy) {
+  const b = Math.max(0, Math.min(100, Number(busy) || 0));
+  return HB_BASE_BPM + b * 0.95;
+}
+
+function calcNetworkBusy(downBps, upBps) {
+  const kbps = Math.max(0, ((Number(downBps) || 0) + (Number(upBps) || 0)) / 1024);
+  return Math.min(100, (Math.log10(kbps + 1) / 5) * 100);
+}
+
+function canHeartbeatAnimate(ch) {
+  return !!(ch && ch.hasData && isFlyoutOpen && !document.hidden && !isScreenLockedForHb && !mqlReducedMotion.matches);
+}
+
+function ensureChannelAnimations(ch) {
+  if (!ch.logoAnim && ch.logo && typeof ch.logo.animate === 'function') {
+    ch.logoAnim = ch.logo.animate(HB_LOGO_FRAMES, { duration: HB_BASE_PERIOD_MS, iterations: Infinity });
+    ch.logoAnim.pause();
+  }
+  if (!ch.dotAnim && ch.dot && typeof ch.dot.animate === 'function') {
+    ch.dotAnim = ch.dot.animate(HB_DOT_FRAMES, { duration: HB_BASE_PERIOD_MS, iterations: Infinity });
+    ch.dotAnim.pause();
+    if (ch.logoAnim && ch.logoAnim.currentTime !== null) {
+      ch.dotAnim.currentTime = ch.logoAnim.currentTime;
+    }
+  }
+}
+
+function setAnimRateSmooth(anim, rate) {
+  if (!anim) return;
+  if (Math.abs((anim.playbackRate || 1) - rate) <= 0.002) return;
+  if (typeof anim.updatePlaybackRate === 'function') {
+    anim.updatePlaybackRate(rate);
+  } else {
+    anim.playbackRate = rate;
+  }
+}
+
+function syncChannelHeartbeat(ch) {
+  const active = canHeartbeatAnimate(ch);
+  ensureChannelAnimations(ch);
+  if (active) {
+    setAnimRateSmooth(ch.logoAnim, ch.rate);
+    setAnimRateSmooth(ch.dotAnim, ch.rate);
+    if (ch.logoAnim && ch.logoAnim.playState !== 'running') ch.logoAnim.play();
+    if (ch.dotAnim) {
+      if (ch.logoAnim && ch.dotAnim.playState !== 'running' && ch.logoAnim.currentTime !== null) {
+        ch.dotAnim.currentTime = ch.logoAnim.currentTime;
+      }
+      if (ch.dotAnim.playState !== 'running') ch.dotAnim.play();
+    }
+  } else {
+    if (ch.logoAnim && ch.logoAnim.playState !== 'paused') ch.logoAnim.pause();
+    if (ch.dotAnim && ch.dotAnim.playState !== 'paused') ch.dotAnim.pause();
+    if ((!ch.hasData || mqlReducedMotion.matches) && ch.logoAnim && ch.dotAnim) {
+      try { ch.logoAnim.currentTime = 0; ch.dotAnim.currentTime = 0; } catch (_) {}
+    }
+  }
+}
+
+function syncAllHeartbeatPlayback() {
+  syncChannelHeartbeat(hbChannels.cpu);
+  syncChannelHeartbeat(hbChannels.ram);
+  syncChannelHeartbeat(hbChannels.net);
+  updateHeartbeatDotPositions();
+}
+
+function updateHeartbeatDotPositions() {
+  const map = [
+    ['cpu', lastChartEndpoints.cpu],
+    ['ram', lastChartEndpoints.ram],
+    ['net', lastChartEndpoints.netDown || lastChartEndpoints.netUp]
+  ];
+  for (const [key, pt] of map) {
+    const ch = hbChannels[key];
+    if (!ch || !ch.dot || !ch.canvas) continue;
+    if (pt && ch.hasData && isFlyoutOpen) {
+      const pctX = (pt.x / Math.max(1, ch.canvas.width)) * 100;
+      const pctY = (pt.y / Math.max(1, ch.canvas.height)) * 100;
+      ch.dot.style.left = `${pctX.toFixed(2)}%`;
+      ch.dot.style.top = `${pctY.toFixed(2)}%`;
+      ch.dot.style.opacity = '1';
+    } else {
+      ch.dot.style.opacity = '0';
+    }
+  }
+}
+
+function updateHeartbeatMetrics(cpuBusy, ramBusy, downBps, upBps) {
+  const entries = [
+    ['cpu', Number.isFinite(cpuBusy) ? cpuBusy : null],
+    ['ram', Number.isFinite(ramBusy) ? ramBusy : null],
+    ['net', (Number.isFinite(downBps) && Number.isFinite(upBps)) ? calcNetworkBusy(downBps, upBps) : null]
+  ];
+  for (const [key, busyVal] of entries) {
+    const ch = hbChannels[key];
+    if (!ch) continue;
+    if (busyVal === null) {
+      ch.hasData = false;
+    } else {
+      ch.hasData = true;
+      ch.busy = Math.max(0, Math.min(100, busyVal));
+      ch.bpm = calcHeartbeatBpm(ch.busy);
+      ch.rate = ch.bpm / HB_BASE_BPM;
+    }
+    syncChannelHeartbeat(ch);
+  }
+}
+
+if (typeof mqlReducedMotion.addEventListener === 'function') {
+  mqlReducedMotion.addEventListener('change', syncAllHeartbeatPlayback);
+}
+document.addEventListener('visibilitychange', syncAllHeartbeatPlayback);
+if (window.api && window.api.onScreenLockChanged) {
+  window.api.onScreenLockChanged((locked) => {
+    isScreenLockedForHb = !!locked;
+    syncAllHeartbeatPlayback();
+  });
+}
+
+window.__getHeartbeatState = () => {
+  const res = {
+    isFlyoutOpen,
+    hidden: document.hidden,
+    isScreenLockedForHb,
+    reducedMotion: mqlReducedMotion.matches,
+    channels: {}
+  };
+  for (const key of ['cpu', 'ram', 'net']) {
+    const ch = hbChannels[key];
+    res.channels[key] = {
+      hasData: ch.hasData,
+      busy: Number(ch.busy.toFixed(2)),
+      bpm: Number(ch.bpm.toFixed(2)),
+      rate: Number(ch.rate.toFixed(4)),
+      logoPlayState: ch.logoAnim ? ch.logoAnim.playState : 'none',
+      dotPlayState: ch.dotAnim ? ch.dotAnim.playState : 'none',
+      logoTime: ch.logoAnim && ch.logoAnim.currentTime !== null ? Number(ch.logoAnim.currentTime.toFixed(1)) : null,
+      dotTime: ch.dotAnim && ch.dotAnim.currentTime !== null ? Number(ch.dotAnim.currentTime.toFixed(1)) : null,
+      logoTransform: ch.logo ? getComputedStyle(ch.logo).transform : null,
+      dotTransform: ch.dot ? getComputedStyle(ch.dot).transform : null,
+      dotOpacity: ch.dot ? getComputedStyle(ch.dot).opacity : null
+    };
+  }
+  return res;
+};
 
 // Time Range Switching Handler
 rangePills.forEach(pill => {
@@ -1478,8 +1692,11 @@ if (window.api) {
       }
     }
 
-    // Redraw sparkline charts
+    // Redraw sparkline charts & update heartbeat rates smoothly without resetting phase
     updateCharts();
+    if (typeof updateHeartbeatMetrics === 'function') {
+      updateHeartbeatMetrics(cpuLoad, ramPercent, data.net.rx_sec, data.net.tx_sec);
+    }
   });
 }
 
@@ -1892,9 +2109,11 @@ function toggleFlyout(forcedState) {
     appContainer.classList.add('flyout-open');
     applyFontSizeUI(currentFontSize, true);
     scheduleFitFlyoutHeight(true);
+    if (typeof syncAllHeartbeatPlayback === 'function') syncAllHeartbeatPlayback();
   } else {
     appContainer.classList.remove('flyout-open');
     hideProcTooltip();
+    if (typeof syncAllHeartbeatPlayback === 'function') syncAllHeartbeatPlayback();
   }
 
   if (window.api && forcedState === undefined) {

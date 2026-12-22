@@ -4468,12 +4468,18 @@ app.whenReady().then(() => {
     logDebug('powerMonitor: lock-screen (DISK_OFF)');
     syncWatcherDiskState();
     updateMetricsSchedule();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('screen-lock-changed', true);
+    }
   });
   powerMonitor.on('unlock-screen', () => {
     isScreenLocked = false;
     logDebug('powerMonitor: unlock-screen (restore disk)');
     syncWatcherDiskState();
     updateMetricsSchedule();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('screen-lock-changed', false);
+    }
   });
   powerMonitor.on('suspend', () => {
     isSystemSuspended = true;
