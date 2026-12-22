@@ -287,6 +287,7 @@ let config = {
   moduleOrder: [...DEFAULT_MODULE_ORDER],
   showTemperature: false,
   showCpuClock: false,
+  showRamUsed: false,
   stripSize: 'normal',
   stripStyle: 'default',
   diskDisplayMode: 'gb',
@@ -329,6 +330,11 @@ try {
     }
     if (typeof config.showCpuClock !== 'boolean') {
       config.showCpuClock = false;
+    }
+    if (typeof data.showRamUsed === 'boolean') {
+      config.showRamUsed = data.showRamUsed;
+    } else {
+      config.showRamUsed = Boolean(config.showCpuClock || config.showTemperature);
     }
     if (!['normal', 'compact'].includes(config.stripSize)) {
       config.stripSize = 'normal';
@@ -1622,7 +1628,7 @@ let lastStripReadyLine = '';
 let lastStripReadyVis = 0;
 let stripNoTraySince = 0;
 let stripTestFreezeScheduled = false;
-let lastStripMetrics = { cpu: 0, gpu: -1, ram: 0, rx: 0, tx: 0 };
+let lastStripMetrics = { cpu: 0, gpu: -1, ram: 0, ramUsedMB: 0, ramTotMB: 0, rx: 0, tx: 0 };
 let cachedDiskSpeed = { drive: 'C:', readBytes: 0, writeBytes: 0 };
 let cachedBrowserTabs = [];
 let lastBrowserTabsScanAt = 0;
@@ -2967,7 +2973,9 @@ function sendStripMetrics() {
     ? config.targetMonitorIndex
     : 0;
   const stripCpuMhz = (config.showCpuClock === true && cachedCpuMhz > 0) ? Math.round(cachedCpuMhz) : -1;
-  let cmd = `STRIP_DATA:cpu=${cpuVal}|cpumhz=${stripCpuMhz}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|rx=${rxStr}|tx=${txStr}|rxb=${Math.round(rxNum)}|txb=${Math.round(txNum)}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}|st=${stripStyle}|ddm=${diskDisplayMode}|sbg=${effectiveSideBg}|spin=${sidePinnedFlag}|say=${sideAlignY}|so=${sideOpacity}|soy=${sideOffsetY}|mon=${monIdx}`;
+  const stripRamUsedMB = (config.showRamUsed === true && lastStripMetrics.ramUsedMB > 0) ? Math.round(lastStripMetrics.ramUsedMB) : -1;
+  const stripRamTotMB = (config.showRamUsed === true && lastStripMetrics.ramTotMB > 0) ? Math.round(lastStripMetrics.ramTotMB) : -1;
+  let cmd = `STRIP_DATA:cpu=${cpuVal}|cpumhz=${stripCpuMhz}|gpu=${gpuVal}|gputemp=${stripGpuTemp}|ram=${ramVal}|ramused=${stripRamUsedMB}|ramtot=${stripRamTotMB}|rx=${rxStr}|tx=${txStr}|rxb=${Math.round(rxNum)}|txb=${Math.round(txNum)}|temp=${tempStr}|wico=${wico}|wcond=${wcond}|m=${enabledList.join(',')}|theme=${theme}|na=${netActive}|pos=${pos}|size=${stripSize}|st=${stripStyle}|ddm=${diskDisplayMode}|sbg=${effectiveSideBg}|spin=${sidePinnedFlag}|say=${sideAlignY}|so=${sideOpacity}|soy=${sideOffsetY}|mon=${monIdx}`;
   if (diskModOn) {
     const selMount = (config.selectedDrive || 'C:').replace(/\\+$/, '').toUpperCase();
     const dc = diskCache.get(selMount);
@@ -3746,6 +3754,13 @@ ipcMain.on('set-show-cpu-clock', (event, enabled) => {
   collectMetrics();
 });
 
+ipcMain.on('set-show-ram-used', (event, enabled) => {
+  config.showRamUsed = !!enabled;
+  saveConfig();
+  sendStripMetrics();
+  collectMetrics();
+});
+
 ipcMain.on('set-selected-drive', (event, drive) => {
   if (drive && typeof drive === 'string') {
     const normDrive = normalizeDriveMount(drive);
@@ -4304,6 +4319,8 @@ async function collectMetrics() {
       cpu: Math.round(load.current),
       gpu: (cachedGpu && typeof cachedGpu.usage === 'number') ? Math.round(cachedGpu.usage) : -1,
       ram: memPercent,
+      ramUsedMB: Math.round(usedBytes / (1024 * 1024)),
+      ramTotMB: Math.round(totalBytes / (1024 * 1024)),
       rx: rx_sec,
       tx: tx_sec
     };

@@ -2173,6 +2173,8 @@ const rngSideOpacity = document.getElementById('rng-side-opacity');
 const sideOpacityValEl = document.getElementById('side-opacity-val');
 let showCpuClockEnabled = false;
 const chkShowCpuClock = document.getElementById('chk-show-cpu-clock');
+let showRamUsedEnabled = false;
+const chkShowRamUsed = document.getElementById('chk-show-ram-used');
 const chkShowTemp = document.getElementById('chk-show-temp');
 const stripSizeBtns = document.querySelectorAll('#strip-size-switcher .gear-preset-btn');
 const stripStyleBtns = document.querySelectorAll('#strip-style-switcher .gear-preset-btn');
@@ -2332,6 +2334,8 @@ if (window.api) {
       if (chkShowTemp) chkShowTemp.checked = showTemperatureEnabled;
       showCpuClockEnabled = !!(cfg && cfg.showCpuClock);
       if (chkShowCpuClock) chkShowCpuClock.checked = showCpuClockEnabled;
+      showRamUsedEnabled = !!(cfg && cfg.showRamUsed);
+      if (chkShowRamUsed) chkShowRamUsed.checked = showRamUsedEnabled;
       currentStripSize = (cfg && cfg.stripSize === 'compact') ? 'compact' : 'normal';
       updateStripSizeUI();
       currentStripStyle = (cfg && cfg.stripStyle === 'text-only') ? 'text-only' : 'default';
@@ -2412,6 +2416,14 @@ if (window.api) {
       showCpuClockEnabled = !!chkShowCpuClock.checked;
       if (window.api && window.api.setShowCpuClock) {
         window.api.setShowCpuClock(showCpuClockEnabled);
+      }
+    });
+  }
+  if (chkShowRamUsed) {
+    chkShowRamUsed.addEventListener('change', () => {
+      showRamUsedEnabled = !!chkShowRamUsed.checked;
+      if (window.api && window.api.setShowRamUsed) {
+        window.api.setShowRamUsed(showRamUsedEnabled);
       }
     });
   }

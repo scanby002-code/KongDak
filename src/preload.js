@@ -105,6 +105,7 @@ contextBridge.exposeInMainWorld('api', {
   setModuleOrder: (order) => ipcRenderer.send('set-module-order', order),
   setShowTemperature: (enabled) => ipcRenderer.send('set-show-temperature', enabled),
   setShowCpuClock: (enabled) => ipcRenderer.send('set-show-cpu-clock', enabled),
+  setShowRamUsed: (enabled) => ipcRenderer.send('set-show-ram-used', enabled),
   onStripModeChanged: (callback) => {
     ipcRenderer.on('strip-mode-changed', (event, enabled) => callback(!!enabled));
   },
