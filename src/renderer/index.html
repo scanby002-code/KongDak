@@ -404,12 +404,12 @@
 
         <div class="info-card drive-card clickable-card" id="card-storage" data-i18n-title="storageCardTitle" title="클릭하여 저장공간 표기(GB / %) 전환 (드라이브 변경: 우측 ▾)">
           <div class="card-title-row">
-            <div style="display:flex; align-items:center; gap:6px;">
-              <span class="card-icon">💾</span>
+            <div style="display:flex; align-items:center; gap:5px; min-width:0; flex:1 1 auto;">
+              <span class="card-icon" style="flex-shrink:0;">💾</span>
               <span class="card-name" id="card-storage-name" data-i18n="storageCardName">저장공간 (C:)</span>
             </div>
-            <div style="margin-left: auto; display: flex; align-items: center; gap: 6px;">
-              <span class="card-disk-speed" id="card-disk-speed" data-i18n-title="diskSpeedTitle" title="실시간 I/O 속도">R: 0 B/s · W: 0 B/s</span>
+            <div style="margin-left: auto; display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
+              <span class="card-disk-speed" id="card-disk-speed" data-i18n-title="diskSpeedTitle" title="실시간 I/O 속도"><span style="color:var(--io-read);">R</span> 0 B/s · <span style="color:var(--io-write);">W</span> 0 B/s</span>
               <span class="drive-select-trigger" id="drive-trigger" data-i18n-title="driveTriggerTitle" title="드라이브 변경">▾</span>
             </div>
           </div>
@@ -419,7 +419,7 @@
           </div>
           <div style="display:flex; justify-content:space-between; align-items:center; width: 100%;">
             <div class="card-sub" id="card-disk-sub" data-i18n="storageCalculating">여유 공간 계산 중</div>
-            <div class="card-disk-speed-sub" id="card-disk-speed-detail">읽기 0 B/s · 쓰기 0 B/s</div>
+            <div class="card-disk-speed-sub" id="card-disk-speed-detail"><span style="color:var(--io-read);">읽기</span> <span style="color:var(--text-sub);font-weight:600;">0 B/s</span> · <span style="color:var(--io-write);">쓰기</span> <span style="color:var(--text-sub);font-weight:600;">0 B/s</span></div>
           </div>
 
           <!-- Drive Picker Popover -->

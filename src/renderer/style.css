@@ -39,6 +39,8 @@
   --gauge-gpu: #a855f7;
   --gauge-net: #10b981;
   --gauge-disk: #6366f1;
+  --io-read: #38bdf8;
+  --io-write: #f87171;
 
   --btn-bg: rgba(255, 255, 255, 0.08);
   --btn-bg-hover: rgba(255, 255, 255, 0.16);
@@ -141,6 +143,8 @@ body.bg-light {
   --btn-bg: rgba(0, 0, 0, 0.04);
   --btn-bg-hover: rgba(0, 0, 0, 0.08);
   --btn-active: rgba(2, 132, 199, 0.15);
+  --io-read: #1d4ed8;
+  --io-write: #dc2626;
 }
 
 /* Theme accent overrides for Light Mode to prevent washed-out neon colors */
@@ -2189,6 +2193,12 @@ body.bg-light .clickable-card:hover {
 .drive-card {
   position: relative;
   cursor: pointer;
+  min-width: 0;
+}
+
+.drive-card .card-title-row {
+  min-width: 0;
+  gap: 4px;
 }
 
 .drive-select-trigger {
@@ -2200,6 +2210,7 @@ body.bg-light .clickable-card:hover {
   border: 1px solid rgba(255, 255, 255, 0.1);
   transition: all 0.2s ease;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .drive-select-trigger:hover {
@@ -2376,9 +2387,9 @@ body.bg-light .drive-add-btn {
   font-size: var(--fs-sm);
   font-weight: 630;
   color: var(--text-sub);
-  letter-spacing: -0.2px;
+  letter-spacing: -0.25px;
   font-variant-numeric: tabular-nums;
-  padding: 1.5px 5px;
+  padding: 1.5px 4px;
   background: rgba(255, 255, 255, 0.06);
   border-radius: 4px;
   border: 1px solid rgba(255, 255, 255, 0.08);

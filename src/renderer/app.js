@@ -1302,12 +1302,12 @@ if (window.api) {
       const cardDiskSpeed = document.getElementById('card-disk-speed');
       const cardDiskSpeedDetail = document.getElementById('card-disk-speed-detail');
       if (cardDiskSpeed) {
-        cardDiskSpeed.innerHTML = `<span style="color:#34d399;">R</span> ${readFmt} · <span style="color:#60a5fa;">W</span> ${writeFmt}`;
+        cardDiskSpeed.innerHTML = `<span style="color:var(--io-read);">R</span> ${readFmt} · <span style="color:var(--io-write);">W</span> ${writeFmt}`;
       }
       if (cardDiskSpeedDetail) {
         cardDiskSpeedDetail.innerHTML = typeof window.t === 'function'
           ? window.t('diskSpeedDetailFormat', { r: readFmt, w: writeFmt })
-          : `읽기 <span style="color:var(--text-main);font-weight:600;">${readFmt}</span> · 쓰기 <span style="color:var(--text-main);font-weight:600;">${writeFmt}</span>`;
+          : `<span style="color:var(--io-read);">읽기</span> <span style="color:var(--text-sub);font-weight:600;">${readFmt}</span> · <span style="color:var(--io-write);">쓰기</span> <span style="color:var(--text-sub);font-weight:600;">${writeFmt}</span>`;
       }
     }
 

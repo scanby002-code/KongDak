@@ -6232,17 +6232,15 @@ class FullscreenWatcher
             string wVal = FormatDiskCompactRate(dwBps);
             System.Drawing.SolidBrush rLblBrush = stripBrushNetDownVal ?? stripBrushLabel;
             System.Drawing.SolidBrush wLblBrush = stripBrushNetUpVal ?? stripBrushLabel;
-            System.Drawing.SolidBrush rValBrush = (rVal != "0B" && rVal != "--") ? rLblBrush : stripBrushLabel;
-            System.Drawing.SolidBrush wValBrush = (wVal != "0B" && wVal != "--") ? wLblBrush : stripBrushLabel;
 
             float rValX = textX + stripDiskRLabelW;
             float wLblX = rValX + stripDiskValBoxW + stripDiskWGapW;
             float wValX = wLblX + stripDiskWLabelW;
 
             g.DrawString("R", stripFontLabel, rLblBrush, textX, topY, stripFmt);
-            g.DrawString(rVal, stripFontLabel, rValBrush, rValX, topY, stripFmt);
+            g.DrawString(rVal, stripFontLabel, stripBrushLabel, rValX, topY, stripFmt);
             g.DrawString("W", stripFontLabel, wLblBrush, wLblX, topY, stripFmt);
-            g.DrawString(wVal, stripFontLabel, wValBrush, wValX, topY, stripFmt);
+            g.DrawString(wVal, stripFontLabel, stripBrushLabel, wValX, topY, stripFmt);
             g.DrawString(capLine, stripFontVal, stripBrushVal, textX, topY + line1H + gapY, stripFmt);
         }
         else
@@ -6407,9 +6405,8 @@ class FullscreenWatcher
             float rLblW = MeasureGdiPlusWidth(g, stripFontLabel, "R ");
             float rLineW = MeasureGdiPlusWidth(g, stripFontLabel, rLine);
             float rStartX = Math.Max(slotX + 2.0f, cx - rLineW / 2.0f);
-            System.Drawing.SolidBrush rValBrush = (rVal != "0B" && rVal != "--") ? rLblBrush : stripBrushLabel;
             DrawNarrowClipped(g, stripFontLabel, rLblBrush, "R", rStartX, topY, rLblW + 2.0f, false);
-            DrawNarrowClipped(g, stripFontLabel, rValBrush, rVal, rStartX + rLblW, topY, Math.Max(10f, (slotX + slotW - 2.0f) - (rStartX + rLblW)), false);
+            DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, rVal, rStartX + rLblW, topY, Math.Max(10f, (slotX + slotW - 2.0f) - (rStartX + rLblW)), false);
 
             // Line 2: W 109K
             string wVal = FormatDiskCompactRate(dwBps);
@@ -6418,9 +6415,8 @@ class FullscreenWatcher
             float wLineW = MeasureGdiPlusWidth(g, stripFontLabel, wLine);
             float wStartX = Math.Max(slotX + 2.0f, cx - wLineW / 2.0f);
             float line2Y = topY + l1H + gapY;
-            System.Drawing.SolidBrush wValBrush = (wVal != "0B" && wVal != "--") ? wLblBrush : stripBrushLabel;
             DrawNarrowClipped(g, stripFontLabel, wLblBrush, "W", wStartX, line2Y, wLblW + 2.0f, false);
-            DrawNarrowClipped(g, stripFontLabel, wValBrush, wVal, wStartX + wLblW, line2Y, Math.Max(10f, (slotX + slotW - 2.0f) - (wStartX + wLblW)), false);
+            DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, wVal, wStartX + wLblW, line2Y, Math.Max(10f, (slotX + slotW - 2.0f) - (wStartX + wLblW)), false);
 
             // Line 3: C: 96% (with small usage ring + 2.5~3px gap)
             string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
@@ -6620,8 +6616,6 @@ class FullscreenWatcher
             string wVal = FormatDiskCompactRate(dwBps);
             System.Drawing.SolidBrush rLblBrush = stripBrushNetDownVal ?? stripBrushLabel;
             System.Drawing.SolidBrush wLblBrush = stripBrushNetUpVal ?? stripBrushLabel;
-            System.Drawing.SolidBrush rValBrush = (rVal != "0B" && rVal != "--") ? rLblBrush : stripBrushLabel;
-            System.Drawing.SolidBrush wValBrush = (wVal != "0B" && wVal != "--") ? wLblBrush : stripBrushLabel;
             float curX = textX;
             float maxX = textX + textW;
             float rLblW = MeasureGdiPlusWidth(g, stripFontLabel, "R ");
@@ -6631,7 +6625,7 @@ class FullscreenWatcher
             curX += rLblW;
             if (maxX - curX >= 8f)
             {
-                DrawNarrowClipped(g, stripFontLabel, rValBrush, rVal, curX, topY, maxX - curX, false);
+                DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, rVal, curX, topY, maxX - curX, false);
                 curX += rValAdv;
             }
             if (maxX - curX >= 8f)
@@ -6641,7 +6635,7 @@ class FullscreenWatcher
             }
             if (maxX - curX >= 8f)
             {
-                DrawNarrowClipped(g, stripFontLabel, wValBrush, wVal, curX, topY, maxX - curX, false);
+                DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, wVal, curX, topY, maxX - curX, false);
             }
 
             string capTxt = GetFormattedDiskDisplayLine(true);
