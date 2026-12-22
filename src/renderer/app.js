@@ -182,6 +182,60 @@ function renderDrivePicker() {
   }
 }
 
+let latestDiskData = null;
+
+function triggerDiskSwapAnim() {
+  [cardDiskVal, cardDiskSub].forEach(el => {
+    if (!el) return;
+    el.classList.remove('disk-swap-anim');
+    void el.offsetWidth;
+    el.classList.add('disk-swap-anim');
+  });
+}
+
+function renderDiskCardText(disk, animate = false) {
+  if (!disk || !cardDiskVal || !cardDiskSub) return;
+  if (disk.ok === false) {
+    cardDiskVal.textContent = '-- / -- GB';
+    if (barDisk) {
+      barDisk.style.width = '0%';
+      barDisk.style.removeProperty('background');
+    }
+    cardDiskSub.textContent = disk.isNetwork
+      ? (typeof window.t === 'function' ? window.t('diskNetworkHint') : '네트워크 (선택 시 조회)')
+      : (typeof window.t === 'function' ? window.t('diskStatusDisconnected') : '연결 상태: --');
+    return;
+  }
+  const sizeGB = Number(disk.sizeGB);
+  const usedGB = Number(disk.usedGB);
+  const hasNums = Number.isFinite(sizeGB) && sizeGB > 0 && Number.isFinite(usedGB);
+  const diskExactPct = hasNums
+    ? Math.max(0, Math.min(100, (usedGB / sizeGB) * 100))
+    : (Number.isFinite(Number(disk.usePercent)) ? Math.max(0, Math.min(100, Number(disk.usePercent))) : 0);
+  const usedPct = Math.round(diskExactPct);
+  const freePct = Math.max(0, 100 - usedPct);
+  const freeGB = hasNums ? Math.max(0, Math.round(sizeGB - usedGB)) : 0;
+  const diskColor = getDiskUsageColor(diskExactPct);
+  if (barDisk) {
+    barDisk.style.width = `${diskExactPct}%`;
+    barDisk.style.background = diskColor;
+  }
+  if (currentDiskMode === 'percent') {
+    cardDiskVal.textContent = typeof window.t === 'function'
+      ? window.t('storageUsedPctFormat', { pct: usedPct })
+      : `${usedPct}% 사용 중`;
+    cardDiskSub.textContent = typeof window.t === 'function'
+      ? window.t('storageFreeOfTotalFormat', { free: freeGB, total: disk.sizeGB })
+      : `${freeGB} GB 여유 / ${disk.sizeGB} GB`;
+  } else {
+    cardDiskVal.textContent = `${disk.usedGB} GB / ${disk.sizeGB} GB`;
+    cardDiskSub.textContent = typeof window.t === 'function'
+      ? window.t('storageFreeFormat', { pct: freePct })
+      : `${freePct}% 여유 공간`;
+  }
+  if (animate) triggerDiskSwapAnim();
+}
+
 if (cardStorage && drivePicker) {
   cardStorage.addEventListener('click', (e) => {
     if (e.target.closest('.drive-picker-popover')) return;
@@ -200,7 +254,7 @@ if (cardStorage && drivePicker) {
     }
     const nextMode = (currentDiskMode === 'percent') ? 'gb' : 'percent';
     currentDiskMode = nextMode;
-    updateDiskModeUI();
+    if (latestDiskData) renderDiskCardText(latestDiskData, true);
     if (window.api && window.api.setDiskDisplayMode) {
       window.api.setDiskDisplayMode(nextMode);
     }
@@ -1230,31 +1284,14 @@ if (window.api) {
 
     // 5. Disk
     if (data.disk) {
+      latestDiskData = data.disk;
       currentSelectedDrive = data.disk.mount;
       if (cardStorageName) {
         cardStorageName.textContent = typeof window.t === 'function'
           ? window.t('storageCardName', { drive: data.disk.mount })
           : `저장공간 (${data.disk.mount})`;
       }
-      if (data.disk.ok === false) {
-        cardDiskVal.textContent = '-- / -- GB';
-        barDisk.style.width = '0%';
-        barDisk.style.removeProperty('background');
-        cardDiskSub.textContent = data.disk.isNetwork
-          ? (typeof window.t === 'function' ? window.t('diskNetworkHint') : '네트워크 (선택 시 조회)')
-          : (typeof window.t === 'function' ? window.t('diskStatusDisconnected') : '연결 상태: --');
-      } else {
-        const diskExactPct = (Number(data.disk.sizeGB) > 0 && Number.isFinite(Number(data.disk.usedGB)))
-          ? Math.max(0, Math.min(100, (Number(data.disk.usedGB) / Number(data.disk.sizeGB)) * 100))
-          : (Number.isFinite(Number(data.disk.usePercent)) ? Math.max(0, Math.min(100, Number(data.disk.usePercent))) : 0);
-        const diskColor = getDiskUsageColor(diskExactPct);
-        cardDiskVal.textContent = `${data.disk.usedGB} GB / ${data.disk.sizeGB} GB`;
-        barDisk.style.width = `${diskExactPct}%`;
-        barDisk.style.background = diskColor;
-        cardDiskSub.textContent = typeof window.t === 'function'
-          ? window.t('storageSub', { pct: Math.max(0, 100 - data.disk.usePercent) })
-          : `${Math.max(0, 100 - data.disk.usePercent)}% 여유 공간`;
-      }
+      renderDiskCardText(data.disk, false);
 
       const pillDiskRing = document.getElementById('pill-disk-ring');
       const pillDiskBadge = document.getElementById('pill-disk-badge');
@@ -1538,6 +1575,7 @@ langBtns.forEach((btn) => {
       applyLanguage(lang);
       if (typeof renderProcessListTable === 'function' && displayedProcesses.length > 0) renderProcessListTable();
       if (typeof redrawWeatherDisplay === 'function') redrawWeatherDisplay();
+      if (latestDiskData) renderDiskCardText(latestDiskData, false);
       scheduleFitFlyoutHeight(true);
     }
   });
@@ -1549,6 +1587,7 @@ if (window.api && window.api.onSetLangFromMain) {
       applyLanguage(lang);
       if (typeof renderProcessListTable === 'function' && displayedProcesses.length > 0) renderProcessListTable();
       if (typeof redrawWeatherDisplay === 'function') redrawWeatherDisplay();
+      if (latestDiskData) renderDiskCardText(latestDiskData, false);
       scheduleFitFlyoutHeight(true);
     }
   });
@@ -2177,17 +2216,11 @@ let showCpuClockEnabled = false;
 const chkShowCpuClock = document.getElementById('chk-show-cpu-clock');
 let showRamUsedEnabled = false;
 const chkShowRamUsed = document.getElementById('chk-show-ram-used');
-let hideLocationNameEnabled = false;
-let hideLocationNameResolved = false;
-const chkHideLocationName = document.getElementById('chk-hide-location-name');
 const chkShowTemp = document.getElementById('chk-show-temp');
 const stripSizeBtns = document.querySelectorAll('#strip-size-switcher .gear-preset-btn');
 const stripStyleBtns = document.querySelectorAll('#strip-style-switcher .gear-preset-btn');
-const miniStripStyleBtns = document.querySelectorAll('#mini-strip-style-switcher .mini-style-btn');
 const miniPosBtns = document.querySelectorAll('#mini-pos-switcher .mini-pos-btn');
-const diskModeBtns = document.querySelectorAll('#disk-display-switcher .gear-preset-btn');
 const win10TraySection = document.getElementById('win10-tray-section');
-const win10TrayDivider = document.getElementById('win10-tray-divider');
 const win10TrayEdgeBtns = document.querySelectorAll('#win10-tray-edge-switcher .gear-preset-btn');
 const gearMonitorSection = document.getElementById('gear-monitor-section');
 const monitorSwitcher = document.getElementById('monitor-switcher');
@@ -2254,11 +2287,6 @@ function updateStripSizeUI() {
 
 function updateStripStyleUI() {
   stripStyleBtns.forEach(b => b.classList.toggle('active', b.dataset.stripStyle === currentStripStyle));
-  miniStripStyleBtns.forEach(b => b.classList.toggle('active', b.dataset.stripStyle === currentStripStyle));
-}
-
-function updateDiskModeUI() {
-  diskModeBtns.forEach(b => b.classList.toggle('active', b.dataset.diskMode === currentDiskMode));
 }
 
 function updateSideOpacityUI() {
@@ -2341,23 +2369,18 @@ if (window.api) {
       if (chkShowCpuClock) chkShowCpuClock.checked = showCpuClockEnabled;
       showRamUsedEnabled = !!(cfg && cfg.showRamUsed);
       if (chkShowRamUsed) chkShowRamUsed.checked = showRamUsedEnabled;
-      hideLocationNameEnabled = !!(cfg && cfg.hideLocationName === true);
-      hideLocationNameResolved = true;
-      if (chkHideLocationName) chkHideLocationName.checked = hideLocationNameEnabled;
-      if (typeof redrawWeatherDisplay === 'function') redrawWeatherDisplay();
       currentStripSize = (cfg && cfg.stripSize === 'compact') ? 'compact' : 'normal';
       updateStripSizeUI();
       currentStripStyle = (cfg && cfg.stripStyle === 'text-only') ? 'text-only' : 'default';
       updateStripStyleUI();
       currentDiskMode = (cfg && cfg.diskDisplayMode === 'percent') ? 'percent' : 'gb';
-      updateDiskModeUI();
+      if (latestDiskData) renderDiskCardText(latestDiskData, false);
       currentSidePinned = !!(cfg && cfg.sidePinned);
       if (chkSidePin) chkSidePin.checked = currentSidePinned;
       currentSideOpacity = (cfg && typeof cfg.sideOpacity === 'number') ? Math.max(55, Math.min(100, Math.round(cfg.sideOpacity))) : 95;
       updateSideOpacityUI();
       if (cfg && cfg.isWin10 === true) {
         if (win10TraySection) win10TraySection.style.display = '';
-        if (win10TrayDivider) win10TrayDivider.style.display = '';
       }
     }).catch(() => {});
   }
@@ -2395,23 +2418,6 @@ if (window.api) {
       applyStripStyleChoice(btn.dataset.stripStyle);
     });
   });
-  miniStripStyleBtns.forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      applyStripStyleChoice(btn.dataset.stripStyle);
-    });
-  });
-  diskModeBtns.forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const nextMode = btn.dataset.diskMode === 'percent' ? 'percent' : 'gb';
-      currentDiskMode = nextMode;
-      updateDiskModeUI();
-      if (window.api && window.api.setDiskDisplayMode) {
-        window.api.setDiskDisplayMode(nextMode);
-      }
-    });
-  });
   if (chkShowTemp) {
     chkShowTemp.addEventListener('change', () => {
       showTemperatureEnabled = !!chkShowTemp.checked;
@@ -2433,16 +2439,6 @@ if (window.api) {
       showRamUsedEnabled = !!chkShowRamUsed.checked;
       if (window.api && window.api.setShowRamUsed) {
         window.api.setShowRamUsed(showRamUsedEnabled);
-      }
-    });
-  }
-  if (chkHideLocationName) {
-    chkHideLocationName.addEventListener('change', () => {
-      hideLocationNameResolved = true;
-      hideLocationNameEnabled = !!chkHideLocationName.checked;
-      if (typeof redrawWeatherDisplay === 'function') redrawWeatherDisplay();
-      if (window.api && window.api.setHideLocationName) {
-        window.api.setHideLocationName(hideLocationNameEnabled);
       }
     });
   }
@@ -2535,68 +2531,6 @@ function buildWeatherSvg(condition, size, isCard) {
 let latestWeatherData = null;
 let latestWeatherListState = null;
 
-function shouldMaskLocationNames() {
-  return !hideLocationNameResolved || hideLocationNameEnabled;
-}
-
-function formatWeatherDisplayLocation(opts) {
-  const index = Number(opts && opts.index) || 0;
-  const forList = !!(opts && opts.forList);
-  const isEn = typeof window.getCurrentLang === 'function' && window.getCurrentLang() === 'en';
-  const rawName = String((opts && opts.rawName) || '').trim();
-  const masked = shouldMaskLocationNames();
-  const fallbackName = typeof window.t === 'function'
-    ? window.t('weatherFallbackName')
-    : (isEn ? 'Current location' : '현재 위치');
-
-  if (forList && index === 0) {
-    const isHome = !!(opts && opts.isHomeOverride);
-    const isIp = !isHome && opts && opts.source === 'ip';
-    const isWin = !isHome && opts && opts.source === 'windows';
-    const accKm = Number(opts && opts.accKm) || 0;
-    const dispName = rawName || fallbackName;
-    if (masked) {
-      if (typeof window.t === 'function') {
-        if (isHome) return window.t('weatherCurrentLocHomeMasked');
-        if (isIp) return window.t('weatherCurrentLocIpMasked');
-        if (isWin) return accKm > 0 ? window.t('weatherCurrentLocWinAccMasked', { km: accKm }) : window.t('weatherCurrentLocMasked');
-        return window.t('weatherCurrentLocSimple');
-      }
-      if (isHome) return isEn ? '📍 Current location (set manually)' : '📍 현재 위치 (직접 지정)';
-      if (isIp) return isEn ? '📍 Current location (by IP · may be inaccurate)' : '📍 현재 위치 (IP 기준 · 부정확할 수 있음)';
-      if (isWin) return accKm > 0
-        ? (isEn ? `📍 Current location (Windows location · ~${accKm}km accuracy)` : `📍 현재 위치 (Windows 위치 · 약 ${accKm}km 오차)`)
-        : (isEn ? '📍 Current location (Windows location)' : '📍 현재 위치 (Windows 위치)');
-      return isEn ? '📍 Current location' : '📍 현재 위치';
-    }
-    if (typeof window.t === 'function') {
-      if (isHome) return window.t('weatherCurrentLocHome', { loc: dispName });
-      if (isIp) return window.t('weatherCurrentLocIp', { loc: dispName });
-      if (isWin) return accKm > 0 ? window.t('weatherCurrentLocWinAcc', { loc: dispName, km: accKm }) : window.t('weatherCurrentLoc', { loc: dispName });
-      return window.t('weatherCurrentLocSimple');
-    }
-    return isHome
-      ? `📍 현재 위치 (${dispName} · 직접 지정)`
-      : (isIp ? `📍 현재 위치 (${dispName} · IP 기준 · 부정확할 수 있음)` : `📍 현재 위치 (${dispName} · Windows 위치)`);
-  }
-
-  if (masked) {
-    if (index >= 1) {
-      return typeof window.t === 'function'
-        ? window.t('weatherMaskedLocItem', { n: index + 1 })
-        : (isEn ? `Location ${index + 1}` : `지역 ${index + 1}`);
-    }
-    return fallbackName;
-  }
-
-  const dispName = rawName || fallbackName;
-  if (index >= 1) {
-    return dispName;
-  }
-  const srcSuffix = String((opts && opts.srcSuffix) || '');
-  return `${dispName}${srcSuffix}`;
-}
-
 function redrawWeatherDisplay() {
   if (latestWeatherData) renderWeatherUI(latestWeatherData);
   if (latestWeatherListState) {
@@ -2642,9 +2576,10 @@ function renderWeatherUI(w) {
         srcSuffix = typeof window.t === 'function' ? window.t('weatherIpSuffix') : (isEn ? ' · by IP · may be inaccurate' : ' · IP 기준 · 부정확할 수 있음');
       }
     }
-    const baseLoc = formatWeatherDisplayLocation({ forList: false, index: activeIdxNum, rawName: rawLoc, srcSuffix });
+    const fallbackName = typeof window.t === 'function' ? window.t('weatherFallbackName') : '현재 위치';
+    const baseLoc = rawLoc || fallbackName;
     const countSuffix = total > 1 ? ` (${dispIdx + 1}/${total})` : '';
-    const locLabel = `${baseLoc}${countSuffix}`;
+    const locLabel = `${baseLoc}${srcSuffix}${countSuffix}`;
     cardWeatherSub.textContent = typeof window.t === 'function'
       ? window.t('weatherHumidity', { hum: w.humidity, loc: locLabel })
       : `습도: ${w.humidity}% · ${locLabel}`;
@@ -2699,14 +2634,27 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto, autoUnhideNotice) {
   const accKm = (!isHomeOverride && autoItem.source === 'windows' && typeof autoItem.accMeters === 'number' && autoItem.accMeters > 1000)
     ? Math.max(1, Math.round(autoItem.accMeters / 1000))
     : 0;
-  autoLbl.textContent = formatWeatherDisplayLocation({
-    forList: true,
-    index: 0,
-    rawName: autoName,
-    isHomeOverride,
-    source: autoItem.source || (isHomeOverride ? 'manual_home' : ''),
-    accKm
-  });
+  const fallbackName = typeof window.t === 'function' ? window.t('weatherFallbackName') : (isEn ? 'Current location' : '현재 위치');
+  const autoDisplayName = autoName || fallbackName;
+  if (isHomeOverride) {
+    autoLbl.textContent = typeof window.t === 'function'
+      ? window.t('weatherCurrentLocHome', { loc: autoDisplayName })
+      : `📍 현재 위치 (${autoDisplayName} · 직접 지정)`;
+  } else if (isIpSrc) {
+    autoLbl.textContent = typeof window.t === 'function'
+      ? window.t('weatherCurrentLocIp', { loc: autoDisplayName })
+      : `📍 현재 위치 (${autoDisplayName} · IP 기준 · 부정확할 수 있음)`;
+  } else if (autoItem.source === 'windows') {
+    autoLbl.textContent = typeof window.t === 'function'
+      ? (accKm > 0
+        ? window.t('weatherCurrentLocWinAcc', { loc: autoDisplayName, km: accKm })
+        : window.t('weatherCurrentLoc', { loc: autoDisplayName }))
+      : `📍 현재 위치 (${autoDisplayName} · Windows 위치)`;
+  } else {
+    autoLbl.textContent = typeof window.t === 'function'
+      ? window.t('weatherCurrentLocSimple')
+      : '📍 현재 위치';
+  }
   autoRow.appendChild(autoLbl);
   if (isHomeOverride) {
     const clearBtn = document.createElement('button');
@@ -2799,8 +2747,7 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto, autoUnhideNotice) {
     const row = document.createElement('div');
     row.className = 'gear-weather-saved-item' + (activeIdx === i ? ' active' : '');
     const lbl = document.createElement('span');
-    const itemName = (isEn ? (item.nameEn || item.nameKo || item.name) : (item.nameKo || item.nameEn || item.name)) || '';
-    lbl.textContent = formatWeatherDisplayLocation({ forList: true, index: i, rawName: itemName });
+    lbl.textContent = (isEn ? (item.nameEn || item.nameKo || item.name) : (item.nameKo || item.nameEn || item.name)) || fallbackName;
     const actions = document.createElement('div');
     actions.className = 'gear-weather-saved-actions';
     const pinBtn = document.createElement('button');

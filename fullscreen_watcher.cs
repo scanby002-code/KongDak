@@ -3072,6 +3072,7 @@ class FullscreenWatcher
     static System.Drawing.Font stripFontBadge = null;
     static System.Drawing.Font stripFontBigLabel = null;
     static System.Drawing.Font stripFontBigVal = null;
+    static System.Drawing.Font stripFontBigAux = null;
     static System.Drawing.StringFormat stripFmt = null;
     static System.Drawing.StringFormat stripNarrowFmt = null;
 
@@ -3135,9 +3136,12 @@ class FullscreenWatcher
     static bool lastBuildAppliedUniform = false;
     static bool stripAllowRamSub = false;
     static bool stripAllowDiskIo = false;
+    static bool stripAllowDiskFree = false;
+    static int stripPrevLoggedDiskFree = -1;
     static int[] stripBigValPctRightExt = null; // [0]:1-digit%, [1]:2-digit%, [2]:3-digit%, [3]:--%
     static int[] stripBigLblDigitLeftPad = null; // [0..9] for '0'..'9'
     static int stripBigLblMinusLeftPad = 0;
+    static int stripBigLblPlusLeftPad = 0;
 
     static List<StripSlotLayout> stripSlots = new List<StripSlotLayout>();
     static string prevCpuSig = null;
@@ -3270,6 +3274,7 @@ class FullscreenWatcher
         if (stripFontBadge != null) { stripFontBadge.Dispose(); stripFontBadge = null; }
         if (stripFontBigLabel != null) { stripFontBigLabel.Dispose(); stripFontBigLabel = null; }
         if (stripFontBigVal != null) { stripFontBigVal.Dispose(); stripFontBigVal = null; }
+        if (stripFontBigAux != null) { stripFontBigAux.Dispose(); stripFontBigAux = null; }
         if (stripFmt != null) { stripFmt.Dispose(); stripFmt = null; }
         if (stripNarrowFmt != null) { stripNarrowFmt.Dispose(); stripNarrowFmt = null; }
         if (stripClearBrush != null) { stripClearBrush.Dispose(); stripClearBrush = null; }
@@ -3320,6 +3325,7 @@ class FullscreenWatcher
         stripBigValPctRightExt = null;
         stripBigLblDigitLeftPad = null;
         stripBigLblMinusLeftPad = 0;
+        stripBigLblPlusLeftPad = 0;
         stripThemeResourcesValid = false;
     }
 
@@ -3715,6 +3721,8 @@ class FullscreenWatcher
         stripFontBadge = new System.Drawing.Font("Segoe UI", (float)(8.0 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFontBigLabel = new System.Drawing.Font("Segoe UI", (float)(13.4 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFontBigVal = new System.Drawing.Font("Segoe UI", (float)(13.4 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        System.Drawing.FontStyle auxFontStyle = (scale < 1.25) ? System.Drawing.FontStyle.Bold : System.Drawing.FontStyle.Regular;
+        stripFontBigAux = new System.Drawing.Font("Segoe UI", (float)(9.6 * vScale), auxFontStyle, System.Drawing.GraphicsUnit.Pixel);
         stripFmt = new System.Drawing.StringFormat(System.Drawing.StringFormat.GenericTypographic);
         stripFmt.FormatFlags |= System.Drawing.StringFormatFlags.NoWrap | System.Drawing.StringFormatFlags.MeasureTrailingSpaces;
         stripFmt.Trimming = System.Drawing.StringTrimming.None;
@@ -3761,11 +3769,13 @@ class FullscreenWatcher
             stripBigLblDigitLeftPad = new int[10];
             for (int di = 0; di < 10; di++)
             {
-                MeasureGlyphHorizontalBounds(gg, gb, stripFontBigLabel, tb, ((char)('0' + di)).ToString(), glyphOriginX, out lRel, out rRel);
+                MeasureGlyphHorizontalBounds(gg, gb, stripFontBigAux, tb, ((char)('0' + di)).ToString(), glyphOriginX, out lRel, out rRel);
                 stripBigLblDigitLeftPad[di] = Math.Max(0, lRel);
             }
-            MeasureGlyphHorizontalBounds(gg, gb, stripFontBigLabel, tb, "-", glyphOriginX, out lRel, out rRel);
+            MeasureGlyphHorizontalBounds(gg, gb, stripFontBigAux, tb, "-", glyphOriginX, out lRel, out rRel);
             stripBigLblMinusLeftPad = Math.Max(0, lRel);
+            MeasureGlyphHorizontalBounds(gg, gb, stripFontBigAux, tb, "+", glyphOriginX, out lRel, out rRel);
+            stripBigLblPlusLeftPad = Math.Max(0, lRel);
         }
 
         bool lt = effectiveLight;
@@ -3946,6 +3956,36 @@ class FullscreenWatcher
         return 0;
     }
 
+    static float GetFontBaselineOffsetPx(System.Drawing.Font font)
+    {
+        if (font == null) return 0f;
+        var ff = font.FontFamily;
+        float em = ff.GetEmHeight(font.Style);
+        if (em <= 0f) return 0f;
+        return font.Size * ff.GetCellAscent(font.Style) / em;
+    }
+
+    static string FormatDiskFreeCompact(int totGB, int usedGB)
+    {
+        int freeGB = Math.Max(0, totGB - usedGB);
+        if (freeGB >= 1000)
+        {
+            double tb = freeGB / 1000.0;
+            return "+" + tb.ToString("0.0", CultureInfo.InvariantCulture) + "T";
+        }
+        return "+" + freeGB.ToString(CultureInfo.InvariantCulture) + "G";
+    }
+
+    static bool ShouldShowDiskFreeAux(bool allowDiskFree)
+    {
+        return allowDiskFree
+            && string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal)
+            && string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal)
+            && !IsDiskMultiPctActive()
+            && stripDiskOk
+            && stripDiskTotGB > 0;
+    }
+
     static int GetCachedBigLabelLeftPad(char firstChar)
     {
         if (stripBigLblDigitLeftPad != null && firstChar >= '0' && firstChar <= '9')
@@ -3953,6 +3993,7 @@ class FullscreenWatcher
             return stripBigLblDigitLeftPad[firstChar - '0'];
         }
         if (firstChar == '-') return stripBigLblMinusLeftPad;
+        if (firstChar == '+') return stripBigLblPlusLeftPad;
         return 0;
     }
 
@@ -3965,7 +4006,7 @@ class FullscreenWatcher
         int gapPx = useWideGap ? GetTextOnlyAuxWideGapPx(scale) : minGap;
         if (useWideGap && g != null && slotRightEdge > 0f && !string.IsNullOrEmpty(auxTxt))
         {
-            int auxSpan = (int)Math.Ceiling(MeasureGdiPlusWidth(g, stripFontBigLabel, auxTxt));
+            int auxSpan = (int)Math.Ceiling(MeasureGdiPlusWidth(g, stripFontBigAux, auxTxt));
             int baseX = (int)vxInt + rightExt + 1 - leftPad;
             if (baseX + gapPx + auxSpan > slotRightEdge)
             {
@@ -3984,8 +4025,8 @@ class FullscreenWatcher
         {
             return vx + MeasureGdiPlusWidth(mg, stripFontBigVal, valSample);
         }
-        float auxX = ComputeTextOnlyAuxX(mg, vx, valSample, auxSample, scale, useLeftPad, false, 0f);
-        return auxX + MeasureGdiPlusWidth(mg, stripFontBigLabel, auxSample);
+        float auxX = ComputeTextOnlyAuxX(mg, vx, valSample, auxSample, scale, useLeftPad, true, 0f);
+        return auxX + MeasureGdiPlusWidth(mg, stripFontBigAux, auxSample);
     }
 
     static List<string> GetStripOrderSnapshot(out string orderKey)
@@ -4081,7 +4122,7 @@ class FullscreenWatcher
         return (mounts.Count > 0) ? string.Join(",", mounts.ToArray()) : "multi";
     }
 
-    static bool TryMeasureSlotRawWidth(System.Drawing.Graphics mg, string kind, int tier, double scale, bool dynamic, bool allowRamSub, bool allowDiskIo, out int rawWidth)
+    static bool TryMeasureSlotRawWidth(System.Drawing.Graphics mg, string kind, int tier, double scale, bool dynamic, bool allowRamSub, bool allowDiskIo, bool allowDiskFree, out int rawWidth)
     {
         rawWidth = 0;
         bool isTextOnly = string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal);
@@ -4186,9 +4227,20 @@ class FullscreenWatcher
             if (isTextOnly)
             {
                 string disp = GetFormattedDiskDisplayLine(true);
-                string sample = isPct ? (string.IsNullOrEmpty(stripDiskMultiPct) ? "C: 100%" : disp) : "C: 9999/9999G";
-                float mw = dynamic ? MeasureGdiPlusWidth(mg, stripFontBigVal, disp) : MeasureGdiPlusWidth(mg, stripFontBigVal, sample);
-                if (!isPct) mw = Math.Max(mw, MeasureGdiPlusWidth(mg, stripFontBigVal, disp));
+                float mw;
+                if (ShouldShowDiskFreeAux(allowDiskFree))
+                {
+                    string freeSample = (MeasureGdiPlusWidth(mg, stripFontBigAux, "+999G") >= MeasureGdiPlusWidth(mg, stripFontBigAux, "+99.9T"))
+                        ? "+999G"
+                        : "+99.9T";
+                    mw = MeasureTextOnlyGaugeWidth(mg, driveChar + ":", "100%", freeSample, scale, true);
+                }
+                else
+                {
+                    string sample = isPct ? (string.IsNullOrEmpty(stripDiskMultiPct) ? "C: 100%" : disp) : "C: 9999/9999G";
+                    mw = dynamic ? MeasureGdiPlusWidth(mg, stripFontBigVal, disp) : MeasureGdiPlusWidth(mg, stripFontBigVal, sample);
+                    if (!isPct) mw = Math.Max(mw, MeasureGdiPlusWidth(mg, stripFontBigVal, disp));
+                }
                 rawWidth = RoundUpQuant((int)Math.Ceiling(mw) + textExtra, quant);
                 return true;
             }
@@ -4250,7 +4302,7 @@ class FullscreenWatcher
         return false;
     }
 
-    static int ResolveSlotReservedWidth(string kind, int neededW, int tier, double scale, DateTime nowUtc, bool allowUniform, bool allowRamSub, bool allowDiskIo)
+    static int ResolveSlotReservedWidth(string kind, int neededW, int tier, double scale, DateTime nowUtc, bool allowUniform, bool allowRamSub, bool allowDiskIo, bool allowDiskFree)
     {
         int gpuTempTier = (stripGpuTempVal >= 100) ? 2 : ((stripGpuTempVal >= 0) ? 1 : 0);
         int cpuClkOn = (stripCpuMhzVal > 0) ? 1 : 0;
@@ -4259,7 +4311,8 @@ class FullscreenWatcher
         bool isPctDisk = string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal);
         int diskTotDigits = (!isPctDisk && stripDiskOk && stripDiskTotGB > 0) ? stripDiskTotGB.ToString(CultureInfo.InvariantCulture).Length : 0;
         bool useDiskIoCtx = allowDiskIo && (tier == 0) && stripModDisk && !string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal);
-        string diskCtx = ((stripDiskMount ?? "C:").Trim().ToUpperInvariant()) + ":" + diskTotDigits.ToString(CultureInfo.InvariantCulture) + ":" + GetDiskMultiDriveKey() + ":" + (useDiskIoCtx ? 1 : 0);
+        bool useDiskFreeCtx = ShouldShowDiskFreeAux(allowDiskFree);
+        string diskCtx = ((stripDiskMount ?? "C:").Trim().ToUpperInvariant()) + ":" + diskTotDigits.ToString(CultureInfo.InvariantCulture) + ":" + GetDiskMultiDriveKey() + ":" + (useDiskIoCtx ? 1 : 0) + ":" + (useDiskFreeCtx ? 1 : 0);
         string ctxKey = string.Format(CultureInfo.InvariantCulture, "{0}|{1:0.00}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}",
             tier,
             scale,
@@ -4299,7 +4352,7 @@ class FullscreenWatcher
         return st.ReservedW;
     }
 
-    static int BuildTemplateFromOrder(int tier, double scale, List<string> order, bool worstCase, bool commitSlotState, bool allowUniform, bool allowRamSub, bool allowDiskIo, out List<StripSlotLayout> slots)
+    static int BuildTemplateFromOrder(int tier, double scale, List<string> order, bool worstCase, bool commitSlotState, bool allowUniform, bool allowRamSub, bool allowDiskIo, bool allowDiskFree, out List<StripSlotLayout> slots)
     {
         EnsureStripThemeResources(scale);
         double vScale = GetStripVisualScale(scale);
@@ -4317,7 +4370,7 @@ class FullscreenWatcher
             {
                 string kind = rawKind.ToLowerInvariant();
                 int sw;
-                if (TryMeasureSlotRawWidth(mg, kind, tier, vScale, !worstCase, allowRamSub, allowDiskIo, out sw))
+                if (TryMeasureSlotRawWidth(mg, kind, tier, vScale, !worstCase, allowRamSub, allowDiskIo, allowDiskFree, out sw))
                 {
                     activeKinds.Add(kind);
                     rawWidths.Add(sw);
@@ -4377,7 +4430,7 @@ class FullscreenWatcher
         {
             for (int i = 0; i < activeKinds.Count; i++)
             {
-                widths[i] = ResolveSlotReservedWidth(activeKinds[i], rawWidths[i], tier, vScale, nowUtc, appliedUniform, allowRamSub, useDiskIoNow);
+                widths[i] = ResolveSlotReservedWidth(activeKinds[i], rawWidths[i], tier, vScale, nowUtc, appliedUniform, allowRamSub, useDiskIoNow, allowDiskFree);
             }
         }
 
@@ -4426,9 +4479,9 @@ class FullscreenWatcher
         return totalW;
     }
 
-    static int BuildWorstCaseTemplate(int tier, double scale, List<string> order, bool allowUniform, bool allowRamSub, bool allowDiskIo, out List<StripSlotLayout> slots)
+    static int BuildWorstCaseTemplate(int tier, double scale, List<string> order, bool allowUniform, bool allowRamSub, bool allowDiskIo, bool allowDiskFree, out List<StripSlotLayout> slots)
     {
-        return BuildTemplateFromOrder(tier, scale, order, true, false, allowUniform, allowRamSub, allowDiskIo, out slots);
+        return BuildTemplateFromOrder(tier, scale, order, true, false, allowUniform, allowRamSub, allowDiskIo, allowDiskFree, out slots);
     }
 
     static bool SlotsLayoutEquals(List<StripSlotLayout> a, List<StripSlotLayout> b)
@@ -4504,9 +4557,9 @@ class FullscreenWatcher
             {
                 string kind = rawKind.ToLowerInvariant();
                 int sw;
-                if (TryMeasureSlotRawWidth(mg, kind, 0, vScale, false, true, true, out sw))
+                if (TryMeasureSlotRawWidth(mg, kind, 0, vScale, false, true, true, false, out sw))
                 {
-                    sw = ResolveSlotReservedWidth(kind, sw, 0, vScale, nowUtc, false, true, true);
+                    sw = ResolveSlotReservedWidth(kind, sw, 0, vScale, nowUtc, false, true, true, false);
                     activeKinds.Add(kind);
                     rawWidths.Add(sw);
                 }
@@ -5415,7 +5468,7 @@ class FullscreenWatcher
                 EnsureStripThemeResources(scale);
             }
             List<StripSlotLayout> probeSlots;
-            int normalWcW = BuildWorstCaseTemplate(0, scale, orderList, false, false, false, out probeSlots);
+            int normalWcW = BuildWorstCaseTemplate(0, scale, orderList, false, false, false, false, out probeSlots);
             if (normalWcW > maxW)
             {
                 needAutoCompact = true;
@@ -5431,30 +5484,48 @@ class FullscreenWatcher
         int chosenUniform = 0;
         int chosenRamSub = 0;
         int chosenDiskIo = 0;
+        int chosenDiskFree = 0;
         int worstCapW = maxW;
         List<StripSlotLayout> candSlots = new List<StripSlotLayout>();
         int candTotalW = maxW;
         bool isTextOnlyLayout = string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal);
         bool hasRamUsedCfg = stripModRam && (stripRamUsedMB > 0);
         bool canDiskIo = stripModDisk && !isTextOnlyLayout;
+        bool canDiskFree = isTextOnlyLayout && stripModDisk && ShouldShowDiskFreeAux(true);
         bool picked = false;
         for (int t = 0; t <= 4 && !picked; t++)
         {
-            List<bool[]> combos = new List<bool[]>(); // [tryU, tryR, tryD]
+            List<bool[]> combos = new List<bool[]>(); // [tryU, tryR, tryD, tryF]
             if (t == 0)
             {
-                bool[] tryDiskIos = canDiskIo ? new bool[] { true, false } : new bool[] { false };
-                foreach (bool tryD in tryDiskIos)
+                if (isTextOnlyLayout)
                 {
-                    bool[] tryRamSubs = (!tryD && canDiskIo)
-                        ? new bool[] { false }
-                        : (hasRamUsedCfg ? new bool[] { true, false } : new bool[] { false });
-                    bool[] tryUniforms = !isTextOnlyLayout ? new bool[] { true, false } : new bool[] { false };
-                    foreach (bool tryR in tryRamSubs)
+                    if (hasRamUsedCfg)
                     {
-                        foreach (bool tryU in tryUniforms)
+                        if (canDiskFree) combos.Add(new bool[] { false, true, false, true });
+                        combos.Add(new bool[] { false, true, false, false });
+                    }
+                    else if (canDiskFree)
+                    {
+                        combos.Add(new bool[] { false, false, false, true });
+                    }
+                    combos.Add(new bool[] { false, false, false, false });
+                }
+                else
+                {
+                    bool[] tryDiskIos = canDiskIo ? new bool[] { true, false } : new bool[] { false };
+                    foreach (bool tryD in tryDiskIos)
+                    {
+                        bool[] tryRamSubs = (!tryD && canDiskIo)
+                            ? new bool[] { false }
+                            : (hasRamUsedCfg ? new bool[] { true, false } : new bool[] { false });
+                        bool[] tryUniforms = new bool[] { true, false };
+                        foreach (bool tryR in tryRamSubs)
                         {
-                            combos.Add(new bool[] { tryU, tryR, tryD });
+                            foreach (bool tryU in tryUniforms)
+                            {
+                                combos.Add(new bool[] { tryU, tryR, tryD, false });
+                            }
                         }
                     }
                 }
@@ -5467,13 +5538,13 @@ class FullscreenWatcher
                 {
                     foreach (bool tryU in tryUniforms)
                     {
-                        combos.Add(new bool[] { tryU, tryR, false });
+                        combos.Add(new bool[] { tryU, tryR, false, false });
                     }
                 }
             }
             else
             {
-                combos.Add(new bool[] { false, false, false });
+                combos.Add(new bool[] { false, false, false, false });
             }
 
             for (int ci = 0; ci < combos.Count; ci++)
@@ -5481,18 +5552,20 @@ class FullscreenWatcher
                 bool tryU = combos[ci][0];
                 bool tryR = combos[ci][1];
                 bool tryD = combos[ci][2];
+                bool tryF = combos[ci][3];
                 List<StripSlotLayout> wcSlots;
-                int wcW = BuildWorstCaseTemplate(t, scale, orderList, tryU, tryR, tryD, out wcSlots);
+                int wcW = BuildWorstCaseTemplate(t, scale, orderList, tryU, tryR, tryD, tryF, out wcSlots);
                 List<StripSlotLayout> previewSlots;
-                int prevW = BuildTemplateFromOrder(t, scale, orderList, false, false, tryU, tryR, tryD, out previewSlots);
-                if ((wcW <= maxW && prevW <= maxW) || (t == 4 && !tryU && !tryR && !tryD))
+                int prevW = BuildTemplateFromOrder(t, scale, orderList, false, false, tryU, tryR, tryD, tryF, out previewSlots);
+                if ((wcW <= maxW && prevW <= maxW) || (t == 4 && !tryU && !tryR && !tryD && !tryF))
                 {
                     chosenTier = t;
                     worstCapW = Math.Min(maxW, Math.Max(minW, wcW));
-                    candTotalW = BuildTemplateFromOrder(t, scale, orderList, false, true, tryU, tryR, tryD, out candSlots);
+                    candTotalW = BuildTemplateFromOrder(t, scale, orderList, false, true, tryU, tryR, tryD, tryF, out candSlots);
                     chosenUniform = lastBuildAppliedUniform ? 1 : 0;
                     chosenRamSub = (tryR && t <= 1 && hasRamUsedCfg) ? 1 : 0;
                     chosenDiskIo = (tryD && t == 0 && canDiskIo) ? 1 : 0;
+                    chosenDiskFree = (tryF && t == 0 && canDiskFree) ? 1 : 0;
                     picked = true;
                     break;
                 }
@@ -5506,18 +5579,19 @@ class FullscreenWatcher
         int gpuTempLayoutTier = (stripGpuTempVal >= 100) ? 2 : ((stripGpuTempVal >= 0) ? 1 : 0);
         bool isPctLayoutDisk = string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal);
         int diskLayoutTotDigits = (!isPctLayoutDisk && stripDiskOk && stripDiskTotGB > 0) ? stripDiskTotGB.ToString(CultureInfo.InvariantCulture).Length : 0;
-        string diskLayoutCtx = ((stripDiskMount ?? "C:").Trim().ToUpperInvariant()) + ":" + diskLayoutTotDigits.ToString(CultureInfo.InvariantCulture) + ":" + GetDiskMultiDriveKey() + ":" + chosenDiskIo;
+        string diskLayoutCtx = ((stripDiskMount ?? "C:").Trim().ToUpperInvariant()) + ":" + diskLayoutTotDigits.ToString(CultureInfo.InvariantCulture) + ":" + GetDiskMultiDriveKey() + ":" + chosenDiskIo + ":" + chosenDiskFree;
         string ramTotTag = (chosenRamSub == 1) ? ("1:" + FormatRamGbCompact(stripRamTotMB > 0 ? stripRamTotMB : stripRamUsedMB)) : (stripRamUsedMB > 0 ? "cfg" : "0");
 
         string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14}|{15}",
             trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey, effPos, stripAutoCompactActive ? 1 : 0, stripStyleMode, stripDiskDisplayMode, (stripCpuMhzVal > 0 ? 1 : 0), gpuTempLayoutTier, ramTotTag, chosenUniform, chosenRamSub, diskLayoutCtx);
 
-        if (chosenUniform != stripPrevLoggedUniform || chosenRamSub != stripPrevLoggedRamSub || chosenDiskIo != stripPrevLoggedDiskIo)
+        if (chosenUniform != stripPrevLoggedUniform || chosenRamSub != stripPrevLoggedRamSub || chosenDiskIo != stripPrevLoggedDiskIo || chosenDiskFree != stripPrevLoggedDiskFree)
         {
             stripPrevLoggedUniform = chosenUniform;
             stripPrevLoggedRamSub = chosenRamSub;
             stripPrevLoggedDiskIo = chosenDiskIo;
-            StripLog("STRIP_INFO:uniform=" + chosenUniform + "|ramsub=" + chosenRamSub + "|diskio=" + chosenDiskIo + "|tier=" + chosenTier);
+            stripPrevLoggedDiskFree = chosenDiskFree;
+            StripLog("STRIP_INFO:uniform=" + chosenUniform + "|ramsub=" + chosenRamSub + "|diskio=" + chosenDiskIo + "|diskfree=" + chosenDiskFree + "|tier=" + chosenTier);
         }
 
         bool structuralChange = (layoutKey != stripLayoutKey) || stripLayoutDirty || stripHeldW <= 0;
@@ -5529,6 +5603,7 @@ class FullscreenWatcher
             stripCompactTier = chosenTier;
             stripAllowRamSub = (chosenRamSub == 1);
             stripAllowDiskIo = (chosenDiskIo == 1);
+            stripAllowDiskFree = (chosenDiskFree == 1);
             stripHeldW = targetW;
             stripFixedW = targetW;
             stripLastMeasuredW = targetW;
@@ -5720,7 +5795,8 @@ class FullscreenWatcher
             if (!string.IsNullOrEmpty(auxTxt))
             {
                 float auxX = ComputeTextOnlyAuxX(g, vx, valStr, auxTxt, scale, true, true, (float)(slot.X + slot.Width));
-                g.DrawString(auxTxt, stripFontBigLabel, auxBrush, auxX, baseLineY, stripFmt);
+                float auxY = baseLineY + (GetFontBaselineOffsetPx(stripFontBigVal) - GetFontBaselineOffsetPx(stripFontBigAux));
+                g.DrawString(auxTxt, stripFontBigAux, auxBrush, auxX, auxY, stripFmt);
             }
             return;
         }
@@ -6126,13 +6202,20 @@ class FullscreenWatcher
             if (disp.Contains(": "))
             {
                 int colonSpace = disp.IndexOf(": ");
-                string pfx = disp.Substring(0, colonSpace + 1);
-                string rest = disp.Substring(colonSpace + 1);
+                string pfx = disp.Substring(0, colonSpace + 2);
+                string rest = disp.Substring(colonSpace + 2);
                 g.DrawString(pfx, stripFontBigLabel, diskLblBrush, curX, valY, stripFmt);
-                curX += MeasureGdiPlusWidth(g, stripFontBigLabel, pfx);
+                curX = (float)Math.Round(curX + MeasureGdiPlusWidth(g, stripFontBigLabel, pfx));
                 using (var gradBrush = new System.Drawing.SolidBrush(GetTextOnlyValueColor(exactPct, ltNow)))
                 {
                     g.DrawString(rest, stripFontBigVal, gradBrush, curX, valY, stripFmt);
+                }
+                if (ShouldShowDiskFreeAux(stripAllowDiskFree))
+                {
+                    string freeTxt = FormatDiskFreeCompact(stripDiskTotGB, stripDiskUsedGB);
+                    float auxX = ComputeTextOnlyAuxX(g, curX, rest, freeTxt, scale, true, true, (float)(slot.X + slot.Width));
+                    float auxY = valY + (GetFontBaselineOffsetPx(stripFontBigVal) - GetFontBaselineOffsetPx(stripFontBigAux));
+                    g.DrawString(freeTxt, stripFontBigAux, stripBrushLabel, auxX, auxY, stripFmt);
                 }
             }
             else
@@ -6991,8 +7074,10 @@ class FullscreenWatcher
         string curNetSig = FormatIStatNetRate(stripNetRxBps, stripRxStr) + "|" + FormatIStatNetRate(stripNetTxBps, stripTxStr) + "|" + stripCompactTier + "|" + ((int)Math.Round(CalcNetLedIntensity(stripNetRxBps) * 10.0f)).ToString() + "|" + ((int)Math.Round(CalcNetLedIntensity(stripNetTxBps) * 10.0f)).ToString() + "|" + stripNetSampleGen.ToString();
         string curWthSig = (stripWeatherIconKind ?? "") + "|" + (stripWeatherCondStr ?? "") + "|" + (stripTempStr ?? "");
         bool useDiskIoSig = !stripIsDesktopCardMode && !stripIsNarrowTrayMode && stripAllowDiskIo && (stripCompactTier == 0) && !string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal);
+        bool useDiskFreeSig = !stripIsDesktopCardMode && !stripIsNarrowTrayMode && ShouldShowDiskFreeAux(stripAllowDiskFree);
+        string diskFreeSigVal = useDiskFreeSig ? FormatDiskFreeCompact(stripDiskTotGB, stripDiskUsedGB) : "";
         string curDiskSig = (stripDiskMount ?? "C:") + "|" + (stripDiskOk ? 1 : 0) + "|" + stripDiskUsedGB + "|" + stripDiskTotGB + "|" +
-            FormatDiskCompactRate(Interlocked.Read(ref stripDiskReadBps)) + "|" + FormatDiskCompactRate(Interlocked.Read(ref stripDiskWriteBps)) + "|" + stripCompactTier + "|" + stripStyleMode + "|" + stripDiskDisplayMode + "|" + (stripDiskMultiPct ?? "") + "|" + (useDiskIoSig ? 1 : 0);
+            FormatDiskCompactRate(Interlocked.Read(ref stripDiskReadBps)) + "|" + FormatDiskCompactRate(Interlocked.Read(ref stripDiskWriteBps)) + "|" + stripCompactTier + "|" + stripStyleMode + "|" + stripDiskDisplayMode + "|" + (stripDiskMultiPct ?? "") + "|" + (useDiskIoSig ? 1 : 0) + "|" + (useDiskFreeSig ? 1 : 0) + "|" + diskFreeSigVal;
 
         bool anySlotDirty = doFull;
         if (!anySlotDirty)

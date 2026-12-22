@@ -184,7 +184,38 @@
             </button>
             <div class="gear-popover" id="gear-popover">
               <div class="gear-section">
-                <label class="gear-keep-label">
+                <div class="gear-section-label" data-i18n="gearStripStyleLabel">작업줄 표시</div>
+                <div class="gear-inline-row">
+                  <span class="gear-inline-label" data-i18n="gearStripShapeLabel">모양</span>
+                  <div class="gear-size-row" id="strip-style-switcher">
+                    <button type="button" class="gear-preset-btn active" data-strip-style="default" data-i18n="gearStripStyleRing">링</button>
+                    <button type="button" class="gear-preset-btn" data-strip-style="text-only" data-i18n="gearStripStyleText">숫자</button>
+                  </div>
+                </div>
+                <div class="gear-inline-row">
+                  <span class="gear-inline-label" data-i18n="gearStripSizeLabel">크기</span>
+                  <div class="gear-size-row" id="strip-size-switcher">
+                    <button type="button" class="gear-preset-btn" data-strip-size="normal" data-i18n="gearStripSizeNormal">보통</button>
+                    <button type="button" class="gear-preset-btn" data-strip-size="compact" data-i18n="gearStripSizeCompact">작게</button>
+                  </div>
+                </div>
+                <label class="gear-keep-label" style="margin-top:6px;">
+                  <input type="checkbox" id="chk-show-cpu-clock">
+                  <span data-i18n="gearShowCpuClock">CPU 클럭</span>
+                </label>
+                <label class="gear-keep-label" style="margin-top:5px;">
+                  <input type="checkbox" id="chk-show-temp">
+                  <span data-i18n="gearShowTemp">GPU 온도</span>
+                </label>
+                <label class="gear-keep-label" style="margin-top:5px;">
+                  <input type="checkbox" id="chk-show-ram-used">
+                  <span data-i18n="gearShowRamUsed">RAM 사용량</span>
+                </label>
+              </div>
+              <div class="gear-divider"></div>
+              <div class="gear-section">
+                <div class="gear-section-label" data-i18n="gearPosWindowLabel">위치와 창</div>
+                <label class="gear-keep-label" style="margin-top:0;">
                   <input type="checkbox" id="chk-keep-start">
                   <span data-i18n="gearKeepStart">시작 버튼은 그대로 두기</span>
                 </label>
@@ -197,53 +228,23 @@
                   <input type="range" class="gear-opacity-slider" id="rng-side-opacity" min="55" max="100" step="1" value="95">
                   <span class="gear-opacity-val" id="side-opacity-val">95%</span>
                 </div>
-                <label class="gear-keep-label" style="margin-top:5px;">
-                  <input type="checkbox" id="chk-show-temp">
-                  <span data-i18n="gearShowTemp">작업줄 GPU 온도 표시</span>
-                </label>
-                <label class="gear-keep-label" style="margin-top:5px;">
-                  <input type="checkbox" id="chk-show-cpu-clock">
-                  <span data-i18n="gearShowCpuClock">작업줄 CPU 클럭 표시</span>
-                </label>
-                <label class="gear-keep-label" style="margin-top:5px;">
-                  <input type="checkbox" id="chk-show-ram-used">
-                  <span data-i18n="gearShowRamUsed">작업줄 RAM 사용량 표시</span>
-                </label>
-              </div>
-              <div class="gear-divider"></div>
-              <div class="gear-section">
-                <div class="gear-section-label" data-i18n="gearStripSizeLabel">표시창 크기</div>
-                <div class="gear-size-row" id="strip-size-switcher">
-                  <button type="button" class="gear-preset-btn" data-strip-size="normal" data-i18n="gearStripSizeNormal">보통</button>
-                  <button type="button" class="gear-preset-btn" data-strip-size="compact" data-i18n="gearStripSizeCompact">작게</button>
-                </div>
-                <div class="gear-section-label" style="margin-top:8px;" data-i18n="gearDiskModeLabel">저장공간 표기</div>
-                <div class="gear-size-row" id="disk-display-switcher">
-                  <button type="button" class="gear-preset-btn" data-disk-mode="gb" data-i18n="gearDiskModeGb">GB</button>
-                  <button type="button" class="gear-preset-btn" data-disk-mode="percent" data-i18n="gearDiskModePercent">%</button>
-                </div>
                 <div id="gear-monitor-section" style="display:none; margin-top:8px;">
                   <div class="gear-section-label" data-i18n="gearMonitorLabel">모니터 선택</div>
                   <div class="gear-size-row" id="monitor-switcher" style="flex-wrap:wrap;"></div>
                 </div>
-              </div>
-              <div class="gear-divider"></div>
-              <div class="gear-section" id="win10-tray-section" style="display:none;">
-                <div class="gear-section-label" data-i18n="gearWin10TrayLabel">작업표시줄 위치 (Win10)</div>
-                <div class="gear-edge-row" id="win10-tray-edge-switcher">
-                  <button type="button" class="gear-preset-btn" data-tray-edge="top" data-i18n="gearEdgeTop">상</button>
-                  <button type="button" class="gear-preset-btn" data-tray-edge="bottom" data-i18n="gearEdgeBottom">하</button>
-                  <button type="button" class="gear-preset-btn" data-tray-edge="left" data-i18n="gearEdgeLeft">좌</button>
-                  <button type="button" class="gear-preset-btn" data-tray-edge="right" data-i18n="gearEdgeRight">우</button>
+                <div id="win10-tray-section" style="display:none; margin-top:8px;">
+                  <div class="gear-section-label" data-i18n="gearWin10TrayLabel">작업표시줄 위치 (Win10)</div>
+                  <div class="gear-edge-row" id="win10-tray-edge-switcher">
+                    <button type="button" class="gear-preset-btn" data-tray-edge="top" data-i18n="gearEdgeTop">상</button>
+                    <button type="button" class="gear-preset-btn" data-tray-edge="bottom" data-i18n="gearEdgeBottom">하</button>
+                    <button type="button" class="gear-preset-btn" data-tray-edge="left" data-i18n="gearEdgeLeft">좌</button>
+                    <button type="button" class="gear-preset-btn" data-tray-edge="right" data-i18n="gearEdgeRight">우</button>
+                  </div>
                 </div>
               </div>
-              <div class="gear-divider" id="win10-tray-divider" style="display:none;"></div>
+              <div class="gear-divider"></div>
               <div class="gear-section">
                 <div class="gear-section-label" data-i18n="gearWeatherLocLabel">날씨 지역</div>
-                <label class="gear-keep-label" style="margin-top:2px; margin-bottom:5px;">
-                  <input type="checkbox" id="chk-hide-location-name">
-                  <span data-i18n="gearHideLocationName">지역 이름 숨기기</span>
-                </label>
                 <div class="gear-weather-row">
                   <input type="text" class="gear-weather-input" id="weather-loc-input" data-i18n-placeholder="gearWeatherSearchPh" placeholder="도시 검색 (예: 서울, Manila)">
                   <button type="button" class="gear-weather-btn" id="btn-weather-search">🔍</button>
@@ -319,10 +320,6 @@
             <button class="range-pill active" data-rate="1000" data-i18n="refresh1s" data-i18n-title="refresh1sTitle" title="1초 (실시간 모니터링)">1초</button>
             <button class="range-pill" data-rate="2000" data-i18n="refresh2s" data-i18n-title="refresh2sTitle" title="2초 (균형 모드)">2초</button>
             <button class="range-pill" data-rate="3000" data-i18n="refresh3s" data-i18n-title="refresh3sTitle" title="3초 (초절전 모드)">3초</button>
-          </div>
-          <div class="range-pills mini-style-pills" id="mini-strip-style-switcher" data-i18n-title="miniStyleGroupTitle" title="작업줄 표시 스타일 전환 (게이지+숫자 / 숫자 크게)">
-            <button type="button" class="range-pill mini-style-btn active" data-strip-style="default" data-i18n="miniStyleRing">링</button>
-            <button type="button" class="range-pill mini-style-btn" data-strip-style="text-only" data-i18n="miniStyleText">숫자</button>
           </div>
         </div>
       </div>

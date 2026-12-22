@@ -288,7 +288,6 @@ let config = {
   showTemperature: false,
   showCpuClock: false,
   showRamUsed: false,
-  hideLocationName: false,
   stripSize: 'normal',
   stripStyle: 'default',
   diskDisplayMode: 'gb',
@@ -337,7 +336,7 @@ try {
     } else {
       config.showRamUsed = Boolean(config.showCpuClock || config.showTemperature);
     }
-    config.hideLocationName = (data.hideLocationName === true);
+    delete config.hideLocationName;
     if (!['normal', 'compact'].includes(config.stripSize)) {
       config.stripSize = 'normal';
     }
@@ -1615,6 +1614,7 @@ let dynamicFlyoutHeight = DEFAULT_FLYOUT_HEIGHT;
 
 let dynamicTrayLeft = 0;
 let stripScreenBounds = null;
+let pendingExplicitStripMove = false;
 let liveDragStripPos = null;
 let flyoutOpenSource = 'strip';
 let trayClickAnchor = null;
@@ -2071,7 +2071,8 @@ function startFullscreenWatcher() {
             const b = parseInt(parts[3], 10);
             if (!isNaN(l) && !isNaN(t) && !isNaN(r) && !isNaN(b) && r > l) {
               stripScreenBounds = { left: l, top: t, right: r, bottom: b };
-              if (config.taskbarStrip && isFlyoutOpen && mainWindow && !mainWindow.isDestroyed()) {
+              if (config.taskbarStrip && isFlyoutOpen && pendingExplicitStripMove && mainWindow && !mainWindow.isDestroyed()) {
+                pendingExplicitStripMove = false;
                 mainWindow.setBounds(getTargetBounds(true));
               }
             }
@@ -3192,6 +3193,7 @@ ipcMain.on('set-disk-display-mode', (event, mode) => {
 ipcMain.on('set-strip-position', (event, pos) => {
   if (['auto', 'left', 'right', 'desktop-left', 'desktop-right'].includes(pos)) {
     config.stripPosition = pos;
+    pendingExplicitStripMove = true;
     saveConfig();
     sendWatcherCommand(`STRIP_POS:${pos}`);
     if (config.taskbarStrip) {
@@ -3760,12 +3762,6 @@ ipcMain.on('set-show-ram-used', (event, enabled) => {
   config.showRamUsed = !!enabled;
   saveConfig();
   sendStripMetrics();
-  collectMetrics();
-});
-
-ipcMain.on('set-hide-location-name', (event, enabled) => {
-  config.hideLocationName = (enabled === true);
-  saveConfig();
   collectMetrics();
 });
 

@@ -1201,7 +1201,9 @@ body.bg-light .brand-logo-light {
   top: 30px;
   right: 0;
   z-index: 250;
-  min-width: 210px;
+  min-width: 230px;
+  max-height: calc(100vh - 50px);
+  overflow-y: auto;
   padding: 10px 11px;
   border-radius: 10px;
   background: rgba(15, 23, 42, 0.96);
@@ -1301,6 +1303,29 @@ body.bg-light .gear-preset-btn.active {
 
 .gear-size-row .gear-preset-btn {
   text-align: center;
+}
+
+.gear-inline-row {
+  display: grid;
+  grid-template-columns: 38px 1fr;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.gear-inline-label {
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+@keyframes diskSwapFade {
+  0% { opacity: 0.35; transform: translateY(2px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+.disk-swap-anim {
+  animation: diskSwapFade 0.15s ease-out;
 }
 
 .gear-edge-row {
@@ -1746,10 +1771,6 @@ body.bg-light .gpu-temp-badge.danger {
   color: var(--text-sub);
   flex-shrink: 0;
   white-space: nowrap;
-}
-
-.mini-style-pills {
-  margin-left: 2px;
 }
 
 .range-pills {
