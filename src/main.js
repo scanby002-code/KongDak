@@ -3041,18 +3041,7 @@ function sendStripMetrics() {
       if (process.env.PULSEDOCK_STRIP_TEST_DR !== undefined) dr = parseInt(process.env.PULSEDOCK_STRIP_TEST_DR, 10);
       if (process.env.PULSEDOCK_STRIP_TEST_DW !== undefined) dw = parseInt(process.env.PULSEDOCK_STRIP_TEST_DW, 10);
     }
-    const orderedMounts = [selMount, ...((Array.isArray(config.addedDrives) ? config.addedDrives : []).filter(m => m && m !== selMount && !isDriveExcluded(m)))];
-    const dkAllTokens = [];
-    for (const m of orderedMounts) {
-      const mNorm = normalizeDriveMount(m);
-      const mdc = diskCache.get(mNorm);
-      if (mdc && mdc.ok && mdc.sizeGB > 0) {
-        const letter = mNorm.slice(0, 1).toUpperCase();
-        const mpct = Math.min(100, Math.max(0, Math.round((mdc.usedGB || 0) * 100 / mdc.sizeGB)));
-        dkAllTokens.push(`${letter}:${mpct}`);
-      }
-    }
-    cmd += `|dk=${selMount}|dtot=${dtot}|dused=${dused}|dr=${dr}|dw=${dw}|dok=${dok}|dkall=${dkAllTokens.join(',')}`;
+    cmd += `|dk=${selMount}|dtot=${dtot}|dused=${dused}|dr=${dr}|dw=${dw}|dok=${dok}`;
   }
   sendWatcherCommand(cmd);
 }

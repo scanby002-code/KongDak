@@ -286,11 +286,58 @@ class FullscreenWatcher
         out STORAGE_DEVICE_NUMBER lpOutBuffer, uint nOutBufferSize,
         out uint lpBytesReturned, IntPtr lpOverlapped);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct STORAGE_PROPERTY_QUERY
+    {
+        public uint PropertyId;
+        public uint QueryType;
+        public byte AdditionalParameters;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DEVICE_SEEK_PENALTY_DESCRIPTOR
+    {
+        public uint Version;
+        public uint Size;
+        public byte IncursSeekPenalty;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool DeviceIoControl(IntPtr hDevice, uint dwIoControlCode,
+        ref STORAGE_PROPERTY_QUERY lpInBuffer, uint nInBufferSize,
+        out DEVICE_SEEK_PENALTY_DESCRIPTOR lpOutBuffer, uint nOutBufferSize,
+        out uint lpBytesReturned, IntPtr lpOverlapped);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DEV_BROADCAST_HDR
+    {
+        public uint dbch_size;
+        public uint dbch_devicetype;
+        public uint dbch_reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DEV_BROADCAST_VOLUME
+    {
+        public uint dbcv_size;
+        public uint dbcv_devicetype;
+        public uint dbcv_reserved;
+        public uint dbcv_unitmask;
+        public ushort dbcv_flags;
+    }
+
     const uint FILE_SHARE_READ = 0x00000001;
     const uint FILE_SHARE_WRITE = 0x00000002;
     const uint OPEN_EXISTING = 3;
     const uint IOCTL_STORAGE_GET_DEVICE_NUMBER = 0x002D1080;
+    const uint IOCTL_STORAGE_QUERY_PROPERTY = 0x002D1400;
+    const uint StorageDeviceSeekPenaltyProperty = 7;
+    const uint PropertyStandardQuery = 0;
     const uint FILE_DEVICE_DISK = 0x00000007;
+    const uint WM_DEVICECHANGE = 0x0219;
+    const int DBT_DEVICEARRIVAL = 0x8000;
+    const int DBT_DEVICEREMOVECOMPLETE = 0x8004;
+    const uint DBT_DEVTYP_VOLUME = 0x00000002;
 
     // ==========================================
     // Phase 1 Prototype: Native Taskbar Strip Win32 P/Invokes
@@ -1064,6 +1111,12 @@ class FullscreenWatcher
     static readonly string[] cachedDriveEntries = new string[26];
     static readonly object excludedDrivesLock = new object();
     static HashSet<char> excludedDriveLetters = new HashSet<char>();
+    static readonly object diskKindLock = new object();
+    static readonly string[] diskKindCache = new string[26];
+    static readonly int[] diskKindEpoch = new int[26];
+    static readonly bool[] diskKindInFlight = new bool[26];
+    static readonly Dictionary<char, string> testDiskKindOverrides = new Dictionary<char, string>();
+    static readonly Dictionary<char, int> testDiskKindDelays = new Dictionary<char, int>();
 
     static void UpdateExcludedDriveLetters(string raw)
     {
@@ -1083,6 +1136,18 @@ class FullscreenWatcher
         {
             excludedDriveLetters = next;
         }
+        lock (diskKindLock)
+        {
+            foreach (char ch in next)
+            {
+                int idx = ch - 'A';
+                if (idx >= 0 && idx < 26)
+                {
+                    diskKindCache[idx] = null;
+                    diskKindEpoch[idx]++;
+                }
+            }
+        }
     }
 
     static bool IsDriveExcludedLetter(char letter)
@@ -1092,6 +1157,193 @@ class FullscreenWatcher
         {
             return excludedDriveLetters.Contains(up);
         }
+    }
+
+    static char NormalizeDriveLetterChar(string mount)
+    {
+        if (string.IsNullOrEmpty(mount)) return 'C';
+        string t = mount.Trim().ToUpperInvariant();
+        if (t.Length > 0 && t[0] >= 'A' && t[0] <= 'Z') return t[0];
+        return 'C';
+    }
+
+    static void InvalidateDiskKindLetter(char letter)
+    {
+        char up = char.ToUpperInvariant(letter);
+        if (up < 'A' || up > 'Z') return;
+        int idx = up - 'A';
+        lock (diskKindLock)
+        {
+            diskKindCache[idx] = null;
+            diskKindEpoch[idx]++;
+        }
+    }
+
+    static void InvalidateDiskKindByMask(uint unitMask, bool onlyRemovableOrUnknownWhenZero)
+    {
+        lock (diskKindLock)
+        {
+            for (int i = 0; i < 26; i++)
+            {
+                bool hit = (unitMask != 0)
+                    ? ((unitMask & (1u << i)) != 0)
+                    : (!onlyRemovableOrUnknownWhenZero || cachedDriveEntries[i] == null || cachedDriveEntries[i].EndsWith(":2", StringComparison.Ordinal));
+                if (hit)
+                {
+                    diskKindCache[i] = null;
+                    diskKindEpoch[i]++;
+                }
+            }
+        }
+    }
+
+    static string GetDiskKindBadgeCached(string mount)
+    {
+        char up = NormalizeDriveLetterChar(mount);
+        if (IsDriveExcludedLetter(up)) return "D";
+        lock (diskKindLock)
+        {
+            return diskKindCache[up - 'A'] ?? "D";
+        }
+    }
+
+    static string QueryDriveSeekPenaltyBadge(char letter)
+    {
+        char up = char.ToUpperInvariant(letter);
+        if (up < 'A' || up > 'Z') return "D";
+        if (IsDriveExcludedLetter(up)) return "D";
+
+        if (stripTestEnabled)
+        {
+            string ovKind = null;
+            int ovDelay = 0;
+            lock (diskKindLock)
+            {
+                testDiskKindOverrides.TryGetValue(up, out ovKind);
+                testDiskKindDelays.TryGetValue(up, out ovDelay);
+            }
+            if (ovDelay > 0)
+            {
+                Thread.Sleep(ovDelay);
+            }
+            if (!string.IsNullOrEmpty(ovKind))
+            {
+                if (string.Equals(ovKind, "FAIL", StringComparison.OrdinalIgnoreCase)) return "D";
+                return (ovKind == "S" || ovKind == "H" || ovKind == "D") ? ovKind : "D";
+            }
+        }
+
+        IntPtr hVol = IntPtr.Zero;
+        try
+        {
+            string volPath = @"\\.\" + up + ":";
+            hVol = CreateFileW(volPath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+            if (hVol == IntPtr.Zero || hVol.ToInt64() == -1L) return "D";
+
+            STORAGE_PROPERTY_QUERY query = new STORAGE_PROPERTY_QUERY
+            {
+                PropertyId = StorageDeviceSeekPenaltyProperty,
+                QueryType = PropertyStandardQuery,
+                AdditionalParameters = 0
+            };
+            DEVICE_SEEK_PENALTY_DESCRIPTOR desc;
+            uint bytesRet = 0;
+            bool ok = DeviceIoControl(
+                hVol,
+                IOCTL_STORAGE_QUERY_PROPERTY,
+                ref query,
+                (uint)Marshal.SizeOf(typeof(STORAGE_PROPERTY_QUERY)),
+                out desc,
+                (uint)Marshal.SizeOf(typeof(DEVICE_SEEK_PENALTY_DESCRIPTOR)),
+                out bytesRet,
+                IntPtr.Zero);
+            if (!ok || bytesRet < 9 || desc.Size < 9)
+            {
+                return "D";
+            }
+            if (desc.IncursSeekPenalty == 0) return "S";
+            if (desc.IncursSeekPenalty == 1) return "H";
+            return "H";
+        }
+        catch
+        {
+            return "D";
+        }
+        finally
+        {
+            if (hVol != IntPtr.Zero && hVol.ToInt64() != -1L)
+            {
+                try { CloseHandle(hVol); } catch { }
+            }
+        }
+    }
+
+    static void EnsureDiskKindQueried(string mount, bool forceRequery)
+    {
+        char up = NormalizeDriveLetterChar(mount);
+        if (up < 'A' || up > 'Z') return;
+        if (IsDriveExcludedLetter(up)) return;
+        int idx = up - 'A';
+        int capturedEpoch;
+        lock (diskKindLock)
+        {
+            if (forceRequery)
+            {
+                diskKindCache[idx] = null;
+                diskKindEpoch[idx]++;
+            }
+            else if (diskKindCache[idx] != null)
+            {
+                return;
+            }
+            if (diskKindInFlight[idx]) return;
+            diskKindInFlight[idx] = true;
+            capturedEpoch = diskKindEpoch[idx];
+        }
+
+        ThreadPool.QueueUserWorkItem(delegate(object state)
+        {
+            string res = "D";
+            try
+            {
+                res = QueryDriveSeekPenaltyBadge(up);
+                if (stripTestEnabled || stripTraceEnabled)
+                {
+                    StripLog("DISK_KIND_QUERY:drive=" + up + "|res=" + res);
+                }
+            }
+            catch
+            {
+                res = "D";
+            }
+            bool epochChangedWhileBusy = false;
+            lock (diskKindLock)
+            {
+                if (diskKindEpoch[idx] == capturedEpoch && !IsDriveExcludedLetter(up))
+                {
+                    diskKindCache[idx] = res;
+                }
+                else
+                {
+                    epochChangedWhileBusy = true;
+                }
+                diskKindInFlight[idx] = false;
+            }
+            if (epochChangedWhileBusy)
+            {
+                StripDiskSnapshot curSnap = stripDiskSnap;
+                if (curSnap != null && NormalizeDriveLetterChar(curSnap.Mount) == up && !IsDriveExcludedLetter(up))
+                {
+                    EnsureDiskKindQueried(up + ":", false);
+                }
+                return;
+            }
+            stripForceFullRedraw = true;
+            if (stripEnabled && stripHostHwnd != IntPtr.Zero)
+            {
+                PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
+            }
+        });
     }
 
     static bool IsAllowedLocalFilesystem(string root)
@@ -1117,21 +1369,30 @@ class FullscreenWatcher
     {
         try
         {
+            uint prevMask = lastDriveMask;
             uint mask = GetLogicalDrives();
-            if (!force && mask == lastDriveMask) return;
+            if (!force && mask == prevMask) return;
             lastDriveMask = mask;
             List<string> parts = new List<string>();
             for (int i = 2; i < 26; i++) // C(2) .. Z(25)
             {
-                if ((mask & (1u << i)) == 0)
+                bool prevPresent = (prevMask & (1u << i)) != 0;
+                bool nowPresent = (mask & (1u << i)) != 0;
+                if (!nowPresent)
                 {
                     cachedDriveEntries[i] = null;
+                    if (prevPresent) InvalidateDiskKindLetter((char)('A' + i));
                     continue;
+                }
+                if (!prevPresent && prevMask != 0)
+                {
+                    InvalidateDiskKindLetter((char)('A' + i));
                 }
                 char letter = (char)('A' + i);
                 if (IsDriveExcludedLetter(letter))
                 {
                     cachedDriveEntries[i] = null;
+                    InvalidateDiskKindLetter(letter);
                     continue;
                 }
                 string root = letter + ":\\";
@@ -1155,6 +1416,12 @@ class FullscreenWatcher
                 }
             }
             WriteStdoutLine("DRIVES:" + string.Join("|", parts.ToArray()));
+            StripDiskSnapshot curSnap = stripDiskSnap;
+            string activeMount = (curSnap != null && !string.IsNullOrEmpty(curSnap.Mount)) ? curSnap.Mount : monitoredDrive;
+            if (!string.IsNullOrEmpty(activeMount))
+            {
+                EnsureDiskKindQueried(activeMount, false);
+            }
         }
         catch { }
     }
@@ -2988,14 +3255,17 @@ class FullscreenWatcher
     static List<string> stripModuleOrder = new List<string>(new string[] { "cpu", "gpu", "ram", "net", "weather" });
     static string stripActiveOrderKey = "cpu,gpu,ram,net,weather";
     static string stripPrevLoggedOrder = "";
-    static volatile string stripDiskMount = "C:";
-    static volatile int stripDiskTotGB = 0;
-    static volatile int stripDiskUsedGB = 0;
-    static long stripDiskReadBps = -1;
-    static long stripDiskWriteBps = -1;
-    static volatile bool stripDiskOk = false;
+    class StripDiskSnapshot
+    {
+        public string Mount = "C:";
+        public int TotGB = 0;
+        public int UsedGB = 0;
+        public bool Ok = false;
+        public long ReadBps = -1;
+        public long WriteBps = -1;
+    }
+    static volatile StripDiskSnapshot stripDiskSnap = new StripDiskSnapshot();
     static volatile string stripDiskDisplayMode = "gb";
-    static volatile string stripDiskMultiPct = "";
     static volatile bool stripHasStructuredData = false;
     static volatile bool stripLayoutDirty = false;
     static string stripSizeMode = "normal";
@@ -3108,7 +3378,7 @@ class FullscreenWatcher
     static System.Drawing.Bitmap stripTrackGpuBmp = null;
     static System.Drawing.Bitmap stripTrackRamBmp = null;
     static System.Drawing.Bitmap stripTrackDiskBmp = null;
-    static string stripCacheDiskBadge = "C";
+    static string stripCacheDiskBadge = "D";
     static System.Drawing.Bitmap stripWeatherSunnyBmp = null;
     static System.Drawing.Bitmap stripWeatherClearNightBmp = null;
     static System.Drawing.Bitmap stripWeatherPartlyBmp = null;
@@ -3838,7 +4108,8 @@ class FullscreenWatcher
         stripTrackCpuBmp = CreateRingTrackBitmap(stripRingBoxSize, vScale, lt, "C");
         stripTrackGpuBmp = CreateRingTrackBitmap(stripRingBoxSize, vScale, lt, "G");
         stripTrackRamBmp = CreateRingTrackBitmap(stripRingBoxSize, vScale, lt, "M");
-        string dkChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
+        StripDiskSnapshot ds = stripDiskSnap;
+        string dkChar = GetDiskKindBadgeCached(ds.Mount);
         stripCacheDiskBadge = dkChar;
         stripTrackDiskBmp = CreateRingTrackBitmap(stripRingBoxSize, vScale, lt, dkChar);
 
@@ -3976,14 +4247,14 @@ class FullscreenWatcher
         return "+" + freeGB.ToString(CultureInfo.InvariantCulture) + "G";
     }
 
-    static bool ShouldShowDiskFreeAux(bool allowDiskFree)
+    static bool ShouldShowDiskFreeAux(bool allowDiskFree, StripDiskSnapshot ds = null)
     {
+        StripDiskSnapshot snap = ds ?? stripDiskSnap;
         return allowDiskFree
             && string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal)
             && string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal)
-            && !IsDiskMultiPctActive()
-            && stripDiskOk
-            && stripDiskTotGB > 0;
+            && snap.Ok
+            && snap.TotGB > 0;
     }
 
     static int GetCachedBigLabelLeftPad(char firstChar)
@@ -4044,82 +4315,30 @@ class FullscreenWatcher
         return ((width + quant - 1) / quant) * quant;
     }
 
-    static string GetFormattedDiskDisplayLine(bool withDrivePrefix)
+    static string GetFormattedDiskDisplayLine(bool withDrivePrefix, StripDiskSnapshot ds = null)
     {
-        string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
+        StripDiskSnapshot snap = ds ?? stripDiskSnap;
+        string driveChar = (!string.IsNullOrEmpty(snap.Mount)) ? snap.Mount.Substring(0, 1).ToUpperInvariant() : "C";
         if (string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal))
         {
-            string multi = stripDiskMultiPct ?? "";
-            if (!string.IsNullOrEmpty(multi) && multi.IndexOf(',') >= 0)
+            if (snap.Ok && snap.TotGB > 0)
             {
-                string[] items = multi.Split(',');
-                List<string> fmt = new List<string>();
-                foreach (string it in items)
-                {
-                    int colon = it.IndexOf(':');
-                    if (colon > 0 && colon < it.Length - 1)
-                    {
-                        fmt.Add(it.Substring(0, colon + 1) + it.Substring(colon + 1) + "%");
-                    }
-                }
-                if (fmt.Count > 0) return string.Join(" ", fmt.ToArray());
-            }
-            if (stripDiskOk && stripDiskTotGB > 0)
-            {
-                int pct = Math.Min(100, Math.Max(0, (int)Math.Round(stripDiskUsedGB * 100.0 / stripDiskTotGB)));
+                int pct = Math.Min(100, Math.Max(0, (int)Math.Round(snap.UsedGB * 100.0 / snap.TotGB)));
                 return withDrivePrefix ? (driveChar + ": " + pct + "%") : (pct + "%");
             }
             return withDrivePrefix ? (driveChar + ": --") : "--%";
         }
-        return (stripDiskOk && stripDiskTotGB > 0)
-            ? ((withDrivePrefix ? (driveChar + ": ") : "") + stripDiskUsedGB.ToString(CultureInfo.InvariantCulture) + "/" + stripDiskTotGB.ToString(CultureInfo.InvariantCulture) + "G")
+        return (snap.Ok && snap.TotGB > 0)
+            ? ((withDrivePrefix ? (driveChar + ": ") : "") + snap.UsedGB.ToString(CultureInfo.InvariantCulture) + "/" + snap.TotGB.ToString(CultureInfo.InvariantCulture) + "G")
             : (withDrivePrefix ? (driveChar + ": --") : "--/--G");
     }
 
-    static string BuildWorstDiskGbSample(int totGb)
+    static string BuildWorstDiskGbSample(int totGb, string driveChar)
     {
-        if (totGb <= 0) return "999/999G";
+        string pfx = (string.IsNullOrEmpty(driveChar) ? "C" : driveChar) + ": ";
+        if (totGb <= 0) return pfx + "999/999G";
         string d = new string('8', totGb.ToString(CultureInfo.InvariantCulture).Length);
-        return d + "/" + d + "G";
-    }
-
-    static string BuildWorstMultiPctSample(string multi)
-    {
-        if (string.IsNullOrEmpty(multi)) return "C:100%";
-        string[] items = multi.Split(',');
-        List<string> fmt = new List<string>();
-        foreach (string it in items)
-        {
-            int colon = it.IndexOf(':');
-            if (colon > 0)
-            {
-                fmt.Add(it.Substring(0, colon + 1) + "100%");
-            }
-        }
-        return (fmt.Count > 0) ? string.Join(" ", fmt.ToArray()) : "C:100% D:100%";
-    }
-
-    static bool IsDiskMultiPctActive()
-    {
-        return string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal)
-            && !string.IsNullOrEmpty(stripDiskMultiPct)
-            && stripDiskMultiPct.IndexOf(',') >= 0;
-    }
-
-    static string GetDiskMultiDriveKey()
-    {
-        if (!IsDiskMultiPctActive()) return "single";
-        string[] items = stripDiskMultiPct.Split(',');
-        List<string> mounts = new List<string>();
-        foreach (string it in items)
-        {
-            int colon = it.IndexOf(':');
-            if (colon > 0)
-            {
-                mounts.Add(it.Substring(0, colon + 1).Trim().ToUpperInvariant());
-            }
-        }
-        return (mounts.Count > 0) ? string.Join(",", mounts.ToArray()) : "multi";
+        return pfx + d + "/" + d + "G";
     }
 
     static bool TryMeasureSlotRawWidth(System.Drawing.Graphics mg, string kind, int tier, double scale, bool dynamic, bool allowRamSub, bool allowDiskIo, bool allowDiskFree, out int rawWidth)
@@ -4222,13 +4441,14 @@ class FullscreenWatcher
         }
         if (kind == "disk" && stripModDisk)
         {
-            string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
+            StripDiskSnapshot ds = stripDiskSnap;
+            string driveChar = (!string.IsNullOrEmpty(ds.Mount)) ? ds.Mount.Substring(0, 1).ToUpperInvariant() : "C";
             bool isPct = string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal);
             if (isTextOnly)
             {
-                string disp = GetFormattedDiskDisplayLine(true);
+                string disp = GetFormattedDiskDisplayLine(true, ds);
                 float mw;
-                if (ShouldShowDiskFreeAux(allowDiskFree))
+                if (ShouldShowDiskFreeAux(allowDiskFree, ds))
                 {
                     string freeSample = (MeasureGdiPlusWidth(mg, stripFontBigAux, "+999G") >= MeasureGdiPlusWidth(mg, stripFontBigAux, "+99.9T"))
                         ? "+999G"
@@ -4237,9 +4457,16 @@ class FullscreenWatcher
                 }
                 else
                 {
-                    string sample = isPct ? (string.IsNullOrEmpty(stripDiskMultiPct) ? "C: 100%" : disp) : "C: 9999/9999G";
-                    mw = dynamic ? MeasureGdiPlusWidth(mg, stripFontBigVal, disp) : MeasureGdiPlusWidth(mg, stripFontBigVal, sample);
-                    if (!isPct) mw = Math.Max(mw, MeasureGdiPlusWidth(mg, stripFontBigVal, disp));
+                    string sample = isPct ? "C: 100%" : "C: 9999/9999G";
+                    if (dynamic)
+                    {
+                        mw = MeasureGdiPlusWidth(mg, stripFontBigVal, disp);
+                        if (isPct) mw = Math.Max(mw, MeasureGdiPlusWidth(mg, stripFontBigVal, sample));
+                    }
+                    else
+                    {
+                        mw = MeasureGdiPlusWidth(mg, stripFontBigVal, sample);
+                    }
                 }
                 rawWidth = RoundUpQuant((int)Math.Ceiling(mw) + textExtra, quant);
                 return true;
@@ -4249,17 +4476,16 @@ class FullscreenWatcher
             if (tier >= 2)
             {
                 line1W = 0f;
-                line2W = MeasureGdiPlusWidth(mg, stripFontVal, "C: 100%");
+                line2W = Math.Max(MeasureGdiPlusWidth(mg, stripFontVal, "C: 100%"), MeasureGdiPlusWidth(mg, stripFontVal, driveChar + ": 100%"));
                 if (dynamic)
                 {
-                    string actualCap = GetFormattedDiskDisplayLine(true);
+                    string actualCap = GetFormattedDiskDisplayLine(true, ds);
                     line2W = Math.Max(line2W, MeasureGdiPlusWidth(mg, stripFontVal, actualCap));
                 }
             }
             else
             {
                 bool useDiskIo = allowDiskIo && (tier == 0);
-                bool isMultiPct = isPct && IsDiskMultiPctActive();
                 if (useDiskIo)
                 {
                     line1W = stripDiskSpeedFixedW;
@@ -4267,31 +4493,18 @@ class FullscreenWatcher
                 else
                 {
                     line1W = Math.Max(
-                        MeasureGdiPlusWidth(mg, stripFontLabel, driveChar + ": 999M"),
-                        MeasureGdiPlusWidth(mg, stripFontLabel, driveChar + ": 8.8M"));
+                        MeasureGdiPlusWidth(mg, stripFontLabel, "999M"),
+                        MeasureGdiPlusWidth(mg, stripFontLabel, "8.8M"));
                 }
-                if (isMultiPct)
+                if (isPct)
                 {
-                    string capLine = GetFormattedDiskDisplayLine(true);
-                    string worstMulti = BuildWorstMultiPctSample(stripDiskMultiPct);
-                    line2W = Math.Max(MeasureGdiPlusWidth(mg, stripFontVal, capLine), MeasureGdiPlusWidth(mg, stripFontVal, worstMulti));
-                }
-                else if (isPct)
-                {
-                    if (useDiskIo)
-                    {
-                        string capLine = GetFormattedDiskDisplayLine(true);
-                        line2W = Math.Max(MeasureGdiPlusWidth(mg, stripFontVal, capLine), MeasureGdiPlusWidth(mg, stripFontVal, driveChar + ": 100%"));
-                    }
-                    else
-                    {
-                        line2W = MeasureGdiPlusWidth(mg, stripFontVal, "100%");
-                    }
+                    string capLine = GetFormattedDiskDisplayLine(true, ds);
+                    line2W = Math.Max(MeasureGdiPlusWidth(mg, stripFontVal, capLine), MeasureGdiPlusWidth(mg, stripFontVal, driveChar + ": 100%"));
                 }
                 else
                 {
-                    string capLine = GetFormattedDiskDisplayLine(false);
-                    string gbSample = BuildWorstDiskGbSample(stripDiskTotGB);
+                    string capLine = GetFormattedDiskDisplayLine(true, ds);
+                    string gbSample = BuildWorstDiskGbSample(ds.TotGB, driveChar);
                     line2W = Math.Max(MeasureGdiPlusWidth(mg, stripFontVal, capLine), MeasureGdiPlusWidth(mg, stripFontVal, gbSample));
                 }
             }
@@ -4309,10 +4522,11 @@ class FullscreenWatcher
         bool useRamSub = allowRamSub && (tier <= 1) && (stripRamUsedMB > 0);
         string ramCtx = useRamSub ? ("1:" + FormatRamGbCompact(stripRamTotMB > 0 ? stripRamTotMB : stripRamUsedMB)) : "0";
         bool isPctDisk = string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal);
-        int diskTotDigits = (!isPctDisk && stripDiskOk && stripDiskTotGB > 0) ? stripDiskTotGB.ToString(CultureInfo.InvariantCulture).Length : 0;
+        StripDiskSnapshot ds = stripDiskSnap;
+        int diskTotDigits = (!isPctDisk && ds.Ok && ds.TotGB > 0) ? ds.TotGB.ToString(CultureInfo.InvariantCulture).Length : 0;
         bool useDiskIoCtx = allowDiskIo && (tier == 0) && stripModDisk && !string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal);
-        bool useDiskFreeCtx = ShouldShowDiskFreeAux(allowDiskFree);
-        string diskCtx = ((stripDiskMount ?? "C:").Trim().ToUpperInvariant()) + ":" + diskTotDigits.ToString(CultureInfo.InvariantCulture) + ":" + GetDiskMultiDriveKey() + ":" + (useDiskIoCtx ? 1 : 0) + ":" + (useDiskFreeCtx ? 1 : 0);
+        bool useDiskFreeCtx = ShouldShowDiskFreeAux(allowDiskFree, ds);
+        string diskCtx = ((ds.Mount ?? "C:").Trim().ToUpperInvariant()) + ":" + diskTotDigits.ToString(CultureInfo.InvariantCulture) + ":" + (useDiskIoCtx ? 1 : 0) + ":" + (useDiskFreeCtx ? 1 : 0);
         string ctxKey = string.Format(CultureInfo.InvariantCulture, "{0}|{1:0.00}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}",
             tier,
             scale,
@@ -4381,7 +4595,7 @@ class FullscreenWatcher
 
         bool isTextOnly = string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal);
         bool useDiskIoNow = allowDiskIo && (tier == 0) && !isTextOnly && stripModDisk;
-        bool diskLongException = useDiskIoNow || !string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal) || IsDiskMultiPctActive();
+        bool diskLongException = useDiskIoNow || !string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal);
         bool appliedUniform = false;
         if (allowUniform && !isTextOnly && tier <= 1)
         {
@@ -5578,8 +5792,9 @@ class FullscreenWatcher
         int targetW = Math.Max(minW, Math.Min(Math.Min(maxW, effCapW), candTotalW));
         int gpuTempLayoutTier = (stripGpuTempVal >= 100) ? 2 : ((stripGpuTempVal >= 0) ? 1 : 0);
         bool isPctLayoutDisk = string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal);
-        int diskLayoutTotDigits = (!isPctLayoutDisk && stripDiskOk && stripDiskTotGB > 0) ? stripDiskTotGB.ToString(CultureInfo.InvariantCulture).Length : 0;
-        string diskLayoutCtx = ((stripDiskMount ?? "C:").Trim().ToUpperInvariant()) + ":" + diskLayoutTotDigits.ToString(CultureInfo.InvariantCulture) + ":" + GetDiskMultiDriveKey() + ":" + chosenDiskIo + ":" + chosenDiskFree;
+        StripDiskSnapshot dsLayout = stripDiskSnap;
+        int diskLayoutTotDigits = (!isPctLayoutDisk && dsLayout.Ok && dsLayout.TotGB > 0) ? dsLayout.TotGB.ToString(CultureInfo.InvariantCulture).Length : 0;
+        string diskLayoutCtx = ((dsLayout.Mount ?? "C:").Trim().ToUpperInvariant()) + ":" + diskLayoutTotDigits.ToString(CultureInfo.InvariantCulture) + ":" + chosenDiskIo + ":" + chosenDiskFree;
         string ramTotTag = (chosenRamSub == 1) ? ("1:" + FormatRamGbCompact(stripRamTotMB > 0 ? stripRamTotMB : stripRamUsedMB)) : (stripRamUsedMB > 0 ? "cfg" : "0");
 
         string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14}|{15}",
@@ -6186,15 +6401,15 @@ class FullscreenWatcher
     {
         int slotY = slot.Y;
         int slotH = (slot.RowH > 0) ? slot.RowH : h;
-        string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
-        double exactPct = (stripDiskOk && stripDiskTotGB > 0)
-            ? Math.Min(100.0, Math.Max(0.0, stripDiskUsedGB * 100.0 / stripDiskTotGB))
+        StripDiskSnapshot ds = stripDiskSnap;
+        string driveChar = (!string.IsNullOrEmpty(ds.Mount)) ? ds.Mount.Substring(0, 1).ToUpperInvariant() : "C";
+        double exactPct = (ds.Ok && ds.TotGB > 0)
+            ? Math.Min(100.0, Math.Max(0.0, ds.UsedGB * 100.0 / ds.TotGB))
             : -1.0;
-        int pct = (exactPct >= 0.0) ? (int)Math.Round(exactPct) : -1;
 
         if (string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal))
         {
-            string disp = GetFormattedDiskDisplayLine(true);
+            string disp = GetFormattedDiskDisplayLine(true, ds);
             float valY = slotY + (slotH - stripFontBigVal.Height) / 2.0f;
             bool ltNow = GetEffectiveStripLightTheme();
             System.Drawing.SolidBrush diskLblBrush = stripBrushModDisk ?? stripBrushLabel;
@@ -6210,9 +6425,9 @@ class FullscreenWatcher
                 {
                     g.DrawString(rest, stripFontBigVal, gradBrush, curX, valY, stripFmt);
                 }
-                if (ShouldShowDiskFreeAux(stripAllowDiskFree))
+                if (ShouldShowDiskFreeAux(stripAllowDiskFree, ds))
                 {
-                    string freeTxt = FormatDiskFreeCompact(stripDiskTotGB, stripDiskUsedGB);
+                    string freeTxt = FormatDiskFreeCompact(ds.TotGB, ds.UsedGB);
                     float auxX = ComputeTextOnlyAuxX(g, curX, rest, freeTxt, scale, true, true, (float)(slot.X + slot.Width));
                     float auxY = valY + (GetFontBaselineOffsetPx(stripFontBigVal) - GetFontBaselineOffsetPx(stripFontBigAux));
                     g.DrawString(freeTxt, stripFontBigAux, stripBrushLabel, auxX, auxY, stripFmt);
@@ -6220,56 +6435,20 @@ class FullscreenWatcher
             }
             else
             {
-                string[] parts = disp.Split(' ');
-                for (int pi = 0; pi < parts.Length; pi++)
+                using (var gradBrush = new System.Drawing.SolidBrush(GetTextOnlyValueColor(exactPct, ltNow)))
                 {
-                    string part = parts[pi];
-                    if (string.IsNullOrEmpty(part)) continue;
-                    int colonIdx = part.IndexOf(':');
-                    if (colonIdx > 0)
-                    {
-                        string pfx = part.Substring(0, colonIdx + 1);
-                        string rest = part.Substring(colonIdx + 1);
-                        double partPct = exactPct;
-                        string numOnly = rest.Replace("%", "").Trim();
-                        double parsedPct;
-                        if (double.TryParse(numOnly, NumberStyles.Any, CultureInfo.InvariantCulture, out parsedPct))
-                        {
-                            partPct = parsedPct;
-                        }
-                        g.DrawString(pfx, stripFontBigLabel, diskLblBrush, curX, valY, stripFmt);
-                        curX += MeasureGdiPlusWidth(g, stripFontBigLabel, pfx);
-                        if (!string.IsNullOrEmpty(rest))
-                        {
-                            using (var gradBrush = new System.Drawing.SolidBrush(GetTextOnlyValueColor(partPct, ltNow)))
-                            {
-                                g.DrawString(rest, stripFontBigVal, gradBrush, curX, valY, stripFmt);
-                            }
-                            curX += MeasureGdiPlusWidth(g, stripFontBigVal, rest);
-                        }
-                    }
-                    else
-                    {
-                        using (var gradBrush = new System.Drawing.SolidBrush(GetTextOnlyValueColor(exactPct, ltNow)))
-                        {
-                            g.DrawString(part, stripFontBigVal, gradBrush, curX, valY, stripFmt);
-                        }
-                        curX += MeasureGdiPlusWidth(g, stripFontBigVal, part);
-                    }
-                    if (pi < parts.Length - 1)
-                    {
-                        curX += MeasureGdiPlusWidth(g, stripFontBigVal, " ");
-                    }
+                    g.DrawString(disp, stripFontBigVal, gradBrush, curX, valY, stripFmt);
                 }
             }
             return;
         }
 
-        if (stripTrackDiskBmp == null || !string.Equals(stripCacheDiskBadge, driveChar, StringComparison.Ordinal))
+        string badgeChar = GetDiskKindBadgeCached(ds.Mount);
+        if (stripTrackDiskBmp == null || !string.Equals(stripCacheDiskBadge, badgeChar, StringComparison.Ordinal))
         {
             if (stripTrackDiskBmp != null) stripTrackDiskBmp.Dispose();
-            stripCacheDiskBadge = driveChar;
-            stripTrackDiskBmp = CreateRingTrackBitmap(stripRingBoxSize, scale, stripLightTheme, driveChar);
+            stripCacheDiskBadge = badgeChar;
+            stripTrackDiskBmp = CreateRingTrackBitmap(stripRingBoxSize, scale, stripLightTheme, badgeChar);
         }
 
         int bmpY = slotY + (slotH - stripRingBoxSize) / 2;
@@ -6298,19 +6477,18 @@ class FullscreenWatcher
 
         if (stripCompactTier >= 2)
         {
-            string shortCap = GetFormattedDiskDisplayLine(true);
+            string shortCap = GetFormattedDiskDisplayLine(true, ds);
             float topSingle = slotY + (slotH - line2H) / 2.0f;
             g.DrawString(shortCap, stripFontVal, stripBrushVal, textX, topSingle, stripFmt);
             return;
         }
 
         float topY = slotY + (slotH - (line1H + gapY + line2H)) / 2.0f;
-        long drBps = Interlocked.Read(ref stripDiskReadBps);
-        long dwBps = Interlocked.Read(ref stripDiskWriteBps);
+        long drBps = ds.ReadBps;
+        long dwBps = ds.WriteBps;
         if (stripCompactTier == 0 && stripAllowDiskIo)
         {
-            bool isPctMode = string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal);
-            string capLine = GetFormattedDiskDisplayLine(isPctMode);
+            string capLine = GetFormattedDiskDisplayLine(true, ds);
             string rVal = FormatDiskCompactRate(drBps);
             string wVal = FormatDiskCompactRate(dwBps);
             System.Drawing.SolidBrush rLblBrush = stripBrushNetDownVal ?? stripBrushLabel;
@@ -6328,16 +6506,16 @@ class FullscreenWatcher
         }
         else
         {
-            string capLine = GetFormattedDiskDisplayLine(false);
+            string capLine = GetFormattedDiskDisplayLine(true, ds);
             string speedLine;
             if (drBps < 0 && dwBps < 0)
             {
-                speedLine = driveChar + ":";
+                speedLine = "--";
             }
             else
             {
                 long sumBps = (drBps >= 0 ? drBps : 0L) + (dwBps >= 0 ? dwBps : 0L);
-                speedLine = driveChar + ": " + FormatDiskCompactRate(sumBps);
+                speedLine = FormatDiskCompactRate(sumBps);
             }
             g.DrawString(speedLine, stripFontLabel, stripBrushLabel, textX, topY, stripFmt);
             g.DrawString(capLine, stripFontVal, stripBrushVal, textX, topY + line1H + gapY, stripFmt);
@@ -6474,8 +6652,9 @@ class FullscreenWatcher
         }
         else if (slot.Kind == "disk")
         {
-            long drBps = Interlocked.Read(ref stripDiskReadBps);
-            long dwBps = Interlocked.Read(ref stripDiskWriteBps);
+            StripDiskSnapshot ds = stripDiskSnap;
+            long drBps = ds.ReadBps;
+            long dwBps = ds.WriteBps;
             float totalH = l1H + l1H + l2H + gapY * 2.0f;
             topY = slotY + Math.Max(0f, (slotH - totalH) / 2.0f);
 
@@ -6502,8 +6681,8 @@ class FullscreenWatcher
             DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, wVal, wStartX + wLblW, line2Y, Math.Max(10f, (slotX + slotW - 2.0f) - (wStartX + wLblW)), false);
 
             // Line 3: C: 96% (with small usage ring + 2.5~3px gap)
-            string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
-            double exactPct = (stripDiskOk && stripDiskTotGB > 0) ? Math.Min(100.0, Math.Max(0.0, stripDiskUsedGB * 100.0 / stripDiskTotGB)) : -1.0;
+            string driveChar = (!string.IsNullOrEmpty(ds.Mount)) ? ds.Mount.Substring(0, 1).ToUpperInvariant() : "C";
+            double exactPct = (ds.Ok && ds.TotGB > 0) ? Math.Min(100.0, Math.Max(0.0, ds.UsedGB * 100.0 / ds.TotGB)) : -1.0;
             int pct = (exactPct >= 0.0) ? (int)Math.Round(exactPct) : -1;
             string capTxt = (pct >= 0) ? (driveChar + ": " + pct + "%") : (driveChar + ": --");
             float line3Y = topY + (l1H + gapY) * 2.0f;
@@ -6665,18 +6844,19 @@ class FullscreenWatcher
         }
         else if (slot.Kind == "disk")
         {
-            string driveChar = (!string.IsNullOrEmpty(stripDiskMount)) ? stripDiskMount.Substring(0, 1).ToUpperInvariant() : "C";
-            if (stripTrackDiskBmp == null || !string.Equals(stripCacheDiskBadge, driveChar, StringComparison.Ordinal))
+            StripDiskSnapshot ds = stripDiskSnap;
+            string badgeChar = GetDiskKindBadgeCached(ds.Mount);
+            if (stripTrackDiskBmp == null || !string.Equals(stripCacheDiskBadge, badgeChar, StringComparison.Ordinal))
             {
                 if (stripTrackDiskBmp != null) stripTrackDiskBmp.Dispose();
-                stripCacheDiskBadge = driveChar;
-                stripTrackDiskBmp = CreateRingTrackBitmap(stripRingBoxSize, scale, GetEffectiveStripLightTheme(), driveChar);
+                stripCacheDiskBadge = badgeChar;
+                stripTrackDiskBmp = CreateRingTrackBitmap(stripRingBoxSize, scale, GetEffectiveStripLightTheme(), badgeChar);
             }
             int bmpX = (int)Math.Round(iconColCx - stripRingBoxSize / 2.0f);
             int bmpY = slotY + (slotH - stripRingBoxSize) / 2;
             if (stripTrackDiskBmp != null) g.DrawImageUnscaled(stripTrackDiskBmp, bmpX, bmpY);
 
-            double exactPct = (stripDiskOk && stripDiskTotGB > 0) ? Math.Min(100.0, Math.Max(0.0, stripDiskUsedGB * 100.0 / stripDiskTotGB)) : -1.0;
+            double exactPct = (ds.Ok && ds.TotGB > 0) ? Math.Min(100.0, Math.Max(0.0, ds.UsedGB * 100.0 / ds.TotGB)) : -1.0;
             int pct = (exactPct >= 0.0) ? (int)Math.Round(exactPct) : -1;
             if (exactPct > 0.0 && stripPenDisk != null)
             {
@@ -6693,8 +6873,8 @@ class FullscreenWatcher
             float gapY = (float)Math.Max(1.0, 2.0 * scale);
             float topY = slotY + Math.Max(0f, (slotH - (line1H + gapY + line2H)) / 2.0f);
 
-            long drBps = Interlocked.Read(ref stripDiskReadBps);
-            long dwBps = Interlocked.Read(ref stripDiskWriteBps);
+            long drBps = ds.ReadBps;
+            long dwBps = ds.WriteBps;
             string rVal = FormatDiskCompactRate(drBps);
             string wVal = FormatDiskCompactRate(dwBps);
             System.Drawing.SolidBrush rLblBrush = stripBrushNetDownVal ?? stripBrushLabel;
@@ -6721,7 +6901,7 @@ class FullscreenWatcher
                 DrawNarrowClipped(g, stripFontLabel, stripBrushLabel, wVal, curX, topY, maxX - curX, false);
             }
 
-            string capTxt = GetFormattedDiskDisplayLine(true);
+            string capTxt = GetFormattedDiskDisplayLine(true, ds);
             float line2Y = topY + line1H + gapY;
             bool diskLightNow = GetEffectiveStripLightTheme();
             int colonIdx = capTxt.IndexOf(':');
@@ -7073,11 +7253,13 @@ class FullscreenWatcher
         string curRamSig = stripRamVal.ToString() + "|" + ramSubDisp + "|" + (shortLbl ? 1 : 0) + "|" + stripStyleMode;
         string curNetSig = FormatIStatNetRate(stripNetRxBps, stripRxStr) + "|" + FormatIStatNetRate(stripNetTxBps, stripTxStr) + "|" + stripCompactTier + "|" + ((int)Math.Round(CalcNetLedIntensity(stripNetRxBps) * 10.0f)).ToString() + "|" + ((int)Math.Round(CalcNetLedIntensity(stripNetTxBps) * 10.0f)).ToString() + "|" + stripNetSampleGen.ToString();
         string curWthSig = (stripWeatherIconKind ?? "") + "|" + (stripWeatherCondStr ?? "") + "|" + (stripTempStr ?? "");
+        StripDiskSnapshot dsSig = stripDiskSnap;
         bool useDiskIoSig = !stripIsDesktopCardMode && !stripIsNarrowTrayMode && stripAllowDiskIo && (stripCompactTier == 0) && !string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal);
-        bool useDiskFreeSig = !stripIsDesktopCardMode && !stripIsNarrowTrayMode && ShouldShowDiskFreeAux(stripAllowDiskFree);
-        string diskFreeSigVal = useDiskFreeSig ? FormatDiskFreeCompact(stripDiskTotGB, stripDiskUsedGB) : "";
-        string curDiskSig = (stripDiskMount ?? "C:") + "|" + (stripDiskOk ? 1 : 0) + "|" + stripDiskUsedGB + "|" + stripDiskTotGB + "|" +
-            FormatDiskCompactRate(Interlocked.Read(ref stripDiskReadBps)) + "|" + FormatDiskCompactRate(Interlocked.Read(ref stripDiskWriteBps)) + "|" + stripCompactTier + "|" + stripStyleMode + "|" + stripDiskDisplayMode + "|" + (stripDiskMultiPct ?? "") + "|" + (useDiskIoSig ? 1 : 0) + "|" + (useDiskFreeSig ? 1 : 0) + "|" + diskFreeSigVal;
+        bool useDiskFreeSig = !stripIsDesktopCardMode && !stripIsNarrowTrayMode && ShouldShowDiskFreeAux(stripAllowDiskFree, dsSig);
+        string diskFreeSigVal = useDiskFreeSig ? FormatDiskFreeCompact(dsSig.TotGB, dsSig.UsedGB) : "";
+        string diskBadgeSig = GetDiskKindBadgeCached(dsSig.Mount);
+        string curDiskSig = (dsSig.Mount ?? "C:") + "|" + diskBadgeSig + "|" + (dsSig.Ok ? 1 : 0) + "|" + dsSig.UsedGB + "|" + dsSig.TotGB + "|" +
+            FormatDiskCompactRate(dsSig.ReadBps) + "|" + FormatDiskCompactRate(dsSig.WriteBps) + "|" + stripCompactTier + "|" + stripStyleMode + "|" + stripDiskDisplayMode + "|" + (useDiskIoSig ? 1 : 0) + "|" + (useDiskFreeSig ? 1 : 0) + "|" + diskFreeSigVal;
 
         bool anySlotDirty = doFull;
         if (!anySlotDirty)
@@ -7792,6 +7974,30 @@ class FullscreenWatcher
 
         switch (msg)
         {
+            case WM_DEVICECHANGE:
+            {
+                int evt = wParam.ToInt32();
+                if (evt == DBT_DEVICEARRIVAL || evt == DBT_DEVICEREMOVECOMPLETE)
+                {
+                    uint unitMask = 0;
+                    if (lParam != IntPtr.Zero)
+                    {
+                        try
+                        {
+                            DEV_BROADCAST_HDR hdr = (DEV_BROADCAST_HDR)Marshal.PtrToStructure(lParam, typeof(DEV_BROADCAST_HDR));
+                            if (hdr.dbch_size >= 16 && hdr.dbch_devicetype == DBT_DEVTYP_VOLUME)
+                            {
+                                DEV_BROADCAST_VOLUME vol = (DEV_BROADCAST_VOLUME)Marshal.PtrToStructure(lParam, typeof(DEV_BROADCAST_VOLUME));
+                                unitMask = vol.dbcv_unitmask;
+                            }
+                        }
+                        catch { }
+                    }
+                    InvalidateDiskKindByMask(unitMask, unitMask == 0);
+                    ThreadPool.QueueUserWorkItem(delegate(object st) { EmitDrivesIfChanged(true); });
+                }
+                return IntPtr.Zero;
+            }
             case WM_SETTINGCHANGE:
             {
                 string area = lParam != IntPtr.Zero ? Marshal.PtrToStringUni(lParam) : null;
@@ -8405,6 +8611,7 @@ class FullscreenWatcher
                         else if (d.Length > 0 && !IsDriveExcludedLetter(d[0]))
                         {
                             pendingDisk = d;
+                            EnsureDiskKindQueried(d, false);
                         }
                     }
                     else if (line == "DISK_ON")
@@ -8600,6 +8807,14 @@ class FullscreenWatcher
                         long nRxBps = -1;
                         long nTxBps = -1;
                         bool switchedToDesktop = false;
+                        StripDiskSnapshot prevDiskSnap = stripDiskSnap;
+                        string nDk = prevDiskSnap.Mount;
+                        int nDtot = prevDiskSnap.TotGB;
+                        int nDused = prevDiskSnap.UsedGB;
+                        long nDr = prevDiskSnap.ReadBps;
+                        long nDw = prevDiskSnap.WriteBps;
+                        bool nDok = prevDiskSnap.Ok;
+                        bool hasDiskFields = false;
                         foreach (string kv in kvPairs)
                         {
                             int eq = kv.IndexOf('=');
@@ -8718,14 +8933,6 @@ class FullscreenWatcher
                                     stripLayoutDirty = true;
                                 }
                             }
-                            else if (k == "dkall")
-                            {
-                                if (!string.Equals(stripDiskMultiPct, v, StringComparison.Ordinal))
-                                {
-                                    stripDiskMultiPct = v;
-                                    stripLayoutDirty = true;
-                                }
-                            }
                             else if (k == "sbg")
                             {
                                 string normSbg = (v == "light") ? "light" : ((v == "system") ? "system" : "dark");
@@ -8784,34 +8991,28 @@ class FullscreenWatcher
                             else if (k == "na") { stripPendingNetActive = (v == "1"); }
                             else if (k == "dk")
                             {
-                                string nextDk = string.IsNullOrEmpty(v) ? "C:" : v;
-                                if (!string.Equals(stripDiskMount, nextDk, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    stripDiskMount = nextDk;
-                                    stripLayoutDirty = true;
-                                }
+                                nDk = string.IsNullOrEmpty(v) ? "C:" : v;
+                                hasDiskFields = true;
                             }
                             else if (k == "dtot")
                             {
-                                int nextDtot = int.TryParse(v, out iv) ? iv : 0;
-                                if (nextDtot.ToString(CultureInfo.InvariantCulture).Length != stripDiskTotGB.ToString(CultureInfo.InvariantCulture).Length)
-                                {
-                                    stripLayoutDirty = true;
-                                }
-                                stripDiskTotGB = nextDtot;
+                                nDtot = int.TryParse(v, out iv) ? iv : 0;
+                                hasDiskFields = true;
                             }
-                            else if (k == "dused") { stripDiskUsedGB = int.TryParse(v, out iv) ? iv : 0; }
+                            else if (k == "dused") { nDused = int.TryParse(v, out iv) ? iv : 0; hasDiskFields = true; }
                             else if (k == "dr")
                             {
                                 long lv;
-                                Interlocked.Exchange(ref stripDiskReadBps, long.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out lv) ? lv : -1L);
+                                nDr = long.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out lv) ? lv : -1L;
+                                hasDiskFields = true;
                             }
                             else if (k == "dw")
                             {
                                 long lv;
-                                Interlocked.Exchange(ref stripDiskWriteBps, long.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out lv) ? lv : -1L);
+                                nDw = long.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out lv) ? lv : -1L;
+                                hasDiskFields = true;
                             }
-                            else if (k == "dok") { stripDiskOk = (v == "1"); }
+                            else if (k == "dok") { nDok = (v == "1"); hasDiskFields = true; }
                             else if (k == "m")
                             {
                                 parsedOrder = new List<string>();
@@ -8832,6 +9033,24 @@ class FullscreenWatcher
                                 nWeather = seen.Contains("weather");
                                 nDisk = seen.Contains("disk");
                             }
+                        }
+                        if (hasDiskFields)
+                        {
+                            if (!string.Equals(prevDiskSnap.Mount, nDk, StringComparison.OrdinalIgnoreCase) ||
+                                nDtot.ToString(CultureInfo.InvariantCulture).Length != prevDiskSnap.TotGB.ToString(CultureInfo.InvariantCulture).Length)
+                            {
+                                stripLayoutDirty = true;
+                            }
+                            stripDiskSnap = new StripDiskSnapshot
+                            {
+                                Mount = nDk,
+                                TotGB = nDtot,
+                                UsedGB = nDused,
+                                Ok = nDok,
+                                ReadBps = nDr,
+                                WriteBps = nDw
+                            };
+                            EnsureDiskKindQueried(nDk, false);
                         }
                         string nextOrderKey = parsedOrder != null ? string.Join(",", parsedOrder.ToArray()) : stripActiveOrderKey;
                         bool orderChanged = parsedOrder != null && !string.Equals(nextOrderKey, stripActiveOrderKey, StringComparison.Ordinal);
@@ -8906,6 +9125,56 @@ class FullscreenWatcher
                             if (stripEnabled && stripHostHwnd != IntPtr.Zero)
                             {
                                 PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
+                            }
+                        }
+                    }
+                    else if (stripTestEnabled && line.StartsWith("STRIP_TEST_DISK_KIND:"))
+                    {
+                        string spec = line.Substring("STRIP_TEST_DISK_KIND:".Length).Trim();
+                        if (spec.StartsWith("REPLUG:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string dl = spec.Substring(7).Trim().ToUpperInvariant();
+                            if (dl.Length > 0 && dl[0] >= 'A' && dl[0] <= 'Z')
+                            {
+                                InvalidateDiskKindLetter(dl[0]);
+                                EnsureDiskKindQueried(dl[0] + ":", false);
+                            }
+                        }
+                        else if (spec.StartsWith("CLEAR:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string dl = spec.Substring(6).Trim().ToUpperInvariant();
+                            if (dl.Length > 0 && dl[0] >= 'A' && dl[0] <= 'Z') InvalidateDiskKindLetter(dl[0]);
+                        }
+                        else
+                        {
+                            int eqIdx = spec.IndexOf('=');
+                            if (eqIdx > 0)
+                            {
+                                char dl = char.ToUpperInvariant(spec[0]);
+                                string rhs = spec.Substring(eqIdx + 1).Trim();
+                                string[] parts = rhs.Split(',');
+                                int dly = 0;
+                                string kStr = "";
+                                if (parts.Length >= 2)
+                                {
+                                    int.TryParse(parts[0].Trim(), out dly);
+                                    kStr = parts[1].Trim().ToUpperInvariant();
+                                }
+                                else if (parts.Length == 1)
+                                {
+                                    kStr = parts[0].Trim().ToUpperInvariant();
+                                }
+                                lock (diskKindLock)
+                                {
+                                    if (dl >= 'A' && dl <= 'Z')
+                                    {
+                                        if (string.IsNullOrEmpty(kStr)) testDiskKindOverrides.Remove(dl);
+                                        else testDiskKindOverrides[dl] = kStr;
+                                        testDiskKindDelays[dl] = Math.Max(0, dly);
+                                        diskKindCache[dl - 'A'] = null;
+                                        diskKindEpoch[dl - 'A']++;
+                                    }
+                                }
                             }
                         }
                     }
