@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld('api', {
   onTargetMonitorChanged: (callback) => {
     ipcRenderer.on('target-monitor-changed', (event, index) => callback(index));
   },
+  setKeepStartButton: (keep) => ipcRenderer.send('set-keep-start-button', !!keep),
   setSidePinned: (pinned) => ipcRenderer.send('set-side-pinned', !!pinned),
   setSideOpacity: (opacity) => ipcRenderer.send('set-side-opacity', opacity),
   moveWin10TaskbarEdge: (edge) => ipcRenderer.invoke('move-win10-taskbar-edge', edge),

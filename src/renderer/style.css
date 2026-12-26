@@ -1321,6 +1321,14 @@ body.bg-light .gear-preset-btn.active {
   cursor: pointer;
 }
 
+/* Windows Start logo inside the "keep Start button" label */
+.gear-start-logo {
+  width: 0.85em;
+  height: 0.85em;
+  margin: 0 0.08em;
+  vertical-align: -0.08em;
+}
+
 .gear-size-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

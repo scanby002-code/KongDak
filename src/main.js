@@ -299,6 +299,7 @@ let config = {
   diskDisplayMode: 'gb',
   targetMonitorIndex: 0,
   sidePinned: false,
+  keepStartButton: false, // true: position buttons never change the Windows taskbar alignment
   sideAlignY: 'middle',
   sideOffsetY: null,
   sideOpacity: 95,
@@ -357,6 +358,9 @@ try {
     }
     if (!['auto', 'left', 'right', 'desktop-left', 'desktop-right'].includes(config.stripPosition)) {
       config.stripPosition = 'auto';
+    }
+    if (typeof config.keepStartButton !== 'boolean') {
+      config.keepStartButton = false;
     }
     if (typeof config.sidePinned !== 'boolean') {
       config.sidePinned = false;
@@ -3190,6 +3194,11 @@ ipcMain.on('set-side-pinned', (event, pinned) => {
   if (config.taskbarStrip) {
     sendStripMetrics();
   }
+});
+
+ipcMain.on('set-keep-start-button', (event, keep) => {
+  config.keepStartButton = keep === true;
+  saveConfig();
 });
 
 ipcMain.on('set-side-align-y', (event, alignY) => {

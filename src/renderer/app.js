@@ -589,7 +589,7 @@ function buildTimeSegments(points, now, windowMs, gapMs) {
 
 function drawTimeSeries(ctx, width, height, { segs, now, windowMs, valueKey, maxVal, strokeColor, fillColor, lineWidth = 2, lineDash = [], drawFill = true }) {
   const plotW = Math.max(10, width - CHART_RIGHT_PAD_PX);
-  const padTop = 2;
+  const padTop = 3; // keeps the enlarged heartbeat dot off the value text above
   const padBot = 2;
   const usableH = Math.max(4, height - padTop - padBot);
   const baseY = height - padBot;
@@ -2771,8 +2771,24 @@ if (btnGear && gearPopover) {
   });
 }
 
+// Saved settings arrive asynchronously; a position click before that waits so it follows the saved "keep Start" value
+let stripConfigLoaded = !(window.api && window.api.getConfig);
+let pendingStripPosChoice = null;
+let keepStartTouched = false;
+
+function markStripConfigLoaded() {
+  stripConfigLoaded = true;
+  const choice = pendingStripPosChoice;
+  pendingStripPosChoice = null;
+  if (choice) applyStripPosChoice(choice);
+}
+
 function applyStripPosChoice(choice) {
   if (!['left', 'right', 'desktop-left', 'desktop-right'].includes(choice)) return;
+  if (!stripConfigLoaded) {
+    pendingStripPosChoice = choice;
+    return;
+  }
   currentStripPos = choice;
   const isTaskbarSide = (choice === 'left' || choice === 'right');
   const keepStart = chkKeepStart && chkKeepStart.checked;
@@ -2821,6 +2837,7 @@ if (window.api) {
       updateStripStyleUI();
       currentDiskMode = (cfg && cfg.diskDisplayMode === 'percent') ? 'percent' : 'gb';
       if (latestDiskData) renderDiskCardText(latestDiskData, false);
+      if (chkKeepStart && !keepStartTouched) chkKeepStart.checked = !!(cfg && cfg.keepStartButton === true);
       currentSidePinned = !!(cfg && cfg.sidePinned);
       if (chkSidePin) chkSidePin.checked = currentSidePinned;
       currentSideOpacity = (cfg && typeof cfg.sideOpacity === 'number') ? Math.max(55, Math.min(100, Math.round(cfg.sideOpacity))) : 95;
@@ -2828,7 +2845,7 @@ if (window.api) {
       if (cfg && cfg.isWin10 === true) {
         if (win10TraySection) win10TraySection.style.display = '';
       }
-    }).catch(() => {});
+    }).catch(() => {}).then(markStripConfigLoaded);
   }
   win10TrayEdgeBtns.forEach(btn => {
     btn.addEventListener('click', (e) => {
@@ -2886,6 +2903,14 @@ if (window.api) {
       showRamUsedEnabled = !!chkShowRamUsed.checked;
       if (window.api && window.api.setShowRamUsed) {
         window.api.setShowRamUsed(showRamUsedEnabled);
+      }
+    });
+  }
+  if (chkKeepStart) {
+    chkKeepStart.addEventListener('change', () => {
+      keepStartTouched = true;
+      if (window.api && window.api.setKeepStartButton) {
+        window.api.setKeepStartButton(chkKeepStart.checked);
       }
     });
   }
