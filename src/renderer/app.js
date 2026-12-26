@@ -1792,7 +1792,14 @@ const bgModeBtns = document.querySelectorAll('#bg-mode-switcher .bg-mode-btn');
 
 const FONT_SIZE_WIDTHS = {
   normal: 480,
-  large: 540
+  large: 540,
+  xlarge: 600
+};
+// Taskbar strip size that goes with each popup text size (applied only when the user clicks a size)
+const STRIP_SIZE_FOR_FONT_SIZE = {
+  normal: 'compact',
+  large: 'normal',
+  xlarge: 'large'
 };
 let currentFontSize = 'normal';
 let lastKnownWorkAreaWidth = window.screen.availWidth || 1920;
@@ -1880,6 +1887,8 @@ fontSizeBtns.forEach((btn) => {
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
     applyFontSizeUI(btn.dataset.size, true);
+    // Kept out of applyFontSizeUI(): that also runs on launch and on every popup open
+    chooseStripSize(STRIP_SIZE_FOR_FONT_SIZE[currentFontSize]);
   });
 });
 
@@ -2698,8 +2707,42 @@ let currentDiskMode = 'gb';
 let currentSidePinned = false;
 let currentSideOpacity = 95;
 
+// Size the taskbar strip was shrunk to because of missing room (null = shown at the chosen size)
+let currentStripAutoSize = null;
+const stripSizeNotice = document.getElementById('strip-size-notice');
+
+function getStripSizeNoticeKey() {
+  if (currentStripPos === 'desktop-left' || currentStripPos === 'desktop-right') return null;
+  if (currentStripSize === 'compact') return null;
+  if (currentStripAutoSize === 'compact') return 'stripSizeShownSmall';
+  if (currentStripSize === 'large' && (currentStripAutoSize === 'normal' || currentStripAutoSize === 'tight')) return 'stripSizeShownNormal';
+  return null;
+}
+
+function updateStripSizeNotice() {
+  if (!stripSizeNotice) return;
+  const key = getStripSizeNoticeKey();
+  stripSizeNotice.hidden = !key;
+  if (key) {
+    stripSizeNotice.dataset.i18n = key; // lets a language switch retranslate it
+    stripSizeNotice.textContent = window.t(key);
+  } else {
+    delete stripSizeNotice.dataset.i18n;
+    stripSizeNotice.textContent = '';
+  }
+}
+
 function updateStripSizeUI() {
   stripSizeBtns.forEach(b => b.classList.toggle('active', b.dataset.stripSize === currentStripSize));
+  updateStripSizeNotice();
+}
+
+function chooseStripSize(size) {
+  currentStripSize = ['compact', 'large'].includes(size) ? size : 'normal';
+  updateStripSizeUI();
+  if (window.api && window.api.setStripSize) {
+    window.api.setStripSize(currentStripSize);
+  }
 }
 
 function updateStripStyleUI() {
@@ -2719,6 +2762,7 @@ function updatePresetUI() {
         : currentStripPos);
   posGridBtns.forEach(b => b.classList.toggle('active', b.dataset.posChoice === activeChoice));
   miniPosBtns.forEach(b => b.classList.toggle('active', b.dataset.posChoice === activeChoice));
+  updateStripSizeNotice();
 }
 
 if (btnGear && gearPopover) {
@@ -2787,6 +2831,7 @@ if (window.api) {
       showRamUsedEnabled = !!(cfg && cfg.showRamUsed);
       if (chkShowRamUsed) chkShowRamUsed.checked = showRamUsedEnabled;
       currentStripSize = (cfg && ['compact', 'large'].includes(cfg.stripSize)) ? cfg.stripSize : 'normal';
+      currentStripAutoSize = (cfg && cfg.stripAutoSize) || null;
       updateStripSizeUI();
       currentStripStyle = (cfg && cfg.stripStyle === 'text-only') ? 'text-only' : 'default';
       updateStripStyleUI();
@@ -2810,15 +2855,16 @@ if (window.api) {
       }
     });
   });
+  if (window.api.onStripAutoSizeChanged) {
+    window.api.onStripAutoSizeChanged((size) => {
+      currentStripAutoSize = size || null;
+      updateStripSizeNotice();
+    });
+  }
   stripSizeBtns.forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const nextSize = ['compact', 'large'].includes(btn.dataset.stripSize) ? btn.dataset.stripSize : 'normal';
-      currentStripSize = nextSize;
-      updateStripSizeUI();
-      if (window.api && window.api.setStripSize) {
-        window.api.setStripSize(nextSize);
-      }
+      chooseStripSize(btn.dataset.stripSize);
     });
   });
   function applyStripStyleChoice(styleChoice) {
@@ -3077,7 +3123,7 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto, autoUnhideNotice) {
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
     clearBtn.className = 'gear-weather-del-btn';
-    clearBtn.style.fontSize = '10px';
+    clearBtn.style.fontSize = 'calc(var(--fs-gear) - 1px)';
     clearBtn.textContent = typeof window.t === 'function' ? window.t('weatherPinHomeClear') : '해제';
     clearBtn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -3092,7 +3138,7 @@ function renderSavedWeatherList(locs, activeIdx, hideAuto, autoUnhideNotice) {
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.className = 'gear-weather-del-btn';
-    toggleBtn.style.fontSize = '10px';
+    toggleBtn.style.fontSize = 'calc(var(--fs-gear) - 1px)';
     toggleBtn.disabled = autoHidden && manualCount >= 3;
     toggleBtn.textContent = typeof window.t === 'function'
       ? window.t(autoHidden ? 'weatherAutoShowBtn' : 'weatherAutoHideBtn')

@@ -15,6 +15,7 @@
   --fs-md: 10px;
   --fs-lg: 14px;
   --fs-pill: var(--fs-md);
+  --fs-gear: 11px;
   --pill-optical-bias: 0.17px;
   --pill-text-offset: 0px;
   --range-text-offset: 0px;
@@ -58,6 +59,18 @@
   --pill-text-offset: 0.33px;
   --range-text-offset: 0.33px;
   --autostart-optical-bias: 0.67px;
+  --fs-gear: 12px;
+}
+
+:root[data-fontsize="xlarge"] {
+  --fs-sm: 13px;
+  --fs-md: 15px;
+  --fs-lg: 18px;
+  --fs-pill: 13px;
+  --pill-text-offset: 0.33px;
+  --range-text-offset: 1px;
+  --autostart-optical-bias: 1px;
+  --fs-gear: 14px;
 }
 
 :root[data-lang="en"] {
@@ -69,6 +82,21 @@
   --pill-text-offset: 0.33px;
   --range-text-offset: 0.67px;
   --autostart-optical-bias: 1px;
+}
+
+:root[data-fontsize="xlarge"][data-lang="en"] {
+  --pill-text-offset: 0.33px;
+  --range-text-offset: 1px;
+  --autostart-optical-bias: 1px;
+}
+
+/* 100% display scaling snaps 15px text one device pixel lower, so no extra offset there */
+@media (max-resolution: 1.1dppx) {
+  :root[data-fontsize="xlarge"],
+  :root[data-fontsize="xlarge"][data-lang="en"] {
+    --range-text-offset: 0px;
+    --autostart-optical-bias: 0px;
+  }
 }
 
 small {
@@ -1301,7 +1329,7 @@ body.bg-light .gear-preset-btn.active {
   align-items: center;
   gap: 6px;
   margin-top: 8px;
-  font-size: 11px;
+  font-size: var(--fs-gear);
   color: var(--text-dim);
   cursor: pointer;
   user-select: none;
@@ -1330,14 +1358,34 @@ body.bg-light .gear-preset-btn.active {
 
 .gear-inline-row {
   display: grid;
-  grid-template-columns: 38px 1fr;
+  grid-template-columns: 4.4em 1fr;
+  font-size: var(--fs-gear);
   align-items: center;
   gap: 6px;
   margin-bottom: 5px;
 }
 
+:root[data-lang="en"] .gear-inline-row {
+  grid-template-columns: 6.6em 1fr;
+}
+
+.gear-strip-size-notice {
+  margin: 0 0 5px;
+  font-size: var(--fs-gear);
+  color: #fbbf24;
+  white-space: nowrap;
+}
+
+.gear-strip-size-notice[hidden] {
+  display: none;
+}
+
+body.bg-light .gear-strip-size-notice {
+  color: #b45309;
+}
+
 .gear-inline-label {
-  font-size: 11px;
+  font-size: var(--fs-gear);
   color: var(--text-dim);
   white-space: nowrap;
 }
@@ -1381,7 +1429,7 @@ body.bg-light .gear-preset-btn.active {
 }
 
 .gear-opacity-label {
-  font-size: 11px;
+  font-size: var(--fs-gear);
   color: var(--text-dim);
   white-space: nowrap;
 }
@@ -1395,7 +1443,7 @@ body.bg-light .gear-preset-btn.active {
 }
 
 .gear-opacity-val {
-  font-size: 11px;
+  font-size: var(--fs-gear);
   font-weight: 600;
   color: var(--text-main);
   min-width: 32px;
@@ -1477,7 +1525,7 @@ body.bg-light .gear-update-btn:hover {
 
 .gear-update-status {
   margin-top: 5px;
-  font-size: 11px;
+  font-size: var(--fs-gear);
   color: var(--text-dim);
   text-align: center;
   min-height: 14px;
@@ -1726,7 +1774,11 @@ body.bg-light .gpu-temp-badge.danger {
 }
 
 .fs-choice-large {
-  font-size: 17.5px;
+  font-size: 14px;
+}
+
+.fs-choice-xlarge {
+  font-size: 18px;
 }
 
 /* Control Strip (Theme + Time Range) */
@@ -1970,11 +2022,13 @@ body.bg-light .strip-divider {
   touch-action: none;
 }
 
-:root[data-fontsize="large"] .mod-pill {
+:root[data-fontsize="large"] .mod-pill,
+:root[data-fontsize="xlarge"] .mod-pill {
   padding: calc(4px + var(--pill-text-offset) + var(--pill-optical-bias)) 5px calc(4px - var(--pill-text-offset) - var(--pill-optical-bias)) 5px;
 }
 
-:root[data-fontsize="large"] .module-control-strip.tight .mod-pill {
+:root[data-fontsize="large"] .module-control-strip.tight .mod-pill,
+:root[data-fontsize="xlarge"] .module-control-strip.tight .mod-pill {
   padding: calc(3.5px + var(--pill-text-offset) + var(--pill-optical-bias)) 4px calc(3.5px - var(--pill-text-offset) - var(--pill-optical-bias)) 4px;
 }
 
@@ -2662,6 +2716,19 @@ body.bg-light .drive-add-btn {
   table-layout: fixed; /* Rigid layout: perfectly fixes column widths & prevents any shifting */
 }
 
+/* English "Protected" button is wider than the 15% action column */
+:root[data-lang="en"] .proc-table col:first-child {
+  width: 33% !important;
+}
+
+:root[data-lang="en"] .proc-table col:nth-child(4) {
+  width: 17% !important;
+}
+
+:root[data-lang="en"] .proc-table col:last-child {
+  width: 19% !important;
+}
+
 .proc-table th {
   text-align: left;
   padding: 2px 4px;
@@ -3290,7 +3357,7 @@ body.compact-150 .system-summary-footer,
   border: 1px solid rgba(148, 163, 184, 0.3);
   background: rgba(15, 23, 42, 0.35);
   color: inherit;
-  font-size: 11px;
+  font-size: var(--fs-gear);
   outline: none;
 }
 body.bg-light .gear-weather-input {
@@ -3302,7 +3369,7 @@ body.bg-light .gear-weather-input {
   border: 1px solid rgba(148, 163, 184, 0.3);
   background: rgba(56, 189, 248, 0.14);
   color: inherit;
-  font-size: 11px;
+  font-size: var(--fs-gear);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -3322,7 +3389,7 @@ body.bg-light .gear-weather-results {
 }
 .gear-weather-item {
   padding: 4px 7px;
-  font-size: 11px;
+  font-size: var(--fs-gear);
   cursor: pointer;
   border-bottom: 1px solid rgba(148, 163, 184, 0.12);
 }
@@ -3340,7 +3407,7 @@ body.bg-light .gear-weather-results {
   border: 1px solid rgba(34, 197, 94, 0.45);
   background: rgba(34, 197, 94, 0.2);
   color: inherit;
-  font-size: 11px;
+  font-size: var(--fs-gear);
   font-weight: 600;
   cursor: pointer;
 }
@@ -3365,7 +3432,7 @@ body.bg-light .gear-weather-results {
   padding: 3px 6px;
   border-radius: 5px;
   background: rgba(56, 189, 248, 0.12);
-  font-size: 11px;
+  font-size: var(--fs-gear);
 }
 .gear-weather-saved-item.active {
   border: 1px solid rgba(56, 189, 248, 0.45);
@@ -3377,7 +3444,7 @@ body.bg-light .gear-weather-results {
   opacity: 0.7;
   cursor: pointer;
   padding: 0 3px;
-  font-size: 11px;
+  font-size: var(--fs-gear);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -3385,7 +3452,7 @@ body.bg-light .gear-weather-results {
   opacity: 1;
 }
 .gear-weather-limit {
-  font-size: 10px;
+  font-size: calc(var(--fs-gear) - 1px);
   opacity: 0.7;
   margin-top: 2px;
 }
@@ -3441,7 +3508,7 @@ body.bg-light .gear-weather-results {
   color: inherit;
   border-radius: 4px;
   padding: 1px 5px;
-  font-size: 10px;
+  font-size: calc(var(--fs-gear) - 1px);
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -3456,7 +3523,7 @@ body.bg-light .gear-weather-results {
   flex-shrink: 0;
 }
 .gear-weather-hint {
-  font-size: 10px;
+  font-size: calc(var(--fs-gear) - 1px);
   line-height: 1.35;
   word-break: keep-all;
   opacity: 0.82;

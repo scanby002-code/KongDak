@@ -139,10 +139,11 @@
             <button class="lang-btn" data-lang="en" title="English">EN</button>
           </div>
 
-          <!-- Font Size Selector (Default / Large) -->
-          <div class="bg-mode-segmented font-size-segmented" id="font-size-switcher" data-i18n-title="fontSizeGroupTitle" title="글자 크기 선택">
-            <button type="button" class="bg-mode-btn font-size-btn active" data-size="normal" data-i18n-title="fontSizeNormal" data-i18n-aria="fontSizeNormal" title="기본" aria-label="기본"><span class="fs-choice-glyph fs-choice-normal" data-i18n="fontSizeGlyph">가</span></button>
-            <button type="button" class="bg-mode-btn font-size-btn" data-size="large" data-i18n-title="fontSizeLarge" data-i18n-aria="fontSizeLarge" title="크게" aria-label="크게"><span class="fs-choice-glyph fs-choice-large" data-i18n="fontSizeGlyph">가</span></button>
+          <!-- Text Size Selector (Small / Normal / Large): popup and taskbar strip together -->
+          <div class="bg-mode-segmented font-size-segmented" id="font-size-switcher" data-i18n-title="fontSizeGroupTitle" title="글자 크기 (창과 작업줄 함께)">
+            <button type="button" class="bg-mode-btn font-size-btn active" data-size="normal" data-i18n-title="fontSizeSmall" data-i18n-aria="fontSizeSmall" title="작게" aria-label="작게"><span class="fs-choice-glyph fs-choice-normal" data-i18n="fontSizeGlyph">가</span></button>
+            <button type="button" class="bg-mode-btn font-size-btn" data-size="large" data-i18n-title="fontSizeMedium" data-i18n-aria="fontSizeMedium" title="보통" aria-label="보통"><span class="fs-choice-glyph fs-choice-large" data-i18n="fontSizeGlyph">가</span></button>
+            <button type="button" class="bg-mode-btn font-size-btn" data-size="xlarge" data-i18n-title="fontSizeLarge" data-i18n-aria="fontSizeLarge" title="크게" aria-label="크게"><span class="fs-choice-glyph fs-choice-xlarge" data-i18n="fontSizeGlyph">가</span></button>
           </div>
 
           <!-- Background Mode Selector (Dark / Light / System) -->
@@ -193,13 +194,14 @@
                   </div>
                 </div>
                 <div class="gear-inline-row">
-                  <span class="gear-inline-label" data-i18n="gearStripSizeLabel">크기</span>
+                  <span class="gear-inline-label" data-i18n="gearStripSizeLabel">작업줄만</span>
                   <div class="gear-size-row cols-3" id="strip-size-switcher">
                     <button type="button" class="gear-preset-btn" data-strip-size="compact" data-i18n="gearStripSizeCompact">작게</button>
                     <button type="button" class="gear-preset-btn" data-strip-size="normal" data-i18n="gearStripSizeNormal">보통</button>
                     <button type="button" class="gear-preset-btn" data-strip-size="large" data-i18n="gearStripSizeLarge">크게</button>
                   </div>
                 </div>
+                <div class="gear-strip-size-notice" id="strip-size-notice" hidden></div>
                 <label class="gear-keep-label" style="margin-top:6px;">
                   <input type="checkbox" id="chk-show-cpu-clock">
                   <span data-i18n="gearShowCpuClock">CPU 클럭</span>

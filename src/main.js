@@ -1983,6 +1983,17 @@ function getWatcherExePath() {
   return null;
 }
 
+// Size the watcher shrank the taskbar strip to for lack of room (null = shown at the configured size). Not saved.
+let stripAutoSize = null;
+
+function setStripAutoSize(size) {
+  if (stripAutoSize === size) return;
+  stripAutoSize = size;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('strip-auto-size-changed', stripAutoSize);
+  }
+}
+
 function startFullscreenWatcher() {
   if (app.isQuitting || fullscreenWatcherProcess) return;
   if (watcherRestartTimer) {
@@ -2004,6 +2015,7 @@ function startFullscreenWatcher() {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'ignore']
     });
+    setStripAutoSize(null);
     resetWatcherReadyPromise();
     watcherStartedAt = Date.now();
     if (fullscreenWatcherProcess.stdin) {
@@ -2279,6 +2291,10 @@ function startFullscreenWatcher() {
           logDebug(line.trim());
           const isLight = line.substring('STRIP_THEME:light='.length).trim() === '1';
           updateTrayTheme(isLight);
+        } else if (line.startsWith('STRIP_SIZE:')) {
+          logDebug(line.trim());
+          const sizeMatch = /^STRIP_SIZE:configured=(\w+)\|effective=(\w+)$/.exec(line.trim());
+          if (sizeMatch) setStripAutoSize(sizeMatch[1] === sizeMatch[2] ? null : sizeMatch[2]);
         } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_ORDER:') || line.startsWith('STRIP_GAP:') || line.startsWith('STRIP_TRACE:') || line.startsWith('SLIDE_IN:') || line.startsWith('SLIDE_OUT:') || line.startsWith('APPBAR_') || line.startsWith('ADL_INIT:') || line.startsWith('GPU_TEMP_SRC:')) {
           logDebug(line.trim());
         } else if (line.startsWith('FULLSCREEN_WHY:')) {
@@ -2630,7 +2646,7 @@ function createWindow() {
               try { collectMetrics(); } catch (_) {}
               await new Promise(r => setTimeout(r, 300));
             }
-            if (testFs === 'normal' || testFs === 'large') {
+            if (testFs === 'normal' || testFs === 'large' || testFs === 'xlarge') {
               await mainWindow.webContents.executeJavaScript(`document.querySelector('.font-size-btn[data-size="${testFs}"]')?.click();`);
               await new Promise(r => setTimeout(r, 500));
             }
@@ -3874,7 +3890,7 @@ ipcMain.on('request-browser-tabs', () => {
 });
 
 ipcMain.handle('get-config', () => {
-  return { ...config, isWin10 };
+  return { ...config, isWin10, stripAutoSize };
 });
 
 ipcMain.handle('get-metrics-history', () => {

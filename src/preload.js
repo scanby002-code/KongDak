@@ -31,6 +31,9 @@ contextBridge.exposeInMainWorld('api', {
   setBgMode: (mode) => ipcRenderer.send('set-bg-mode', mode),
   setStripPosition: (pos) => ipcRenderer.send('set-strip-position', pos),
   setStripSize: (size) => ipcRenderer.send('set-strip-size', size),
+  onStripAutoSizeChanged: (callback) => {
+    ipcRenderer.on('strip-auto-size-changed', (event, size) => callback(size));
+  },
   setStripStyle: (style) => ipcRenderer.send('set-strip-style', style),
   setDiskDisplayMode: (mode) => ipcRenderer.send('set-disk-display-mode', mode),
   getMonitors: () => ipcRenderer.invoke('get-monitors'),
