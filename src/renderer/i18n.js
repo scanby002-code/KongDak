@@ -130,9 +130,7 @@ const I18N = {
     chipRamTitle: '메모리 사용량 (클릭: 상세 정보 / 드래그: 순서 변경)',
     chipNetTitle: '실시간 네트워크 속도 (클릭: 상세 정보 / 드래그: 순서 변경)',
     chipWeatherTitle: '실시간 날씨 (클릭: 상세 정보 / 드래그: 순서 변경)',
-    autoStartShort: '시작시 실행',
-    autoStartTitleOn: '윈도우 시작 시 자동 실행 (켜짐 - 클릭하여 끄기)',
-    autoStartTitleOff: '윈도우 시작 시 자동 실행 (꺼짐 - 클릭하여 켜기)',
+    gearAutoStart: '윈도우 시작 시 자동 실행',
     trayAutoStart: '윈도우 시작 시 자동 실행',
     gearTitle: '표시창 및 작업표시줄 위치 설정',
     gearPosLabel: '콩닥 위치',
@@ -333,9 +331,7 @@ const I18N = {
     chipRamTitle: 'RAM Usage (Click: Details / Drag: Reorder)',
     chipNetTitle: 'Network Speed (Click: Details / Drag: Reorder)',
     chipWeatherTitle: 'Local Weather (Click: Details / Drag: Reorder)',
-    autoStartShort: 'Auto-Start',
-    autoStartTitleOn: 'Start with Windows (Enabled - Click to Disable)',
-    autoStartTitleOff: 'Start with Windows (Disabled - Click to Enable)',
+    gearAutoStart: 'Start with Windows',
     trayAutoStart: 'Start with Windows',
     gearTitle: 'Strip & Taskbar Position Settings',
     gearPosLabel: 'KongDak Position',
@@ -471,12 +467,6 @@ function applyLanguage(lang) {
 
   const btnClose = document.getElementById('btn-close');
   if (btnClose) btnClose.setAttribute('title', t('closeTitle'));
-
-  const btnAutoStart = document.getElementById('btn-autostart');
-  if (btnAutoStart) {
-    const isAct = btnAutoStart.classList.contains('active');
-    btnAutoStart.setAttribute('title', t(isAct ? 'autoStartTitleOn' : 'autoStartTitleOff'));
-  }
 
   const chipCpu = document.getElementById('chip-cpu');
   if (chipCpu) chipCpu.setAttribute('title', t('chipCpuTitle'));

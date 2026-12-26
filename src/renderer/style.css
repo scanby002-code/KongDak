@@ -19,7 +19,6 @@
   --pill-optical-bias: 0.17px;
   --pill-text-offset: 0px;
   --range-text-offset: 0px;
-  --autostart-optical-bias: -0.33px;
   
   /* Cyber Neon Theme (Default) */
   --bg-glass: rgba(15, 18, 30, 0.75);
@@ -58,7 +57,6 @@
   --fs-pill: 11.5px;
   --pill-text-offset: 0.33px;
   --range-text-offset: 0.33px;
-  --autostart-optical-bias: 0.67px;
   --fs-gear: 12px;
 }
 
@@ -69,7 +67,6 @@
   --fs-pill: 13px;
   --pill-text-offset: 0.33px;
   --range-text-offset: 1px;
-  --autostart-optical-bias: 1px;
   --fs-gear: 14px;
 }
 
@@ -81,13 +78,11 @@
 :root[data-fontsize="large"][data-lang="en"] {
   --pill-text-offset: 0.33px;
   --range-text-offset: 0.67px;
-  --autostart-optical-bias: 1px;
 }
 
 :root[data-fontsize="xlarge"][data-lang="en"] {
   --pill-text-offset: 0.33px;
   --range-text-offset: 1px;
-  --autostart-optical-bias: 1px;
 }
 
 /* 100% display scaling snaps 15px text one device pixel lower, so no extra offset there */
@@ -95,7 +90,6 @@
   :root[data-fontsize="xlarge"],
   :root[data-fontsize="xlarge"][data-lang="en"] {
     --range-text-offset: 0px;
-    --autostart-optical-bias: 0px;
   }
 }
 
@@ -304,28 +298,6 @@ body.bg-light .close-btn:hover {
   background: #fee2e2;
   border-color: #fca5a5;
   color: #dc2626;
-}
-
-body.bg-light .autostart-toggle-btn {
-  background: #e2e8f0;
-  border-color: #cbd5e1;
-  color: #64748b;
-}
-
-body.bg-light .autostart-toggle-btn:hover {
-  background: rgba(0, 0, 0, 0.06);
-  color: #0f172a;
-}
-
-body.bg-light .autostart-toggle-btn.active {
-  background: #0284c7;
-  color: #ffffff;
-  border-color: #0284c7;
-  box-shadow: 0 1px 3px rgba(2, 132, 199, 0.25);
-}
-
-body.bg-light .autostart-toggle-btn.active .autostart-icon {
-  filter: none;
 }
 
 body.bg-light .range-pills,
@@ -1054,11 +1026,13 @@ body.mode-taskbar.strip-mode .flyout-drawer {
   flex-shrink: 0;
 }
 
+/* When the row is short of room only the version tag shrinks, so gear and close stay visible */
 .brand {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .gem-pulse {
@@ -1076,6 +1050,7 @@ body.mode-taskbar.strip-mode .flyout-drawer {
 }
 
 .brand-name {
+  flex-shrink: 0;
   font-size: var(--fs-lg);
   font-weight: 630;
   letter-spacing: -0.3px;
@@ -1109,6 +1084,10 @@ body.bg-light .brand-logo-light {
 }
 
 .brand-tag {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 10px;
   font-weight: 630;
   line-height: 1.1;
@@ -1624,52 +1603,6 @@ body.bg-light .gpu-temp-badge.danger {
   background: rgba(239, 68, 68, 0.12);
   border-color: rgba(220, 38, 38, 0.5);
   color: #b91c1c;
-}
-
-/* Auto-Start with Windows Toggle */
-.autostart-toggle-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 6px;
-  white-space: nowrap;
-  flex-shrink: 0;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(0, 0, 0, 0.4);
-  color: var(--text-dim, #94a3b8);
-  font-size: var(--fs-md);
-  font-weight: 630;
-  cursor: pointer;
-  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-  user-select: none;
-}
-
-.autostart-toggle-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-main, #f8fafc);
-  border-color: rgba(255, 255, 255, 0.2);
-}
-
-.autostart-toggle-btn.active {
-  background: var(--btn-active, rgba(0, 242, 254, 0.15));
-  color: var(--accent-primary, #00f2fe);
-  border: 1px solid var(--border-glass-glow, rgba(0, 242, 254, 0.4));
-  box-shadow: 0 0 8px rgba(0, 242, 254, 0.25);
-}
-
-.autostart-toggle-btn.active .autostart-icon {
-  filter: drop-shadow(0 0 3px currentColor);
-}
-
-.autostart-label {
-  display: inline-flex;
-  align-items: center;
-  line-height: 1;
-  text-box-trim: trim-both;
-  text-box-edge: cap alphabetic;
-  transform: translateY(var(--autostart-optical-bias));
 }
 
 /* Language Switcher (KO / EN) */

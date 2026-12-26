@@ -589,8 +589,8 @@ function buildTimeSegments(points, now, windowMs, gapMs) {
 
 function drawTimeSeries(ctx, width, height, { segs, now, windowMs, valueKey, maxVal, strokeColor, fillColor, lineWidth = 2, lineDash = [], drawFill = true }) {
   const plotW = Math.max(10, width - CHART_RIGHT_PAD_PX);
-  const padTop = 4;
-  const padBot = 4;
+  const padTop = 2;
+  const padBot = 2;
   const usableH = Math.max(4, height - padTop - padBot);
   const baseY = height - padBot;
   const tStart = now - windowMs;
@@ -1943,32 +1943,16 @@ bgModeBtns.forEach((btn) => {
 });
 
 // Auto-Start with Windows Toggle
-const btnAutoStart = document.getElementById('btn-autostart');
-let isAutoStartActive = false;
+const chkAutoStart = document.getElementById('chk-autostart');
 
 function updateAutoStartUI(active) {
-  isAutoStartActive = !!active;
-  if (!btnAutoStart) return;
-  if (isAutoStartActive) {
-    btnAutoStart.classList.add('active');
-    const titleKey = 'autoStartTitleOn';
-    btnAutoStart.setAttribute('data-i18n-title', titleKey);
-    btnAutoStart.title = typeof window.t === 'function' ? window.t(titleKey) : '윈도우 시작 시 자동 실행 (켜짐 - 클릭하여 끄기)';
-  } else {
-    btnAutoStart.classList.remove('active');
-    const titleKey = 'autoStartTitleOff';
-    btnAutoStart.setAttribute('data-i18n-title', titleKey);
-    btnAutoStart.title = typeof window.t === 'function' ? window.t(titleKey) : '윈도우 시작 시 자동 실행 (꺼짐 - 클릭하여 켜기)';
-  }
+  if (chkAutoStart) chkAutoStart.checked = !!active;
 }
 
-if (btnAutoStart) {
-  btnAutoStart.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const newState = !isAutoStartActive;
-    updateAutoStartUI(newState);
+if (chkAutoStart) {
+  chkAutoStart.addEventListener('change', () => {
     if (window.api && window.api.setAutoStart) {
-      window.api.setAutoStart(newState);
+      window.api.setAutoStart(chkAutoStart.checked);
     }
   });
 }
