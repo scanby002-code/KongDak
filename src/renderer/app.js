@@ -589,7 +589,7 @@ function buildTimeSegments(points, now, windowMs, gapMs) {
 
 function drawTimeSeries(ctx, width, height, { segs, now, windowMs, valueKey, maxVal, strokeColor, fillColor, lineWidth = 2, lineDash = [], drawFill = true }) {
   const plotW = Math.max(10, width - CHART_RIGHT_PAD_PX);
-  const padTop = 3; // keeps the enlarged heartbeat dot off the value text above
+  const padTop = height >= 24 ? 4 : 3; // keeps the enlarged heartbeat dot off the value text above
   const padBot = 2;
   const usableH = Math.max(4, height - padTop - padBot);
   const baseY = height - padBot;
@@ -2004,6 +2004,8 @@ let lastReportedHeight = 0;
 let lastKnownWorkAreaHeight = 0;
 let lastKnownScaleFactor = 1;
 
+const CHART_TALL_MIN_WORK_AREA = 800; // CSS px
+
 function applyCompactMode(workAreaHeight, scaleFactor, workAreaWidth) {
   if (workAreaHeight !== undefined && workAreaHeight !== null) {
     lastKnownWorkAreaHeight = workAreaHeight;
@@ -2023,6 +2025,11 @@ function applyCompactMode(workAreaHeight, scaleFactor, workAreaWidth) {
     document.body.classList.add('compact-150');
   } else if (dpr >= 1.2 || h <= 850) {
     document.body.classList.add('compact-125');
+  }
+  const chartTall = h >= CHART_TALL_MIN_WORK_AREA;
+  if (document.body.classList.contains('chart-tall') !== chartTall) {
+    document.body.classList.toggle('chart-tall', chartTall);
+    updateCharts();
   }
   measureDiskIoValWidth();
 }
@@ -2193,6 +2200,7 @@ function toggleFlyout(forcedState) {
   } else {
     appContainer.classList.remove('flyout-open');
     hideProcTooltip();
+    hideOpacityTip();
     if (typeof syncAllHeartbeatPlayback === 'function') syncAllHeartbeatPlayback();
   }
 
@@ -2755,6 +2763,7 @@ if (btnGear && gearPopover) {
     const willOpen = !gearPopover.classList.contains('open');
     gearPopover.classList.toggle('open', willOpen);
     btnGear.classList.toggle('active', willOpen);
+    if (!willOpen) hideOpacityTip();
     if (willOpen && window.api && window.api.getTaskbarAlign) {
       try {
         currentTaskbarAlign = await window.api.getTaskbarAlign();
@@ -2767,7 +2776,92 @@ if (btnGear && gearPopover) {
     if (gearPopover.classList.contains('open') && !e.target.closest('#gear-menu-wrapper')) {
       gearPopover.classList.remove('open');
       btnGear.classList.remove('active');
+      hideOpacityTip();
     }
+  });
+}
+
+// Card opacity help: appears after a short hover (or keyboard focus) on the row
+const OPACITY_TIP_DELAY_MS = 500;
+const opacityRow = document.getElementById('gear-opacity-row');
+const opacityTip = document.getElementById('opacity-tip');
+let opacityTipTimer = null;
+let opacityTipHover = false;
+let opacityTipFocus = false;
+let opacityTipDragging = false;
+
+function placeOpacityTip() {
+  const gap = 8;
+  const row = opacityRow.getBoundingClientRect();
+  const w = opacityTip.offsetWidth;
+  const left = Math.min(row.left + (row.width - w) / 2, window.innerWidth - w - gap);
+  opacityTip.style.left = `${Math.max(gap, left)}px`;
+  // Anchored by the edge nearest the row, so the slider is never covered
+  const above = row.top - gap - opacityTip.offsetHeight >= gap;
+  opacityTip.style.top = above ? 'auto' : `${row.bottom + gap}px`;
+  opacityTip.style.bottom = above ? `${window.innerHeight - row.top + gap}px` : 'auto';
+}
+
+function scheduleOpacityTip() {
+  if (opacityTip.classList.contains('open')) return;
+  clearTimeout(opacityTipTimer);
+  opacityTipTimer = setTimeout(() => {
+    opacityTipTimer = null;
+    opacityTip.classList.add('open');
+    placeOpacityTip();
+  }, OPACITY_TIP_DELAY_MS);
+}
+
+function hideOpacityTip() {
+  clearTimeout(opacityTipTimer);
+  opacityTipTimer = null;
+  opacityTipHover = false;
+  opacityTipFocus = false;
+  opacityTipDragging = false;
+  if (opacityTip) opacityTip.classList.remove('open');
+}
+
+function hideOpacityTipIfLeft() {
+  if (!opacityTipHover && !opacityTipFocus && !opacityTipDragging) hideOpacityTip();
+}
+
+if (opacityRow && opacityTip && rngSideOpacity && gearPopover) {
+  opacityRow.addEventListener('mouseenter', () => {
+    opacityTipHover = true;
+    scheduleOpacityTip();
+  });
+  opacityRow.addEventListener('mouseleave', () => {
+    opacityTipHover = false;
+    hideOpacityTipIfLeft();
+  });
+  rngSideOpacity.addEventListener('pointerdown', () => {
+    opacityTipDragging = true;
+    opacityTipFocus = false; // focus left behind by a click must not keep the help open
+  });
+  const endDrag = () => {
+    if (!opacityTipDragging) return;
+    opacityTipDragging = false;
+    opacityTipHover = opacityRow.matches(':hover');
+    hideOpacityTipIfLeft();
+  };
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+  rngSideOpacity.addEventListener('focus', () => {
+    if (opacityTipDragging || !rngSideOpacity.matches(':focus-visible')) return;
+    opacityTipFocus = true;
+    scheduleOpacityTip();
+  });
+  rngSideOpacity.addEventListener('blur', () => {
+    opacityTipFocus = false;
+    hideOpacityTipIfLeft();
+  });
+  gearPopover.addEventListener('scroll', () => {
+    // Tabbing to the slider can itself scroll the menu: a pending help restarts, a visible one closes
+    if (opacityTipTimer) scheduleOpacityTip();
+    else hideOpacityTip();
+  });
+  window.addEventListener('resize', () => {
+    if (opacityTip.classList.contains('open')) placeOpacityTip();
   });
 }
 

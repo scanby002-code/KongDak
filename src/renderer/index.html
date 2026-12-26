@@ -219,9 +219,9 @@
                   <input type="checkbox" id="chk-side-pin">
                   <span data-i18n="gearSidePin">위젯 화면 고정</span>
                 </label>
-                <div class="gear-opacity-row">
+                <div class="gear-opacity-row" id="gear-opacity-row">
                   <span class="gear-opacity-label" data-i18n="gearSideOpacityLabel">카드 불투명도</span>
-                  <input type="range" class="gear-opacity-slider" id="rng-side-opacity" min="55" max="100" step="1" value="95">
+                  <input type="range" class="gear-opacity-slider" id="rng-side-opacity" min="55" max="100" step="1" value="95" aria-describedby="opacity-tip">
                   <span class="gear-opacity-val" id="side-opacity-val">95%</span>
                 </div>
                 <div id="gear-monitor-section" style="display:none; margin-top:8px;">
@@ -509,6 +509,13 @@
 
     <!-- Rich Process Tooltip Popover (Flicker-Free & Protected Process Info) -->
     <div class="proc-tooltip-popover" id="proc-tooltip-popover"></div>
+
+    <!-- Card opacity help: kept outside the gear popover, whose overflow would clip it -->
+    <div class="opacity-tip" id="opacity-tip" role="tooltip">
+      <div class="opacity-tip-title" data-i18n="opacityTipTitle">카드의 비치는 정도</div>
+      <div data-i18n="opacityTipWhere">콩닥을 화면 왼쪽(◧)이나 오른쪽(◨)에 카드로 띄웠을 때 적용됩니다.</div>
+      <div data-i18n="opacityTipHow">왼쪽으로 밀면 뒤가 더 비치고, 오른쪽으로 밀면 진해집니다.</div>
+    </div>
 
   </div>
 
