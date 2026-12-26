@@ -6,6 +6,7 @@ const osBuildNum = (() => { const m = os.release().split('.'); return parseInt(m
 const isWin10 = (process.platform === 'win32' && osBuildNum > 0 && osBuildNum < 22000);
 const net = require('net');
 const https = require('https');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { createMetricsHistory } = require('./metricsHistory');
 const metricsHistory = createMetricsHistory();
@@ -2944,7 +2945,7 @@ function createTray() {
     updateContextMenu();
 
     tray.on('balloon-click', () => {
-      openLatestReleasePage();
+      startUpdate();
     });
 
     tray.on('click', (_ev, bounds) => {
@@ -3663,8 +3664,12 @@ function downloadFileHttps(url, destPath, expectedSize, onProgress, redirectCoun
         reject(err);
       });
       res.on('error', (err) => {
-        try { ws.destroy(); fs.unlinkSync(destPath); } catch (_) {}
-        reject(err);
+        // Windows cannot delete the partial file until its handle is closed
+        ws.once('close', () => {
+          try { fs.unlinkSync(destPath); } catch (_) {}
+          reject(err);
+        });
+        ws.destroy();
       });
     });
     req.on('timeout', () => {
@@ -3674,54 +3679,103 @@ function downloadFileHttps(url, destPath, expectedSize, onProgress, redirectCoun
   });
 }
 
-let isDownloadingUpdate = false;
-ipcMain.handle('download-and-install-update', async () => {
-  if (isDownloadingUpdate) return { ok: false, error: 'Already downloading' };
+function sha256OfFile(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    fs.createReadStream(filePath)
+      .on('error', reject)
+      .on('data', (chunk) => hash.update(chunk))
+      .on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+// 'installed' (NSIS setup), 'portable', or 'page' (unzipped or development run: only the web page can help)
+function getUpdateMode() {
+  if (process.env.PORTABLE_EXECUTABLE_FILE) return 'portable';
+  if (app.isPackaged && fs.existsSync(path.join(path.dirname(process.execPath), 'Uninstall KongDak.exe'))) return 'installed';
+  return 'page';
+}
+
+function sendUpdateState(state) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('update-state', state);
+  }
+}
+
+// Resolves only once Windows has really started the installer
+function launchSilentInstaller(filePath) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(filePath, ['--updated', '/S', '--force-run'], { detached: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+let updateInProgress = false;
+
+// Single entry point for the green badge, the gear menu button and the Windows notification
+async function startUpdate() {
+  if (updateInProgress) return { ok: false, busy: true };
   const info = latestUpdateInfo;
   if (!info || !info.hasUpdate) return { ok: false, error: 'No update available' };
-  const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
-  const asset = isPortable ? info.portableAsset : info.setupAsset;
-  if (!asset || !asset.url || !isAllowedUpdateUrl(asset.url)) {
-    return { ok: false, error: 'No matching release asset' };
+  const mode = getUpdateMode();
+  if (mode === 'page') {
+    openLatestReleasePage(info.url);
+    return { ok: true, mode };
   }
-  const safeName = path.basename(asset.name || (isPortable ? 'KongDak-Portable.exe' : 'KongDak-Setup.exe')).replace(/[^a-zA-Z0-9._-]/g, '_');
-  const destPath = path.join(app.getPath('temp'), safeName);
-  isDownloadingUpdate = true;
+
+  updateInProgress = true;
+  let destPath = '';
+  let installing = false;
   try {
+    const asset = mode === 'portable' ? info.portableAsset : info.setupAsset;
+    if (!asset || !asset.url || !isAllowedUpdateUrl(asset.url)) throw new Error('No matching release asset');
+    if (mode === 'installed' && !asset.sha256) throw new Error('No SHA256 digest for a silent install');
+
+    sendUpdateState({ phase: 'downloading', percent: 0 });
+    const safeName = path.basename(asset.name).replace(/[^a-zA-Z0-9._-]/g, '_');
+    destPath = path.join(app.getPath('temp'), safeName);
     const result = await downloadFileHttps(asset.url, destPath, asset.size || 0, (prog) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('update-download-progress', prog);
-      }
+      sendUpdateState({ phase: 'downloading', percent: prog.percent || 0 });
     });
-    logDebug(`UPDATE_DOWNLOADED:${result.path}|size=${result.size}|portable=${isPortable}`);
-    if (isPortable) {
-      try { shell.showItemInFolder(result.path); } catch (_) {}
-      return { ok: true, portable: true, path: result.path };
+    if (asset.sha256) {
+      const actual = await sha256OfFile(destPath);
+      if (actual !== asset.sha256) throw new Error(`SHA256 mismatch (${actual})`);
     }
-    try {
-      if (fullscreenWatcherProcess && !fullscreenWatcherProcess.killed) {
-        sendWatcherCommand('STRIP_OFF');
-        fullscreenWatcherProcess.kill();
-      }
-    } catch (_) {}
-    setTimeout(() => {
-      try {
-        const child = spawn(result.path, [], { detached: true, stdio: 'ignore' });
-        child.unref();
-      } catch (e) {
-        logDebug(`UPDATE_LAUNCH_ERR:${e && e.message ? e.message : e}`);
-      }
-      app.quit();
-    }, 350);
-    return { ok: true, portable: false, path: result.path };
+    logDebug(`UPDATE_DOWNLOADED:${result.path}|size=${result.size}|mode=${mode}`);
+
+    if (mode === 'portable') {
+      try { shell.showItemInFolder(result.path); } catch (_) {}
+      sendUpdateState({ phase: 'portable-ready' });
+      return { ok: true, mode };
+    }
+
+    sendUpdateState({ phase: 'installing' });
+    await new Promise((resolve) => setTimeout(resolve, 1200)); // time to read "installing"
+    await launchSilentInstaller(result.path);
+    installing = true;
+    logDebug('UPDATE_INSTALLER_STARTED');
+    app.isQuitting = true; // the taskbar helper must not be restarted while quitting
+    app.quit();
+    return { ok: true, mode };
   } catch (err) {
-    logDebug(`UPDATE_DOWNLOAD_ERR:${err && err.message ? err.message : err}`);
-    try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) {}
-    return { ok: false, error: err && err.message ? err.message : String(err) };
+    const message = err && err.message ? err.message : String(err);
+    logDebug(`UPDATE_ERR:${message}`);
+    if (destPath) {
+      try { fs.unlinkSync(destPath); } catch (_) {}
+    }
+    sendUpdateState({ phase: 'failed' });
+    openLatestReleasePage(info.url);
+    return { ok: false, error: message };
   } finally {
-    isDownloadingUpdate = false;
+    if (!installing) updateInProgress = false;
   }
-});
+}
+
+ipcMain.handle('download-and-install-update', () => startUpdate());
 
 ipcMain.on('set-theme', (event, theme) => {
   if (['cyber-neon', 'sapphire', 'emerald', 'stealth-dark'].includes(theme)) {
@@ -4164,8 +4218,11 @@ let cachedNonPagedPoolMB = null;
 const GITHUB_REPO = 'scanby002-code/KongDak';
 const GITHUB_RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases`;
 let latestUpdateInfo = { hasUpdate: false, currentVersion: app.getVersion(), latestTag: '', url: GITHUB_RELEASES_PAGE };
-let lastUpdateCheckAt = 0;
-let updateBalloonShown = false;
+const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const UPDATE_CHECK_TICK_MS = 60 * 60 * 1000;
+let lastUpdateSuccessAt = 0;
+const notifiedUpdateTags = new Set();
+let updateNotification = null; // kept referenced so that its click handler is not garbage collected
 
 function compareSemver(a, b) {
   const pa = String(a || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -4179,11 +4236,35 @@ function compareSemver(a, b) {
   return 0;
 }
 
+function isNewerVersion(tag, currentVersion) {
+  const diff = compareSemver(tag, currentVersion);
+  if (diff !== 0) return diff > 0;
+  // Same numbers: a final release is newer than its own beta
+  return String(currentVersion).includes('-') && !String(tag).includes('-');
+}
+
+function getUpdateNotificationText(tag) {
+  const isEn = config.lang === 'en';
+  const title = isEn ? `KongDak ${tag} Available` : `콩닥 (KongDak) ${tag} 출시`;
+  const bodies = {
+    installed: isEn
+      ? 'Click to update now. KongDak will close briefly and reopen.'
+      : '클릭하면 바로 업데이트합니다. 콩닥이 잠시 꺼졌다가 다시 켜집니다.',
+    portable: isEn
+      ? 'Click to download the new file.'
+      : '클릭하면 새 파일을 내려받습니다.',
+    page: isEn
+      ? 'Click to open GitHub Releases and download.'
+      : '클릭하면 GitHub 릴리즈 다운로드 페이지가 열립니다.'
+  };
+  return { title, body: bodies[getUpdateMode()] };
+}
+
 async function checkForUpdates({ manual = false } = {}) {
   const currentVersion = process.env.PULSEDOCK_TEST_CURRENT_VERSION || app.getVersion();
   const testTag = process.env.PULSEDOCK_TEST_LATEST_TAG;
   if (testTag && typeof testTag === 'string') {
-    const hasUpdate = compareSemver(testTag, currentVersion) > 0;
+    const hasUpdate = isNewerVersion(testTag, currentVersion);
     const tagUrl = `${GITHUB_RELEASES_PAGE}/tag/${encodeURIComponent(testTag)}`;
     latestUpdateInfo = { ok: true, error: false, hasUpdate, currentVersion, latestTag: testTag, url: tagUrl };
     if (hasUpdate) {
@@ -4196,10 +4277,11 @@ async function checkForUpdates({ manual = false } = {}) {
   }
 
   const now = Date.now();
-  if (!manual && lastUpdateCheckAt > 0 && (now - lastUpdateCheckAt) < 24 * 60 * 60 * 1000) {
+  const sinceSuccess = now - lastUpdateSuccessAt;
+  // One minute of slack so that timer jitter does not push the 24th hourly tick to the 25th
+  if (!manual && lastUpdateSuccessAt > 0 && sinceSuccess >= 0 && sinceSuccess < UPDATE_CHECK_INTERVAL_MS - 60000) {
     return latestUpdateInfo;
   }
-  lastUpdateCheckAt = now;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => {
@@ -4227,12 +4309,15 @@ async function checkForUpdates({ manual = false } = {}) {
     const assets = Array.isArray(data && data.assets) ? data.assets : [];
     const pickAsset = (re) => {
       const a = assets.find((item) => item && typeof item.name === 'string' && re.test(item.name) && typeof item.browser_download_url === 'string');
-      return a ? { name: a.name, url: a.browser_download_url, size: Number(a.size) || 0 } : null;
+      if (!a) return null;
+      const digest = /^sha256:([0-9a-f]{64})$/i.exec(typeof a.digest === 'string' ? a.digest.trim() : '');
+      return { name: a.name, url: a.browser_download_url, size: Number(a.size) || 0, sha256: digest ? digest[1].toLowerCase() : '' };
     };
     const setupAsset = pickAsset(/^KongDak-Setup-.*\.exe$/i);
     const portableAsset = pickAsset(/^KongDak-Portable-.*\.exe$/i);
     const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
-    const hasUpdate = tag ? compareSemver(tag, currentVersion) > 0 : false;
+    const hasUpdate = tag ? isNewerVersion(tag, currentVersion) : false;
+    if (tag) lastUpdateSuccessAt = now;
     latestUpdateInfo = {
       ok: true,
       error: false,
@@ -4249,19 +4334,15 @@ async function checkForUpdates({ manual = false } = {}) {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('update-available', latestUpdateInfo);
       }
-      if (!manual && !updateBalloonShown) {
-        updateBalloonShown = true;
-        const isEn = config.lang === 'en';
-        const nTitle = isEn ? `KongDak ${tag} Available` : `콩닥 (KongDak) ${tag} 출시`;
-        const nBody = isEn
-          ? 'Click to open GitHub Releases and download.'
-          : '클릭하면 GitHub 릴리즈 다운로드 페이지가 열립니다.';
+      if (!manual && !notifiedUpdateTags.has(tag)) {
+        notifiedUpdateTags.add(tag);
+        const { title: nTitle, body: nBody } = getUpdateNotificationText(tag);
         let shown = false;
         try {
           if (Notification && Notification.isSupported && Notification.isSupported()) {
-            const notif = new Notification({ title: nTitle, body: nBody });
-            notif.on('click', () => openLatestReleasePage(htmlUrl));
-            notif.show();
+            updateNotification = new Notification({ title: nTitle, body: nBody });
+            updateNotification.on('click', () => { startUpdate(); });
+            updateNotification.show();
             shown = true;
           }
         } catch (_) {}
@@ -4425,13 +4506,14 @@ async function collectMetrics() {
 app.whenReady().then(() => {
   createWindow();
 
-  // Check GitHub releases silently 10s after startup (once per 24h)
+  // Check GitHub releases silently 10s after startup, then hourly; checkForUpdates skips
+  // the request until 24h have passed since the last successful check
   setTimeout(() => {
     checkForUpdates({ manual: false });
+    setInterval(() => {
+      checkForUpdates({ manual: false });
+    }, UPDATE_CHECK_TICK_MS);
   }, 10000);
-  setInterval(() => {
-    checkForUpdates({ manual: false });
-  }, 24 * 60 * 60 * 1000);
 
   // [TEST-ONLY HOOK] PULSEDOCK_STRIP_TEST=1: 시뮬레이션 전용(평소 동작 무영향)
   if (process.env.PULSEDOCK_STRIP_TEST === '1' && process.env.PULSEDOCK_STRIP_TEST_MODE === 'click3') {

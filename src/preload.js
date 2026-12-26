@@ -63,8 +63,8 @@ contextBridge.exposeInMainWorld('api', {
   getUpdateInfo: () => ipcRenderer.invoke('get-update-info'),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   downloadAndInstallUpdate: () => ipcRenderer.invoke('download-and-install-update'),
-  onUpdateDownloadProgress: (callback) => {
-    ipcRenderer.on('update-download-progress', (event, prog) => callback(prog));
+  onUpdateState: (callback) => {
+    ipcRenderer.on('update-state', (event, state) => callback(state));
   },
   openReleasePage: () => ipcRenderer.send('open-release-page'),
   onUpdateAvailable: (callback) => {

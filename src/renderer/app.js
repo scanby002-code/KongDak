@@ -1971,6 +1971,7 @@ langBtns.forEach((btn) => {
     const lang = btn.dataset.lang;
     if (typeof applyLanguage === 'function') {
       applyLanguage(lang);
+      renderUpdateUI();
       if (typeof renderProcessListTable === 'function' && displayedProcesses.length > 0) renderProcessListTable();
       if (typeof redrawWeatherDisplay === 'function') redrawWeatherDisplay();
       if (latestDiskData) renderDiskCardText(latestDiskData, false);
@@ -1983,6 +1984,7 @@ if (window.api && window.api.onSetLangFromMain) {
   window.api.onSetLangFromMain((lang) => {
     if (typeof applyLanguage === 'function') {
       applyLanguage(lang);
+      renderUpdateUI();
       if (typeof renderProcessListTable === 'function' && displayedProcesses.length > 0) renderProcessListTable();
       if (typeof redrawWeatherDisplay === 'function') redrawWeatherDisplay();
       if (latestDiskData) renderDiskCardText(latestDiskData, false);
@@ -2299,6 +2301,7 @@ if (window.api) {
       }
       if (cfg.lang && cfg.lang !== 'auto' && !initialSavedLang) {
         if (typeof applyLanguage === 'function') applyLanguage(cfg.lang);
+        renderUpdateUI();
       }
       updateBodyClasses();
       if (cfg.alwaysOnTop !== undefined) {
@@ -3483,25 +3486,58 @@ const brandTagEl = document.querySelector('.brand-tag');
 const btnCheckUpdate = document.getElementById('btn-check-update');
 const btnDownloadUpdate = document.getElementById('btn-download-update');
 const updateStatusText = document.getElementById('update-status-text');
-let latestUpdateState = null;
+let latestUpdateInfo = null;
+let updatePhase = 'idle'; // 'idle' | 'downloading' | 'installing' | 'portable-ready' | 'failed'
+let updatePercent = 0;
 
-function applyUpdateInfoUI(info) {
+function isUpdateBusy() {
+  return updatePhase === 'downloading' || updatePhase === 'installing';
+}
+
+function renderUpdateBadge() {
+  const idleText = `↑ ${latestUpdateInfo.latestTag}`;
+  btnUpdate.classList.toggle('busy', isUpdateBusy());
+  if (!isUpdateBusy()) {
+    btnUpdate.textContent = idleText;
+    return;
+  }
+  const installingText = window.t('updateBadgeInstalling');
+  const shown = updatePhase === 'installing' ? installingText : `${updatePercent}%`;
+  btnUpdate.replaceChildren(...[shown, idleText, '100%', installingText].map((text, i) => {
+    const span = document.createElement('span');
+    span.textContent = text;
+    if (i > 0) span.setAttribute('aria-hidden', 'true');
+    return span;
+  }));
+}
+
+function renderUpdateStatusText() {
+  if (!updateStatusText) return;
+  const texts = {
+    idle: () => window.t('gearUpdateFound', { tag: latestUpdateInfo.latestTag }),
+    downloading: () => window.t('gearUpdateDownloading', { pct: updatePercent }),
+    installing: () => window.t('gearUpdateInstalling'),
+    'portable-ready': () => window.t('gearUpdatePortableReady'),
+    failed: () => window.t('gearUpdateDownloadFail')
+  };
+  updateStatusText.textContent = texts[updatePhase]();
+}
+
+function renderUpdateUI() {
+  const info = latestUpdateInfo;
   if (!info || !btnUpdate) return;
-  latestUpdateState = info;
   if (brandTagEl && info.currentVersion) {
     brandTagEl.textContent = `v${info.currentVersion}`;
   }
   if (info.hasUpdate && info.latestTag) {
-    btnUpdate.textContent = `↑ ${info.latestTag}`;
-    btnUpdate.style.display = 'inline-flex';
+    renderUpdateBadge();
+    btnUpdate.style.display = '';
     if (brandTagEl) brandTagEl.style.display = 'none';
-    if (updateStatusText && typeof window.t === 'function') {
-      updateStatusText.textContent = window.t('gearUpdateFound', { tag: info.latestTag });
-    }
+    renderUpdateStatusText();
     if (btnDownloadUpdate) {
       const hasAsset = info.isPortable ? Boolean(info.portableAsset) : Boolean(info.setupAsset);
       btnDownloadUpdate.style.display = hasAsset ? 'block' : 'none';
-      btnDownloadUpdate.disabled = false;
+      btnDownloadUpdate.disabled = isUpdateBusy();
     }
   } else {
     btnUpdate.style.display = 'none';
@@ -3510,42 +3546,30 @@ function applyUpdateInfoUI(info) {
   }
 }
 
-if (window.api && window.api.onUpdateDownloadProgress) {
-  window.api.onUpdateDownloadProgress((prog) => {
-    if (updateStatusText && prog && typeof window.t === 'function') {
-      updateStatusText.textContent = window.t('gearUpdateDownloading', { pct: prog.percent || 0 });
-    }
+function applyUpdateInfoUI(info) {
+  // A check that finishes during a download must not replace the progress display
+  if (!info || isUpdateBusy()) return;
+  if (!latestUpdateInfo || info.latestTag !== latestUpdateInfo.latestTag) updatePhase = 'idle';
+  latestUpdateInfo = info;
+  renderUpdateUI();
+}
+
+function requestUpdate(e) {
+  e.stopPropagation();
+  if (isUpdateBusy() || !window.api || !window.api.downloadAndInstallUpdate) return;
+  window.api.downloadAndInstallUpdate().catch(() => {});
+}
+
+if (window.api && window.api.onUpdateState) {
+  window.api.onUpdateState((state) => {
+    if (!state || !latestUpdateInfo) return;
+    updatePhase = state.phase;
+    updatePercent = state.percent || 0;
+    renderUpdateUI();
   });
 }
 
-if (btnDownloadUpdate) {
-  btnDownloadUpdate.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    if (!window.api || !window.api.downloadAndInstallUpdate) return;
-    btnDownloadUpdate.disabled = true;
-    if (updateStatusText && typeof window.t === 'function') {
-      updateStatusText.textContent = window.t('gearUpdateDownloading', { pct: 0 });
-    }
-    try {
-      const res = await window.api.downloadAndInstallUpdate();
-      if (res && res.ok) {
-        if (res.portable && updateStatusText && typeof window.t === 'function') {
-          updateStatusText.textContent = window.t('gearUpdatePortableReady');
-        }
-      } else {
-        if (updateStatusText && typeof window.t === 'function') {
-          updateStatusText.textContent = window.t('gearUpdateDownloadFail');
-        }
-      }
-    } catch (_) {
-      if (updateStatusText && typeof window.t === 'function') {
-        updateStatusText.textContent = window.t('gearUpdateDownloadFail');
-      }
-    } finally {
-      btnDownloadUpdate.disabled = false;
-    }
-  });
-}
+if (btnDownloadUpdate) btnDownloadUpdate.addEventListener('click', requestUpdate);
 
 if (brandTagEl && window.api && window.api.getAppVersion) {
   window.api.getAppVersion().then((ver) => {
@@ -3566,12 +3590,7 @@ if (brandTagEl) {
 }
 
 if (btnUpdate) {
-  btnUpdate.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (window.api && window.api.openReleasePage) {
-      window.api.openReleasePage();
-    }
-  });
+  btnUpdate.addEventListener('click', requestUpdate);
 }
 
 if (updateStatusText) {
@@ -3587,6 +3606,7 @@ if (updateStatusText) {
 if (btnCheckUpdate) {
   btnCheckUpdate.addEventListener('click', async (e) => {
     e.stopPropagation();
+    if (isUpdateBusy()) return;
     if (updateStatusText && typeof window.t === 'function') {
       updateStatusText.textContent = window.t('gearUpdateChecking');
     }
@@ -3594,6 +3614,8 @@ if (btnCheckUpdate) {
     try {
       if (window.api && window.api.checkForUpdates) {
         const info = await window.api.checkForUpdates();
+        if (isUpdateBusy()) return;
+        updatePhase = 'idle';
         if (!info || info.error) {
           if (updateStatusText && typeof window.t === 'function') {
             updateStatusText.textContent = window.t('gearUpdateFailed');

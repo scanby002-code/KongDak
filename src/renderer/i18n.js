@@ -201,12 +201,14 @@ const I18N = {
     gearUpdateDownload: '자동 다운로드 및 설치',
     gearUpdateDownloading: '다운로드 중... {pct}%',
     gearUpdatePortableReady: '포터블 파일 다운로드 완료 (폴더 열림)',
-    gearUpdateDownloadFail: '자동 다운로드 실패 (웹에서 직접 받기)',
+    gearUpdateInstalling: '설치하고 있습니다. 콩닥이 잠시 꺼졌다가 다시 켜집니다.',
+    gearUpdateDownloadFail: '자동 업데이트에 실패해 다운로드 페이지를 열었습니다.',
+    updateBadgeInstalling: '설치 중',
     gearUpdateChecking: '업데이트 확인 중...',
     gearUpdateLatest: '현재 최신 버전(v{ver})을 사용 중입니다.',
-    gearUpdateFound: '새 버전 {tag} 출시! (다운로드 페이지 열기)',
+    gearUpdateFound: '새 버전 {tag}이(가) 나왔습니다. (바뀐 내용 보기)',
     gearUpdateFailed: '업데이트 확인에 실패했습니다. 네트워크를 확인해 주세요.',
-    updateBadgeTitle: 'GitHub Releases에서 새 버전 내려받기'
+    updateBadgeTitle: '눌러서 새 버전으로 업데이트'
   },
   en: {
     brandDock: 'PRO',
@@ -407,12 +409,14 @@ const I18N = {
     gearUpdateDownload: 'Download & Install',
     gearUpdateDownloading: 'Downloading... {pct}%',
     gearUpdatePortableReady: 'Portable downloaded (folder opened)',
-    gearUpdateDownloadFail: 'Auto download failed (Open web)',
+    gearUpdateInstalling: 'Installing. KongDak will close briefly and reopen.',
+    gearUpdateDownloadFail: 'Automatic update failed, so the download page was opened.',
+    updateBadgeInstalling: 'Installing',
     gearUpdateChecking: 'Checking for updates...',
     gearUpdateLatest: 'You are using the latest version (v{ver}).',
-    gearUpdateFound: 'New {tag} available! (Open download page)',
+    gearUpdateFound: 'New version {tag} is available. (See what changed)',
     gearUpdateFailed: 'Update check failed. Please check your network.',
-    updateBadgeTitle: 'Download new version from GitHub Releases'
+    updateBadgeTitle: 'Click to update'
   }
 };
 

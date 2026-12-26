@@ -1471,6 +1471,21 @@ body.bg-light .gear-divider {
   transition: background-color 0.15s ease, transform 0.12s ease;
 }
 
+/* While busy, hidden copies of every text keep the badge at one width */
+.update-badge-btn.busy {
+  display: inline-grid;
+  cursor: default;
+}
+
+.update-badge-btn.busy > span {
+  grid-area: 1 / 1;
+  text-align: center;
+}
+
+.update-badge-btn.busy > span + span {
+  visibility: hidden;
+}
+
 .update-badge-btn:hover {
   background: rgba(16, 185, 129, 0.36);
   transform: translateY(-0.5px);
