@@ -343,7 +343,7 @@ try {
       config.showRamUsed = Boolean(config.showCpuClock || config.showTemperature);
     }
     delete config.hideLocationName;
-    if (!['normal', 'compact'].includes(config.stripSize)) {
+    if (!['normal', 'compact', 'large'].includes(config.stripSize)) {
       config.stripSize = 'normal';
     }
     if (!['default', 'text-only'].includes(config.stripStyle)) {
@@ -3005,7 +3005,7 @@ function sendStripMetrics() {
     ? parseInt(process.env.PULSEDOCK_TEST_GPU_TEMP, 10)
     : ((cachedGpu && typeof cachedGpu.temp === 'number') ? Math.round(cachedGpu.temp) : -1);
   const stripGpuTemp = (config.showTemperature === true && !isNaN(gpuTempEffective) && gpuTempEffective >= 0) ? gpuTempEffective : -1;
-  const stripSize = config.stripSize === 'compact' ? 'compact' : 'normal';
+  const stripSize = ['compact', 'large'].includes(config.stripSize) ? config.stripSize : 'normal';
   const stripStyle = config.stripStyle === 'text-only' ? 'text-only' : 'default';
   const diskDisplayMode = config.diskDisplayMode === 'percent' ? 'percent' : 'gb';
   const effectiveSideBg = (config.bgMode === 'light')
@@ -3198,7 +3198,7 @@ ipcMain.on('set-side-opacity', (event, opacity) => {
 });
 
 ipcMain.on('set-strip-size', (event, size) => {
-  if (size === 'normal' || size === 'compact') {
+  if (size === 'normal' || size === 'compact' || size === 'large') {
     config.stripSize = size;
     saveConfig();
     if (config.taskbarStrip) {

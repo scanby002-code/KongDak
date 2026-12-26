@@ -1320,6 +1320,10 @@ body.bg-light .gear-preset-btn.active {
   gap: 4px;
 }
 
+.gear-size-row.cols-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
 .gear-size-row .gear-preset-btn {
   text-align: center;
 }

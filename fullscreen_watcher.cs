@@ -3271,7 +3271,9 @@ class FullscreenWatcher
     static string stripSizeMode = "normal";
     static string stripStyleMode = "default";
     static volatile int stripTargetMonitorIndex = 0;
-    static volatile bool stripAutoCompactActive = false;
+    // Size the taskbar strip fell back to when the configured size does not fit (null = configured size is used)
+    static volatile string stripAutoSize = null;
+    static readonly Dictionary<string, int> stripWorstWidthMemo = new Dictionary<string, int>(StringComparer.Ordinal);
     static volatile int cachedUiaRightObstacleX = int.MaxValue;
     static IntPtr lastUiaTrayHwnd = IntPtr.Zero;
     static IntPtr uiaTargetTrayHwnd = IntPtr.Zero;
@@ -3284,7 +3286,7 @@ class FullscreenWatcher
     static volatile bool uiaStopRequested = false;
     static int stripHungConsecutiveCount = 0;
     static long stripWatchdogGraceUntilTicks = 0;
-    static bool stripCacheCompact = false;
+    static string stripCacheSize = "";
     static int stripCompactTier = 0;
     static int stripFixedW = 260;
     static int stripLastMeasuredW = 0;
@@ -3954,27 +3956,73 @@ class FullscreenWatcher
         return stripLightTheme;
     }
 
+    static string NormalizeStripSize(string v)
+    {
+        return (v == "compact" || v == "large") ? v : "normal";
+    }
+
+    static string GetEffectiveStripSize()
+    {
+        string configured = NormalizeStripSize(stripSizeMode);
+        if (stripIsDesktopCardMode) return configured;
+        // The narrow left/right taskbar has a fixed width, so large text would only be clipped there
+        if (stripIsNarrowTrayMode) return configured == "large" ? "normal" : configured;
+        return stripAutoSize ?? configured;
+    }
+
     static double GetStripVisualScale(double baseScale)
     {
-        bool useCompact = stripAutoCompactActive || string.Equals(stripSizeMode, "compact", StringComparison.Ordinal);
-        return useCompact ? (baseScale * 0.85) : baseScale;
+        string size = GetEffectiveStripSize();
+        if (size == "compact") return baseScale * 0.85;
+        if (size == "large") return baseScale * 1.16;
+        return baseScale;
+    }
+
+    // Worst-case tier 0 width of the strip at the given size (fullContent = with RAM usage, disk rate and
+    // disk free space). Memoized so an auto-shrunk strip
+    // does not rebuild its fonts and bitmaps on every metrics tick.
+    static int GetWorstCaseWidthForSize(string size, double scale, List<string> orderList, string orderKey, bool fullContent)
+    {
+        StripDiskSnapshot ds = stripDiskSnap;
+        string key = string.Format(CultureInfo.InvariantCulture, "{0}|{1:0.000}|{2}|{3}|{4}{5}{6}{7}{8}{9}|{10}|{11}|{12}|{13}|{14}|{15}|{16}",
+            size, scale, orderKey, stripStyleMode,
+            stripModCpu ? 1 : 0, stripModGpu ? 1 : 0, stripModRam ? 1 : 0, stripModNet ? 1 : 0, stripModWeather ? 1 : 0, stripModDisk ? 1 : 0,
+            stripCpuMhzVal > 0 ? 1 : 0, stripGpuTempVal >= 100 ? 2 : (stripGpuTempVal >= 0 ? 1 : 0),
+            stripDiskDisplayMode, ds.Mount, ds.Ok ? 1 : 0, ds.TotGB,
+            fullContent ? FormatRamGbCompact(stripRamTotMB > 0 ? stripRamTotMB : stripRamUsedMB) + "+" + (stripRamUsedMB > 0 ? 1 : 0) : "base");
+        bool textOnly = string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal);
+        bool withRam = fullContent && stripModRam && stripRamUsedMB > 0;
+        bool withDiskIo = fullContent && stripModDisk && !textOnly;
+        bool withDiskFree = fullContent && stripModDisk && textOnly;
+        int width;
+        if (stripWorstWidthMemo.TryGetValue(key, out width)) return width;
+
+        string prevAuto = stripAutoSize;
+        stripAutoSize = size;
+        List<StripSlotLayout> probeSlots;
+        width = BuildWorstCaseTemplate(0, scale, orderList, false, withRam, withDiskIo, withDiskFree, out probeSlots);
+        stripAutoSize = prevAuto;
+
+        if (stripWorstWidthMemo.Count >= 64) stripWorstWidthMemo.Clear();
+        stripWorstWidthMemo[key] = width;
+        return width;
     }
 
     static void EnsureStripThemeResources(double scale)
     {
         double vScale = GetStripVisualScale(scale);
-        bool isCompact = stripAutoCompactActive || string.Equals(stripSizeMode, "compact", StringComparison.Ordinal);
+        string effSize = GetEffectiveStripSize();
         string themeNow = stripThemeName ?? "cyber-neon";
         bool effectiveLight = GetEffectiveStripLightTheme();
         if (stripThemeResourcesValid && Math.Abs(stripCacheScale - vScale) < 0.01 &&
-            stripCacheCompact == isCompact &&
+            string.Equals(stripCacheSize, effSize, StringComparison.Ordinal) &&
             stripCacheLight == effectiveLight && string.Equals(stripCacheTheme, themeNow, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
         DisposeStripThemeResources();
         stripCacheScale = vScale;
-        stripCacheCompact = isCompact;
+        stripCacheSize = effSize;
         stripCacheLight = effectiveLight;
         stripCacheTheme = themeNow;
         stripForceFullRedraw = true;
@@ -3985,14 +4033,32 @@ class FullscreenWatcher
         stripInnerGap = Math.Max(2, (int)Math.Round(4.0 * vScale));
         stripOuterPad = Math.Max(3, (int)Math.Round(4.0 * vScale));
 
-        stripFontLabel = new System.Drawing.Font("Segoe UI", (float)(8.2 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        double labelPx = 8.2 * vScale;
+        double netPx = 9.5 * vScale;
+        double auxPx = 9.6 * vScale;
+        if (effSize == "large")
+        {
+            // Secondary text (clock, temperature, usage, network rate) grows more than the main numbers
+            labelPx = 10.4 * scale;
+            netPx = 12.5 * scale;
+            auxPx = 13.0 * scale;
+        }
+        else if (effSize == "normal" && !stripIsNarrowTrayMode && !stripIsDesktopCardMode)
+        {
+            // At 100% display scaling the secondary text would fall below 10px and become hard to read
+            labelPx = Math.Max(labelPx, 10.0);
+            netPx = Math.Max(netPx, 11.0);
+            auxPx = Math.Max(auxPx, 11.0);
+        }
+
+        stripFontLabel = new System.Drawing.Font("Segoe UI", (float)labelPx, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFontVal = new System.Drawing.Font("Segoe UI", (float)(11.0 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
-        stripFontNet = new System.Drawing.Font("Segoe UI", (float)(9.5 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+        stripFontNet = new System.Drawing.Font("Segoe UI", (float)netPx, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFontBadge = new System.Drawing.Font("Segoe UI", (float)(8.0 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFontBigLabel = new System.Drawing.Font("Segoe UI", (float)(13.4 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         stripFontBigVal = new System.Drawing.Font("Segoe UI", (float)(13.4 * vScale), System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
         System.Drawing.FontStyle auxFontStyle = (scale < 1.25) ? System.Drawing.FontStyle.Bold : System.Drawing.FontStyle.Regular;
-        stripFontBigAux = new System.Drawing.Font("Segoe UI", (float)(9.6 * vScale), auxFontStyle, System.Drawing.GraphicsUnit.Pixel);
+        stripFontBigAux = new System.Drawing.Font("Segoe UI", (float)auxPx, auxFontStyle, System.Drawing.GraphicsUnit.Pixel);
         stripFmt = new System.Drawing.StringFormat(System.Drawing.StringFormat.GenericTypographic);
         stripFmt.FormatFlags |= System.Drawing.StringFormatFlags.NoWrap | System.Drawing.StringFormatFlags.MeasureTrailingSpaces;
         stripFmt.Trimming = System.Drawing.StringTrimming.None;
@@ -4531,7 +4597,7 @@ class FullscreenWatcher
             tier,
             scale,
             stripStyleMode ?? "default",
-            stripSizeMode ?? "normal",
+            GetEffectiveStripSize(),
             stripDiskDisplayMode ?? "gb",
             gpuTempTier,
             cpuClkOn,
@@ -4971,7 +5037,8 @@ class FullscreenWatcher
         EnsureStripThemeResources(dpiScale);
         double vScale = GetStripVisualScale(dpiScale);
 
-        double baseCardDip = string.Equals(stripSizeMode, "compact", StringComparison.Ordinal) ? 140.0 : 148.0;
+        string cardSize = GetEffectiveStripSize();
+        double baseCardDip = (cardSize == "compact") ? 140.0 : ((cardSize == "large") ? 186.0 : 148.0);
         w = Math.Min(Math.Max(100, waW - 120), (int)Math.Round(baseCardDip * dpiScale));
 
         string orderKey;
@@ -5673,26 +5740,24 @@ class FullscreenWatcher
         string orderKey;
         List<string> orderList = GetStripOrderSnapshot(out orderKey);
 
-        bool needAutoCompact = false;
-        if (!string.Equals(stripSizeMode, "compact", StringComparison.Ordinal))
+        // Not enough room: step down large -> normal -> tight -> compact before dropping modules
+        string configuredSize = NormalizeStripSize(stripSizeMode);
+        string fitSize = configuredSize;
+        if (fitSize == "large" && GetWorstCaseWidthForSize("large", scale, orderList, orderKey, false) > maxW) fitSize = "normal";
+        if (fitSize == "normal")
         {
-            if (stripAutoCompactActive)
-            {
-                stripAutoCompactActive = false;
-                EnsureStripThemeResources(scale);
-            }
-            List<StripSlotLayout> probeSlots;
-            int normalWcW = BuildWorstCaseTemplate(0, scale, orderList, false, false, false, false, out probeSlots);
-            if (normalWcW > maxW)
-            {
-                needAutoCompact = true;
-            }
+            // "tight" = normal without the minimum text size (v1.2.3 metrics), so the larger text
+            // never costs anyone a value or pushes them to compact
+            if (GetWorstCaseWidthForSize("normal", scale, orderList, orderKey, true) > maxW) fitSize = "tight";
+            if (fitSize == "tight" && GetWorstCaseWidthForSize("tight", scale, orderList, orderKey, false) > maxW) fitSize = "compact";
         }
-        if (stripAutoCompactActive != needAutoCompact)
+        string nextAutoSize = (fitSize == configuredSize) ? null : fitSize;
+        if (!string.Equals(stripAutoSize, nextAutoSize, StringComparison.Ordinal))
         {
-            stripAutoCompactActive = needAutoCompact;
-            EnsureStripThemeResources(scale);
+            stripAutoSize = nextAutoSize;
+            StripLog("STRIP_SIZE:configured=" + configuredSize + "|effective=" + fitSize);
         }
+        EnsureStripThemeResources(scale);
 
         int chosenTier = 4;
         int chosenUniform = 0;
@@ -5798,7 +5863,7 @@ class FullscreenWatcher
         string ramTotTag = (chosenRamSub == 1) ? ("1:" + FormatRamGbCompact(stripRamTotMB > 0 ? stripRamTotMB : stripRamUsedMB)) : (stripRamUsedMB > 0 ? "cfg" : "0");
 
         string layoutKey = string.Format("{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14}|{15}",
-            trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey, effPos, stripAutoCompactActive ? 1 : 0, stripStyleMode, stripDiskDisplayMode, (stripCpuMhzVal > 0 ? 1 : 0), gpuTempLayoutTier, ramTotTag, chosenUniform, chosenRamSub, diskLayoutCtx);
+            trayW, h, maxW, stripLightTheme ? 1 : 0, chosenTier, orderKey, effPos, fitSize, stripStyleMode, stripDiskDisplayMode, (stripCpuMhzVal > 0 ? 1 : 0), gpuTempLayoutTier, ramTotTag, chosenUniform, chosenRamSub, diskLayoutCtx);
 
         if (chosenUniform != stripPrevLoggedUniform || chosenRamSub != stripPrevLoggedRamSub || chosenDiskIo != stripPrevLoggedDiskIo || chosenDiskFree != stripPrevLoggedDiskFree)
         {
@@ -8891,7 +8956,7 @@ class FullscreenWatcher
                             }
                             else if (k == "size")
                             {
-                                string normSize = (v == "compact") ? "compact" : "normal";
+                                string normSize = NormalizeStripSize(v);
                                 if (!string.Equals(stripSizeMode, normSize, StringComparison.Ordinal))
                                 {
                                     stripSizeMode = normSize;

@@ -2786,7 +2786,7 @@ if (window.api) {
       if (chkShowCpuClock) chkShowCpuClock.checked = showCpuClockEnabled;
       showRamUsedEnabled = !!(cfg && cfg.showRamUsed);
       if (chkShowRamUsed) chkShowRamUsed.checked = showRamUsedEnabled;
-      currentStripSize = (cfg && cfg.stripSize === 'compact') ? 'compact' : 'normal';
+      currentStripSize = (cfg && ['compact', 'large'].includes(cfg.stripSize)) ? cfg.stripSize : 'normal';
       updateStripSizeUI();
       currentStripStyle = (cfg && cfg.stripStyle === 'text-only') ? 'text-only' : 'default';
       updateStripStyleUI();
@@ -2813,7 +2813,7 @@ if (window.api) {
   stripSizeBtns.forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const nextSize = btn.dataset.stripSize === 'compact' ? 'compact' : 'normal';
+      const nextSize = ['compact', 'large'].includes(btn.dataset.stripSize) ? btn.dataset.stripSize : 'normal';
       currentStripSize = nextSize;
       updateStripSizeUI();
       if (window.api && window.api.setStripSize) {
