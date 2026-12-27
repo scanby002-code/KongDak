@@ -14,6 +14,7 @@ const {
   parseRunKeyExePath,
   compareSemver,
   isNewerVersion,
+  getLaunchItemEnabled,
   decideAutoStartAction
 } = require('./autoStartDecision');
 
@@ -544,6 +545,18 @@ function isPathUnderTemp(filePath) {
   return norm.includes('\\appdata\\local\\temp\\');
 }
 
+function getTaskManagerAutoStartEnabled(targetExe) {
+  try {
+    const settings = app.getLoginItemSettings({
+      path: targetExe,
+      args: app.isPackaged ? [] : [path.join(__dirname, '..')]
+    });
+    return getLaunchItemEnabled(settings, 'com.pulsedock.app');
+  } catch (_) {
+    return null;
+  }
+}
+
 function checkAndRepairAutoStartRunValue(rawVal, verMeta = null) {
   const trimmed = String(rawVal || '').trim();
   const targetExe = getAutoStartExecutablePath();
@@ -551,6 +564,7 @@ function checkAndRepairAutoStartRunValue(rawVal, verMeta = null) {
   const exists = Boolean(regExe) && fs.existsSync(regExe);
   const inTemp = isPathUnderTemp(regExe);
   const regIsPortable = exists ? isRegisteredExePortable(regExe) : false;
+  const taskManagerEnabled = getTaskManagerAutoStartEnabled(targetExe);
 
   const decision = decideAutoStartAction({
     rawVal: trimmed,
@@ -563,8 +577,22 @@ function checkAndRepairAutoStartRunValue(rawVal, verMeta = null) {
     currentExe: targetExe,
     currentVer: app.getVersion(),
     currentMode: getUpdateMode(),
-    isUpdatedLaunch: process.argv.includes('--updated')
+    isUpdatedLaunch: process.argv.includes('--updated'),
+    taskManagerEnabled
   });
+
+  if (decision.action === 'disabled-in-task-manager') {
+    autoStartNotice = null;
+    sendAutoStartNotice();
+    logDebug('AUTOSTART_DISABLED_IN_TASK_MANAGER');
+    if (config.autoStart !== false) {
+      config.autoStart = false;
+      saveConfig();
+    }
+    if (tray && typeof updateContextMenu === 'function') updateContextMenu();
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('auto-start-changed', false);
+    return;
+  }
 
   if (decision.action === 'empty') {
     autoStartNotice = null;
@@ -636,11 +664,13 @@ function setAutoStart(enable) {
 
   // 1. Electron built-in LoginItemSettings (single source of truth; no duplicate reg add)
   try {
-    app.setLoginItemSettings({
+    const loginOpts = {
       openAtLogin: config.autoStart,
       path: exeTarget,
       args: app.isPackaged ? [] : [path.join(__dirname, '..')]
-    });
+    };
+    if (config.autoStart) loginOpts.enabled = true;
+    app.setLoginItemSettings(loginOpts);
   } catch (err) {
     console.error('setLoginItemSettings error:', err);
   }
@@ -667,6 +697,20 @@ function syncAutoStartState() {
         path: targetExe,
         args: app.isPackaged ? [] : [path.join(__dirname, '..')]
       });
+      const tmEnabled = getLaunchItemEnabled(settings, 'com.pulsedock.app');
+      if (tmEnabled === false) {
+        if (config.autoStart !== false) {
+          config.autoStart = false;
+          saveConfig();
+        }
+        if (tray && typeof updateContextMenu === 'function') {
+          updateContextMenu();
+        }
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('auto-start-changed', false);
+        }
+        return;
+      }
       // Only confirm true immediately here; false is deferred to RUNKEY_CHECK so a Run entry
       // pointing to another KongDak exe does not flash the toggle off before inspection.
       if (typeof settings.openAtLogin === 'boolean' && settings.openAtLogin) {

@@ -44,6 +44,27 @@ function cleanVersionText(ver) {
 }
 
 /**
+ * Reads Task Manager's StartupApproved enabled flag for the given Run key name
+ * from Electron's app.getLoginItemSettings().launchItems.
+ * Returns true | false, or null when launchItems cannot be read or has no matching entry.
+ */
+function getLaunchItemEnabled(loginItemSettings, itemName = 'com.pulsedock.app') {
+  try {
+    const items = loginItemSettings && Array.isArray(loginItemSettings.launchItems)
+      ? loginItemSettings.launchItems
+      : null;
+    if (!items) return null;
+    const targetName = String(itemName || '').trim().toLowerCase();
+    const matches = items.filter((item) => item && String(item.name || '').trim().toLowerCase() === targetName);
+    if (matches.length === 0) return null;
+    const hit = matches.find((item) => item.scope === 'user') || matches[0];
+    return typeof hit.enabled === 'boolean' ? hit.enabled : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
  * Pure decision function for Windows Run key (com.pulsedock.app) reconciliation.
  * Never reads disk or mutates the registry itself.
  */
@@ -58,11 +79,17 @@ function decideAutoStartAction({
   currentExe = '',
   currentVer = '',
   currentMode = 'page',
-  isUpdatedLaunch = false
+  isUpdatedLaunch = false,
+  taskManagerEnabled = null
 } = {}) {
   const trimmed = String(rawVal || '').trim();
   if (!trimmed) {
     return { action: 'empty' };
+  }
+
+  // Respect Task Manager "Startup apps" disabled state: never takeover, warn, or repair.
+  if (taskManagerEnabled === false) {
+    return { action: 'disabled-in-task-manager' };
   }
 
   const resolvedRegExe = regExe || parseRunKeyExePath(trimmed);
@@ -110,5 +137,6 @@ module.exports = {
   compareSemver,
   isNewerVersion,
   cleanVersionText,
+  getLaunchItemEnabled,
   decideAutoStartAction
 };
