@@ -2067,9 +2067,55 @@ process.on('uncaughtException', (err) => {
   logDebug('uncaughtException: ' + (err ? err.stack || err : ''));
 });
 
+const START_MENU_SHORTCUT_AUMID = 'com.pulsedock.app';
+const START_MENU_SHORTCUT_NAME = 'KongDak.lnk';
+
+// Electron creates %APPDATA%\Microsoft\Windows\Start Menu\Programs\<Product>.lnk pointing at the
+// running executable when showing toast notifications. For portable builds that executable lives
+// under %TEMP% and disappears after exit. Only repair that exact shortcut when it belongs to us
+// and currently targets a temp path; never create it if missing and never touch ProgramData.
+function repairStartMenuShortcut() {
+  if (process.platform !== 'win32') return false;
+  try {
+    const mode = getUpdateMode();
+    if (mode !== 'installed' && mode !== 'portable') return false;
+    const desiredTarget = mode === 'portable'
+      ? (process.env.PORTABLE_EXECUTABLE_FILE || '').trim()
+      : process.execPath;
+    if (!desiredTarget || isPathUnderTemp(desiredTarget) || !fs.existsSync(desiredTarget)) {
+      return false;
+    }
+    const lnkPath = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', START_MENU_SHORTCUT_NAME);
+    if (!fs.existsSync(lnkPath)) return false;
+    const details = shell.readShortcutLink(lnkPath);
+    if (!details) return false;
+    const aumid = String(details.appUserModelId || '').trim().toLowerCase();
+    if (aumid !== START_MENU_SHORTCUT_AUMID.toLowerCase()) return false;
+    if (!details.target || !isPathUnderTemp(details.target)) return false;
+
+    const updateDetails = {
+      ...details,
+      target: desiredTarget,
+      cwd: path.dirname(desiredTarget)
+    };
+    if (updateDetails.icon && typeof updateDetails.iconIndex !== 'number') {
+      updateDetails.iconIndex = 0;
+    }
+    const ok = shell.writeShortcutLink(lnkPath, 'update', updateDetails);
+    if (ok) {
+      logDebug(`SHORTCUT_REPAIRED:mode=${mode}|target=${desiredTarget}`);
+    }
+    return ok;
+  } catch (e) {
+    logDebug(`SHORTCUT_REPAIR_ERR:${e && e.message ? e.message : e}`);
+    return false;
+  }
+}
+
 let watcherQuitSent = false;
 app.on('will-quit', () => {
   app.isQuitting = true;
+  repairStartMenuShortcut();
   if (watcherRestartTimer) {
     clearTimeout(watcherRestartTimer);
     watcherRestartTimer = null;
@@ -2111,6 +2157,7 @@ function ensureMenuHostWin() {
 
 app.on('before-quit', (e) => {
   logDebug('before-quit');
+  repairStartMenuShortcut();
   if (menuHostWin && !menuHostWin.isDestroyed()) {
     try { menuHostWin.destroy(); } catch (_) {}
     menuHostWin = null;
@@ -4555,6 +4602,7 @@ async function checkForUpdates({ manual = false } = {}) {
             updateNotification.on('click', () => { startUpdate(); });
             updateNotification.show();
             shown = true;
+            setTimeout(() => { repairStartMenuShortcut(); }, 3000);
           }
         } catch (_) {}
         if (!shown && tray && !tray.isDestroyed()) {
@@ -4717,6 +4765,7 @@ async function collectMetrics() {
 app.whenReady().then(() => {
   portableUpdatedNotice = (getUpdateMode() === 'portable' && process.argv.includes('--updated'));
   createWindow();
+  repairStartMenuShortcut();
 
   if (portableUpdatedNotice) {
     setTimeout(() => {
@@ -4731,6 +4780,7 @@ app.whenReady().then(() => {
           });
           portableUpdatedNotification.on('click', () => { openFlyoutWithGear({ runCheck: false }); });
           portableUpdatedNotification.show();
+          setTimeout(() => { repairStartMenuShortcut(); }, 3000);
         }
       } catch (_) {}
     }, 4000);
