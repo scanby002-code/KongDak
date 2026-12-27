@@ -17,6 +17,11 @@ const {
   getLaunchItemEnabled,
   decideAutoStartAction
 } = require('./autoStartDecision');
+const {
+  canWriteDirByProbe,
+  formatUpdateMenuLabel,
+  executeUpdateFlow
+} = require('./updateFlow');
 
 // App identity & clean custom data directory
 if (process.platform === 'win32') {
@@ -138,7 +143,58 @@ function sendWatcherCommand(cmd) {
   if (fullscreenWatcherProcess && fullscreenWatcherProcess.stdin && !fullscreenWatcherProcess.stdin.destroyed) {
     try {
       fullscreenWatcherProcess.stdin.write(`${cmd}\r\n`);
+      return true;
     } catch (e) {}
+  }
+  return false;
+}
+
+let pendingElevatedSetupResolver = null;
+function resolvePendingElevatedSetup(res) {
+  if (!pendingElevatedSetupResolver) return;
+  const fn = pendingElevatedSetupResolver;
+  pendingElevatedSetupResolver = null;
+  try { fn(res); } catch (_) {}
+}
+
+function runElevatedSetupViaHelper(hwndStr, filePath) {
+  return new Promise((resolve) => {
+    if (!fullscreenWatcherProcess || !fullscreenWatcherProcess.stdin || fullscreenWatcherProcess.stdin.destroyed) {
+      resolve({ status: 'helper-exited', code: -1 });
+      return;
+    }
+    if (pendingElevatedSetupResolver) {
+      resolve({ status: 'error', code: 170 });
+      return;
+    }
+    pendingElevatedSetupResolver = resolve;
+    const sent = sendWatcherCommand(`RUN_UPDATE_SETUP:${hwndStr || '0'}|${filePath}`);
+    if (!sent) {
+      resolvePendingElevatedSetup({ status: 'helper-exited', code: -1 });
+    }
+  });
+}
+
+let portableUpdatedNotice = false;
+let portableUpdatedNotification = null;
+
+function openFlyoutWithGear({ runCheck = false } = {}) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const wasClosed = !isFlyoutOpen || !mainWindow.isVisible();
+  if (wasClosed) {
+    setFlyoutState(true, 'tray');
+  } else {
+    mainWindow.focus();
+  }
+  const sendOpen = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('open-gear-panel', { runCheck: !!runCheck });
+    }
+  };
+  if (wasClosed) {
+    setTimeout(sendOpen, 60);
+  } else {
+    sendOpen();
   }
 }
 
@@ -488,7 +544,10 @@ function formatStripRate(bytesPerSec) {
   return `${val} ${units[i]}`;
 }
 
+let suppressConfigSavesOnExit = false;
+
 function saveConfig() {
+  if (suppressConfigSavesOnExit) return;
   try {
     const { taskbarStrip, ...persisted } = config;
     fs.writeFileSync(configPath, JSON.stringify(persisted, null, 2), 'utf8');
@@ -2434,6 +2493,13 @@ function startFullscreenWatcher() {
           }
           const resolvers = pendingWinGeoResolvers.splice(0);
           resolvers.forEach((fn) => { try { fn(geoRes); } catch (_) {} });
+        } else if (line.startsWith('UPDATE_SETUP_RESULT:')) {
+          const raw = line.substring('UPDATE_SETUP_RESULT:'.length).trim();
+          const sep = raw.indexOf('|');
+          const status = sep >= 0 ? raw.substring(0, sep).trim() : raw;
+          const code = sep >= 0 ? raw.substring(sep + 1).trim() : '';
+          logDebug(`UPDATE_SETUP_RESULT:${status}|${code}`);
+          resolvePendingElevatedSetup({ status, code });
         } else if (line.startsWith('RUNKEY_VER:')) {
           const rvBody = line.substring('RUNKEY_VER:'.length);
           const parts = rvBody.split('|');
@@ -2652,6 +2718,7 @@ function startFullscreenWatcher() {
 
     fullscreenWatcherProcess.on('exit', () => {
       fullscreenWatcherProcess = null;
+      resolvePendingElevatedSetup({ status: 'helper-exited', code: -1 });
       if (app.isQuitting) return;
       if (Date.now() - watcherStartedAt > 60000) {
         watcherRestartDelay = 2000;
@@ -2929,6 +2996,19 @@ function createTray() {
           click: () => {
             const pt = (screen.getCursorScreenPoint && screen.getCursorScreenPoint()) || null;
             setFlyoutState(!isFlyoutOpen, 'tray', pt ? { x: pt.x, y: pt.y, width: 1, height: 1 } : null);
+          }
+        },
+        {
+          label: (latestUpdateInfo && latestUpdateInfo.hasUpdate && latestUpdateInfo.latestTag)
+            ? formatUpdateMenuLabel(latestUpdateInfo.latestTag, isEn)
+            : (isEn ? 'Check for Updates' : '업데이트 확인'),
+          enabled: !updateInProgress,
+          click: () => {
+            if (latestUpdateInfo && latestUpdateInfo.hasUpdate) {
+              startUpdate();
+            } else {
+              openFlyoutWithGear({ runCheck: true });
+            }
           }
         },
         {
@@ -3829,68 +3909,85 @@ function launchSilentInstaller(filePath) {
   });
 }
 
+function launchPortableExecutable(filePath) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(filePath, ['--updated'], { detached: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
 let updateInProgress = false;
 
-// Single entry point for the green badge, the gear menu button and the Windows notification
+// Single entry point for the green badge, the gear menu button, context menu and the Windows notification
 async function startUpdate() {
   if (updateInProgress) return { ok: false, busy: true };
   const info = latestUpdateInfo;
   if (!info || !info.hasUpdate) return { ok: false, error: 'No update available' };
-  const mode = getUpdateMode();
-  if (mode === 'page') {
-    openLatestReleasePage(info.url);
-    return { ok: true, mode };
-  }
 
   updateInProgress = true;
-  let destPath = '';
-  let installing = false;
+  if (tray && typeof updateTrayContextMenu === 'function') {
+    try { updateTrayContextMenu(); } catch (_) {}
+  }
+
+  let launched = false;
   try {
-    const asset = mode === 'portable' ? info.portableAsset : info.setupAsset;
-    if (!asset || !asset.url || !isAllowedUpdateUrl(asset.url)) throw new Error('No matching release asset');
-    if (mode === 'installed' && !asset.sha256) throw new Error('No SHA256 digest for a silent install');
-
-    sendUpdateState({ phase: 'downloading', percent: 0 });
-    const safeName = path.basename(asset.name).replace(/[^a-zA-Z0-9._-]/g, '_');
-    destPath = path.join(app.getPath('temp'), safeName);
-    const result = await downloadFileHttps(asset.url, destPath, asset.size || 0, (prog) => {
-      sendUpdateState({ phase: 'downloading', percent: prog.percent || 0 });
+    const res = await executeUpdateFlow({
+      info,
+      mode: getUpdateMode(),
+      tempDir: app.getPath('temp'),
+      execPath: process.execPath,
+      portableFile: (process.env.PORTABLE_EXECUTABLE_FILE || '').trim(),
+      fsOps: fs,
+      isAllowedUpdateUrl,
+      downloadFile: downloadFileHttps,
+      sha256OfFile,
+      canWriteDir: (dir) => canWriteDirByProbe(dir, fs),
+      launchSilentInstaller,
+      runElevatedSetup: runElevatedSetupViaHelper,
+      getMainHwnd: () => getMainWindowHwndStr() || '0',
+      showItemInFolder: (filePath) => shell.showItemInFolder(filePath),
+      beforePortableSpawn: () => {
+        if (saveConfigTimer) {
+          clearTimeout(saveConfigTimer);
+          saveConfigTimer = null;
+          saveConfig();
+        }
+        suppressConfigSavesOnExit = true;
+      },
+      restoreConfigSaves: () => {
+        suppressConfigSavesOnExit = false;
+      },
+      releaseSingleInstanceLock: () => app.releaseSingleInstanceLock(),
+      requestSingleInstanceLock: () => app.requestSingleInstanceLock(),
+      spawnPortable: launchPortableExecutable,
+      quitForUpdate: () => {
+        app.isQuitting = true; // the taskbar helper must not be restarted while quitting
+        app.quit();
+      },
+      sendState: sendUpdateState,
+      openGearUI: (opts) => openFlyoutWithGear(opts),
+      log: logDebug
     });
-    if (asset.sha256) {
-      const actual = await sha256OfFile(destPath);
-      if (actual !== asset.sha256) throw new Error(`SHA256 mismatch (${actual})`);
-    }
-    logDebug(`UPDATE_DOWNLOADED:${result.path}|size=${result.size}|mode=${mode}`);
-
-    if (mode === 'portable') {
-      try { shell.showItemInFolder(result.path); } catch (_) {}
-      sendUpdateState({ phase: 'portable-ready' });
-      return { ok: true, mode };
-    }
-
-    sendUpdateState({ phase: 'installing' });
-    await new Promise((resolve) => setTimeout(resolve, 1200)); // time to read "installing"
-    await launchSilentInstaller(result.path);
-    installing = true;
-    logDebug('UPDATE_INSTALLER_STARTED');
-    app.isQuitting = true; // the taskbar helper must not be restarted while quitting
-    app.quit();
-    return { ok: true, mode };
-  } catch (err) {
-    const message = err && err.message ? err.message : String(err);
-    logDebug(`UPDATE_ERR:${message}`);
-    if (destPath) {
-      try { fs.unlinkSync(destPath); } catch (_) {}
-    }
-    sendUpdateState({ phase: 'failed' });
-    openLatestReleasePage(info.url);
-    return { ok: false, error: message };
+    launched = Boolean(res && res.launched);
+    return res;
   } finally {
-    if (!installing) updateInProgress = false;
+    if (!launched) {
+      updateInProgress = false;
+      if (tray && typeof updateTrayContextMenu === 'function') {
+        try { updateTrayContextMenu(); } catch (_) {}
+      }
+    }
   }
 }
 
 ipcMain.handle('download-and-install-update', () => startUpdate());
+ipcMain.on('dismiss-portable-updated-notice', () => {
+  portableUpdatedNotice = false;
+});
 
 ipcMain.on('set-theme', (event, theme) => {
   if (['cyber-neon', 'sapphire', 'emerald', 'stealth-dark'].includes(theme)) {
@@ -4074,7 +4171,8 @@ ipcMain.handle('get-config', () => {
     stripAutoSize,
     appVersion: app.getVersion(),
     runMode: getUpdateMode(),
-    autoStartNotice
+    autoStartNotice,
+    portableUpdatedNotice
   };
 });
 
@@ -4128,6 +4226,7 @@ ipcMain.handle('move-win10-taskbar-edge', async (event, edge) => {
 
 let saveConfigTimer = null;
 function debouncedSaveConfig() {
+  if (suppressConfigSavesOnExit) return;
   if (saveConfigTimer) clearTimeout(saveConfigTimer);
   saveConfigTimer = setTimeout(() => {
     saveConfig();
@@ -4365,16 +4464,20 @@ function getUpdateNotificationText(tag) {
 
 async function checkForUpdates({ manual = false } = {}) {
   const currentVersion = process.env.PULSEDOCK_TEST_CURRENT_VERSION || app.getVersion();
+  if (manual) portableUpdatedNotice = false;
   const testTag = process.env.PULSEDOCK_TEST_LATEST_TAG;
   if (testTag && typeof testTag === 'string') {
     const hasUpdate = isNewerVersion(testTag, currentVersion);
     const tagUrl = `${GITHUB_RELEASES_PAGE}/tag/${encodeURIComponent(testTag)}`;
-    latestUpdateInfo = { ok: true, error: false, hasUpdate, currentVersion, latestTag: testTag, url: tagUrl };
+    latestUpdateInfo = { ok: true, error: false, hasUpdate, currentVersion, latestTag: testTag, url: tagUrl, updateMode: getUpdateMode() };
     if (hasUpdate) {
+      portableUpdatedNotice = false;
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('update-available', latestUpdateInfo);
       }
-      if (manual) openLatestReleasePage(tagUrl);
+    }
+    if (tray && typeof updateTrayContextMenu === 'function') {
+      try { updateTrayContextMenu(); } catch (_) {}
     }
     return latestUpdateInfo;
   }
@@ -4429,10 +4532,15 @@ async function checkForUpdates({ manual = false } = {}) {
       latestTag: tag,
       url: htmlUrl,
       isPortable,
+      updateMode: getUpdateMode(),
       setupAsset,
       portableAsset
     };
+    if (tray && typeof updateTrayContextMenu === 'function') {
+      try { updateTrayContextMenu(); } catch (_) {}
+    }
     if (hasUpdate) {
+      portableUpdatedNotice = false;
       logDebug(`UPDATE_AVAILABLE:${tag} (current=${currentVersion})`);
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('update-available', latestUpdateInfo);
@@ -4607,7 +4715,26 @@ async function collectMetrics() {
 }
 
 app.whenReady().then(() => {
+  portableUpdatedNotice = (getUpdateMode() === 'portable' && process.argv.includes('--updated'));
   createWindow();
+
+  if (portableUpdatedNotice) {
+    setTimeout(() => {
+      try {
+        if (Notification && Notification.isSupported && Notification.isSupported()) {
+          const isEn = config.lang === 'en';
+          portableUpdatedNotification = new Notification({
+            title: isEn ? 'KongDak Updated' : '콩닥 (KongDak) 업데이트 완료',
+            body: isEn
+              ? 'Updated to the new version. You can delete the old file.'
+              : '새 버전으로 바뀌었습니다. 예전 파일은 지우셔도 됩니다.'
+          });
+          portableUpdatedNotification.on('click', () => { openFlyoutWithGear({ runCheck: false }); });
+          portableUpdatedNotification.show();
+        }
+      } catch (_) {}
+    }, 4000);
+  }
 
   // Check GitHub releases silently 10s after startup, then hourly; checkForUpdates skips
   // the request until 24h have passed since the last successful check

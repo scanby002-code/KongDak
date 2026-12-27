@@ -450,6 +450,37 @@ class FullscreenWatcher
     [DllImport("shell32.dll", SetLastError = true)]
     public static extern IntPtr SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct SHELLEXECUTEINFO
+    {
+        public int cbSize;
+        public uint fMask;
+        public IntPtr hwnd;
+        public string lpVerb;
+        public string lpFile;
+        public string lpParameters;
+        public string lpDirectory;
+        public int nShow;
+        public IntPtr hInstApp;
+        public IntPtr lpIDList;
+        public string lpClass;
+        public IntPtr hkeyClass;
+        public uint dwHotKey;
+        public IntPtr hIconOrMonitor;
+        public IntPtr hProcess;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool ShellExecuteExW(ref SHELLEXECUTEINFO lpExecInfo);
+
+    const uint SEE_MASK_NOCLOSEPROCESS = 0x00000040;
+    const uint SEE_MASK_NOASYNC = 0x00000100;
+    const uint SEE_MASK_FLAG_NO_UI = 0x00000400;
+    const int SW_SHOWNORMAL = 1;
+    const int ERROR_CANCELLED_WIN32 = 1223;
+    const string FIXED_UPDATE_SETUP_ARGS = "--updated /S --force-run";
+    static int updateSetupInFlight = 0;
+
     const uint ABM_NEW = 0x00000000;
     const uint ABM_REMOVE = 0x00000001;
     const uint ABM_QUERYPOS = 0x00000002;
@@ -1044,6 +1075,245 @@ class FullscreenWatcher
     static volatile string pendingDisk = null;
     static uint lastDriveMask = 0;
     static readonly string[] runKeyTargetNames = new string[] { "KongDak", "PulseDock", "wStat", "wStats", "electron.app.PulseDock", "electron.app.KongDak" };
+
+    static bool ValidateElevatedSetupPayload(string payload, string tempDirOverride, out long hwndVal, out string resolvedPath, out string reason)
+    {
+        hwndVal = 0;
+        resolvedPath = "";
+        reason = "invalid";
+
+        if (string.IsNullOrEmpty(payload))
+        {
+            reason = "empty";
+            return false;
+        }
+        foreach (char c in payload)
+        {
+            if (c < 0x20 || c == '"' || c == '<' || c == '>' || c == '*' || c == '?' || c == '/')
+            {
+                reason = "disallowed_char";
+                return false;
+            }
+        }
+        string[] parts = payload.Split('|');
+        if (parts.Length != 2)
+        {
+            reason = "bad_field_count";
+            return false;
+        }
+        string hwndPart = parts[0];
+        if (hwndPart.Length == 0 || hwndPart.Trim() != hwndPart || !long.TryParse(hwndPart, NumberStyles.Integer, CultureInfo.InvariantCulture, out hwndVal) || hwndVal < 0)
+        {
+            reason = "bad_hwnd";
+            return false;
+        }
+        string rawPath = parts[1];
+        if (rawPath.Length == 0 || rawPath.Trim() != rawPath)
+        {
+            reason = "bad_path";
+            return false;
+        }
+        if (rawPath.StartsWith(@"\\", StringComparison.Ordinal) || rawPath.Contains(".."))
+        {
+            reason = "bad_path_prefix_or_traversal";
+            return false;
+        }
+        if (rawPath.Length < 4 || !char.IsLetter(rawPath[0]) || rawPath[1] != ':' || rawPath[2] != '\\')
+        {
+            reason = "not_rooted";
+            return false;
+        }
+        if (rawPath.IndexOf(':', 2) >= 0)
+        {
+            reason = "ads_disallowed";
+            return false;
+        }
+        string fullPath;
+        string tempRoot;
+        try
+        {
+            fullPath = Path.GetFullPath(rawPath);
+            tempRoot = Path.GetFullPath(string.IsNullOrEmpty(tempDirOverride) ? Path.GetTempPath() : tempDirOverride).TrimEnd('\\');
+        }
+        catch
+        {
+            reason = "path_parse_error";
+            return false;
+        }
+        if (!string.Equals(rawPath, fullPath, StringComparison.OrdinalIgnoreCase))
+        {
+            reason = "non_canonical_path";
+            return false;
+        }
+        string parentDir = (Path.GetDirectoryName(fullPath) ?? "").TrimEnd('\\');
+        if (!string.Equals(parentDir, tempRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            reason = "not_in_temp";
+            return false;
+        }
+        string fileName = Path.GetFileName(fullPath);
+        const string prefix = "KongDak-Setup-";
+        const string suffix = ".exe";
+        if (fileName.Length <= prefix.Length + suffix.Length ||
+            !fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+            !fileName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+        {
+            reason = "disallowed_name";
+            return false;
+        }
+        string mid = fileName.Substring(prefix.Length, fileName.Length - prefix.Length - suffix.Length);
+        foreach (char c in mid)
+        {
+            bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+            if (!ok)
+            {
+                reason = "disallowed_name_char";
+                return false;
+            }
+        }
+        resolvedPath = fullPath;
+        reason = "ok";
+        return true;
+    }
+
+    static void RunElevatedUpdateSetup(string payload)
+    {
+        long hwndVal;
+        string fullPath;
+        string reason;
+        if (!ValidateElevatedSetupPayload(payload, null, out hwndVal, out fullPath, out reason))
+        {
+            WriteStdoutLine("UPDATE_SETUP_RESULT:rejected|" + reason);
+            return;
+        }
+        try
+        {
+            if (!File.Exists(fullPath))
+            {
+                WriteStdoutLine("UPDATE_SETUP_RESULT:error|2");
+                return;
+            }
+            FileAttributes attrs = File.GetAttributes(fullPath);
+            if ((attrs & FileAttributes.Directory) != 0 || (attrs & FileAttributes.ReparsePoint) != 0)
+            {
+                WriteStdoutLine("UPDATE_SETUP_RESULT:rejected|reparse_or_dir");
+                return;
+            }
+        }
+        catch
+        {
+            WriteStdoutLine("UPDATE_SETUP_RESULT:error|5");
+            return;
+        }
+        if (Interlocked.CompareExchange(ref updateSetupInFlight, 1, 0) != 0)
+        {
+            WriteStdoutLine("UPDATE_SETUP_RESULT:error|170");
+            return;
+        }
+        Thread staThread = new Thread(delegate ()
+        {
+            try
+            {
+                IntPtr owner = IntPtr.Zero;
+                if (hwndVal > 0)
+                {
+                    IntPtr candidate = new IntPtr(hwndVal);
+                    try { if (IsWindow(candidate)) owner = candidate; } catch { }
+                }
+                SHELLEXECUTEINFO sei = new SHELLEXECUTEINFO();
+                sei.cbSize = Marshal.SizeOf(typeof(SHELLEXECUTEINFO));
+                sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+                sei.hwnd = owner;
+                sei.lpVerb = "runas";
+                sei.lpFile = fullPath;
+                sei.lpParameters = FIXED_UPDATE_SETUP_ARGS;
+                sei.lpDirectory = Path.GetDirectoryName(fullPath);
+                sei.nShow = SW_SHOWNORMAL;
+
+                bool ok = ShellExecuteExW(ref sei);
+                if (ok)
+                {
+                    if (sei.hProcess != IntPtr.Zero)
+                    {
+                        try { CloseHandle(sei.hProcess); } catch { }
+                    }
+                    WriteStdoutLine("UPDATE_SETUP_RESULT:ok|0");
+                }
+                else
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err == ERROR_CANCELLED_WIN32)
+                    {
+                        WriteStdoutLine("UPDATE_SETUP_RESULT:cancelled|1223");
+                    }
+                    else
+                    {
+                        WriteStdoutLine("UPDATE_SETUP_RESULT:error|" + err.ToString(CultureInfo.InvariantCulture));
+                    }
+                }
+            }
+            catch
+            {
+                WriteStdoutLine("UPDATE_SETUP_RESULT:error|-1");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref updateSetupInFlight, 0);
+            }
+        });
+        staThread.IsBackground = true;
+        staThread.SetApartmentState(ApartmentState.STA);
+        staThread.Start();
+    }
+
+    static int RunUpdateValidateSelfTest()
+    {
+        string tmp = Path.GetTempPath().TrimEnd('\\');
+        string[] tests = new string[]
+        {
+            // label | payload | expectedOk
+            "valid|" + "12345|" + tmp + "\\KongDak-Setup-1.2.6.exe|1",
+            "valid_hwnd0|" + "0|" + tmp + "\\KongDak-Setup-1.2.6-beta.1.exe|1",
+            "reject_empty||0",
+            "reject_extra_arg|" + "123|" + tmp + "\\KongDak-Setup-1.2.6.exe|--evil|0",
+            "reject_space_arg|" + "123|" + tmp + "\\KongDak-Setup-1.2.6.exe /C calc|0",
+            "reject_quote|" + "123|\"" + tmp + "\\KongDak-Setup-1.2.6.exe\"|0",
+            "reject_relative|" + "123|KongDak-Setup-1.2.6.exe|0",
+            "reject_traversal|" + "123|" + tmp + "\\..\\KongDak-Setup-1.2.6.exe|0",
+            "reject_subdir|" + "123|" + tmp + "\\sub\\KongDak-Setup-1.2.6.exe|0",
+            "reject_other_dir|" + "123|C:\\Windows\\System32\\KongDak-Setup-1.2.6.exe|0",
+            "reject_unc|" + "123|\\\\server\\share\\KongDak-Setup-1.2.6.exe|0",
+            "reject_wrong_name|" + "123|" + tmp + "\\cmd.exe|0",
+            "reject_portable_name|" + "123|" + tmp + "\\KongDak-Portable-1.2.6.exe|0",
+            "reject_non_exe|" + "123|" + tmp + "\\KongDak-Setup-1.2.6.bat|0",
+            "reject_ads|" + "123|" + tmp + "\\KongDak-Setup-1.2.6.exe:stream|0",
+            "reject_slash|" + "123|" + tmp.Replace('\\', '/') + "/KongDak-Setup-1.2.6.exe|0",
+            "reject_bad_hwnd|" + "abc|" + tmp + "\\KongDak-Setup-1.2.6.exe|0",
+            "reject_neg_hwnd|" + "-1|" + tmp + "\\KongDak-Setup-1.2.6.exe|0"
+        };
+        int passed = 0;
+        foreach (string t in tests)
+        {
+            int p1 = t.IndexOf('|');
+            int lastP = t.LastIndexOf('|');
+            string label = t.Substring(0, p1);
+            string payload = t.Substring(p1 + 1, lastP - p1 - 1);
+            bool expOk = t.Substring(lastP + 1) == "1";
+            long hw;
+            string rp;
+            string reason;
+            bool actualOk = ValidateElevatedSetupPayload(payload, tmp, out hw, out rp, out reason);
+            if (actualOk != expOk)
+            {
+                Console.WriteLine("FAIL " + label + " actual=" + actualOk + " reason=" + reason);
+                return 1;
+            }
+            Console.WriteLine("PASS " + label + " (" + reason + ")");
+            passed++;
+        }
+        Console.WriteLine("UPDATE_VALIDATE_TESTS: PASS (" + passed + "/" + tests.Length + ")");
+        return 0;
+    }
 
     static string ParseRunKeyExecutablePath(string rawVal)
     {
@@ -8630,6 +8900,10 @@ class FullscreenWatcher
         {
             return RunAdlSelfTest();
         }
+        if (args.Length > 0 && args[0] == "--test-update-validate")
+        {
+            return RunUpdateValidateSelfTest();
+        }
         try
         {
             utf8Stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
@@ -8807,6 +9081,11 @@ class FullscreenWatcher
                         ReadRunKeyExeVersionInfo(regVal, out regVer, out regProd);
                         WriteStdoutLine("RUNKEY_VER:" + valName + "|" + regVer + "|" + regProd);
                         WriteStdoutLine("RUNKEY_VAL:" + valName + "|" + regVal);
+                    }
+                    else if (line.StartsWith("RUN_UPDATE_SETUP:"))
+                    {
+                        string updatePayload = line.Substring("RUN_UPDATE_SETUP:".Length);
+                        RunElevatedUpdateSetup(updatePayload);
                     }
                     else if (line == "TABS_SCAN")
                     {
