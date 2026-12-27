@@ -623,7 +623,7 @@ function checkAndRepairAutoStartRunValue(rawVal, verMeta = null) {
   const exists = Boolean(regExe) && fs.existsSync(regExe);
   const inTemp = isPathUnderTemp(regExe);
   const regIsPortable = exists ? isRegisteredExePortable(regExe) : false;
-  const taskManagerEnabled = getTaskManagerAutoStartEnabled(targetExe);
+  const taskManagerEnabled = getTaskManagerAutoStartEnabled(regExe || targetExe);
 
   const decision = decideAutoStartAction({
     rawVal: trimmed,
