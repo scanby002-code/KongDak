@@ -99,6 +99,9 @@ contextBridge.exposeInMainWorld('api', {
   onAutoStartChanged: (callback) => {
     ipcRenderer.on('auto-start-changed', (event, state) => callback(state));
   },
+  onAutoStartNoticeChanged: (callback) => {
+    ipcRenderer.on('auto-start-notice-changed', (event, notice) => callback(notice));
+  },
   onSetLangFromMain: (callback) => {
     ipcRenderer.on('set-lang-from-main', (event, lang) => callback(lang));
   },

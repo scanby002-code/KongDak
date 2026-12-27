@@ -10,6 +10,12 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { createMetricsHistory } = require('./metricsHistory');
 const metricsHistory = createMetricsHistory();
+const {
+  parseRunKeyExePath,
+  compareSemver,
+  isNewerVersion,
+  decideAutoStartAction
+} = require('./autoStartDecision');
 
 // App identity & clean custom data directory
 if (process.platform === 'win32') {
@@ -59,7 +65,7 @@ app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 
 // Single Instance Lock: Prevents duplicate process conflicts
 const gotTheLock = app.requestSingleInstanceLock();
-logDebug(`started, lock=${gotTheLock}, pid=${process.pid}`);
+logDebug(`started, lock=${gotTheLock}, pid=${process.pid}, v=${app.getVersion()}, mode=${getUpdateMode()}, exe=${getAutoStartExecutablePath()}`);
 
 if (!gotTheLock) {
   app.quit();
@@ -509,18 +515,22 @@ function getAutoStartExecutablePath() {
   return process.execPath;
 }
 
-function parseRunKeyExePath(rawVal) {
-  const s = String(rawVal || '').trim();
-  if (!s) return '';
-  if (s.startsWith('"')) {
-    const endQuote = s.indexOf('"', 1);
-    return endQuote > 1 ? s.slice(1, endQuote).trim() : s.slice(1).trim();
+let pendingRunKeyVer = null;
+let autoStartNotice = null; // { kind: 'took-over' | 'other', version: string } | null
+
+function sendAutoStartNotice() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('auto-start-notice-changed', autoStartNotice);
   }
-  const exeIdx = s.toLowerCase().indexOf('.exe');
-  if (exeIdx !== -1) {
-    return s.slice(0, exeIdx + 4).trim();
-  }
-  return s.split(/\s+/)[0].trim();
+}
+
+function isRegisteredExePortable(regExe) {
+  if (!regExe) return false;
+  const dir = path.dirname(regExe);
+  if (fs.existsSync(path.join(dir, 'Uninstall KongDak.exe'))) return false;
+  if (/portable/i.test(path.basename(regExe))) return true;
+  if (!fs.existsSync(path.join(dir, 'resources', 'app.asar'))) return true;
+  return false;
 }
 
 function isPathUnderTemp(filePath) {
@@ -534,17 +544,39 @@ function isPathUnderTemp(filePath) {
   return norm.includes('\\appdata\\local\\temp\\');
 }
 
-function checkAndRepairAutoStartRunValue(rawVal) {
+function checkAndRepairAutoStartRunValue(rawVal, verMeta = null) {
   const trimmed = String(rawVal || '').trim();
   const targetExe = getAutoStartExecutablePath();
-  if (!trimmed) {
+  const regExe = parseRunKeyExePath(trimmed);
+  const exists = Boolean(regExe) && fs.existsSync(regExe);
+  const inTemp = isPathUnderTemp(regExe);
+  const regIsPortable = exists ? isRegisteredExePortable(regExe) : false;
+
+  const decision = decideAutoStartAction({
+    rawVal: trimmed,
+    regExe,
+    regExists: exists,
+    regInTemp: inTemp,
+    regVer: verMeta && verMeta.version ? verMeta.version : '',
+    regProd: verMeta && verMeta.product ? verMeta.product : '',
+    regIsPortable,
+    currentExe: targetExe,
+    currentVer: app.getVersion(),
+    currentMode: getUpdateMode(),
+    isUpdatedLaunch: process.argv.includes('--updated')
+  });
+
+  if (decision.action === 'empty') {
+    autoStartNotice = null;
+    sendAutoStartNotice();
     try {
       const settings = app.getLoginItemSettings({
         path: targetExe,
         args: app.isPackaged ? [] : [path.join(__dirname, '..')]
       });
-      if (typeof settings.openAtLogin === 'boolean' && config.autoStart !== settings.openAtLogin) {
-        config.autoStart = settings.openAtLogin;
+      const enabled = typeof settings.openAtLogin === 'boolean' ? settings.openAtLogin : false;
+      if (config.autoStart !== enabled) {
+        config.autoStart = enabled;
         saveConfig();
         if (tray && typeof updateContextMenu === 'function') updateContextMenu();
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('auto-start-changed', config.autoStart);
@@ -553,24 +585,51 @@ function checkAndRepairAutoStartRunValue(rawVal) {
     return;
   }
 
-  const regExe = parseRunKeyExePath(trimmed);
-  const exists = Boolean(regExe) && fs.existsSync(regExe);
-  const inTemp = isPathUnderTemp(regExe);
-
-  if (!exists || inTemp) {
-    const reason = !exists ? 'missing' : 'temp';
-    logDebug(`AUTOSTART_REPAIRED:reason=${reason}|to=${targetExe}`);
+  if (decision.action === 'repair') {
+    logDebug(`AUTOSTART_REPAIRED:reason=${decision.reason}|to=${targetExe}`);
     setAutoStart(true);
-  } else if (!config.autoStart) {
-    config.autoStart = true;
-    saveConfig();
-    if (tray && typeof updateContextMenu === 'function') updateContextMenu();
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('auto-start-changed', true);
+    return;
+  }
+
+  if (decision.action === 'takeover') {
+    logDebug(`AUTOSTART_TAKEOVER:from=${decision.fromVer}|to=${decision.toVer}`);
+    setAutoStart(true);
+    autoStartNotice = { kind: 'took-over', version: '' };
+    sendAutoStartNotice();
+    return;
+  }
+
+  if (decision.action === 'warn') {
+    autoStartNotice = { kind: 'other', version: decision.otherVer || '' };
+    sendAutoStartNotice();
+    if (!config.autoStart) {
+      config.autoStart = true;
+      saveConfig();
+      if (tray && typeof updateContextMenu === 'function') updateContextMenu();
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('auto-start-changed', true);
+    }
+    return;
+  }
+
+  if (decision.action === 'same') {
+    if (autoStartNotice && autoStartNotice.kind === 'other') {
+      autoStartNotice = null;
+      sendAutoStartNotice();
+    }
+    if (!config.autoStart) {
+      config.autoStart = true;
+      saveConfig();
+      if (tray && typeof updateContextMenu === 'function') updateContextMenu();
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('auto-start-changed', true);
+    }
+    return;
   }
 }
 
 function setAutoStart(enable) {
   config.autoStart = !!enable;
+  autoStartNotice = null;
+  sendAutoStartNotice();
   saveConfig();
 
   const exeTarget = getAutoStartExecutablePath();
@@ -608,19 +667,19 @@ function syncAutoStartState() {
         path: targetExe,
         args: app.isPackaged ? [] : [path.join(__dirname, '..')]
       });
-      if (typeof settings.openAtLogin === 'boolean') {
-        if (settings.openAtLogin) {
+      // Only confirm true immediately here; false is deferred to RUNKEY_CHECK so a Run entry
+      // pointing to another KongDak exe does not flash the toggle off before inspection.
+      if (typeof settings.openAtLogin === 'boolean' && settings.openAtLogin) {
+        if (!config.autoStart) {
           config.autoStart = true;
-        } else if (!app.isPackaged || !process.env.PORTABLE_EXECUTABLE_FILE) {
-          config.autoStart = false;
+          saveConfig();
         }
-      }
-      saveConfig();
-      if (tray && typeof updateContextMenu === 'function') {
-        updateContextMenu();
-      }
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('auto-start-changed', config.autoStart);
+        if (tray && typeof updateContextMenu === 'function') {
+          updateContextMenu();
+        }
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('auto-start-changed', true);
+        }
       }
     } catch (e) {}
   }
@@ -2331,6 +2390,16 @@ function startFullscreenWatcher() {
           }
           const resolvers = pendingWinGeoResolvers.splice(0);
           resolvers.forEach((fn) => { try { fn(geoRes); } catch (_) {} });
+        } else if (line.startsWith('RUNKEY_VER:')) {
+          const rvBody = line.substring('RUNKEY_VER:'.length);
+          const parts = rvBody.split('|');
+          const rvName = (parts[0] || '').trim().toLowerCase();
+          if (rvName === 'com.pulsedock.app') {
+            pendingRunKeyVer = {
+              version: (parts[1] || '').trim(),
+              product: (parts[2] || '').trim()
+            };
+          }
         } else if (line.startsWith('RUNKEY_VAL:')) {
           const rkBody = line.substring('RUNKEY_VAL:'.length);
           const sepIdx = rkBody.indexOf('|');
@@ -2338,7 +2407,9 @@ function startFullscreenWatcher() {
             const rkName = rkBody.substring(0, sepIdx).trim();
             const rkVal = rkBody.substring(sepIdx + 1).trim();
             if (rkName.toLowerCase() === 'com.pulsedock.app') {
-              checkAndRepairAutoStartRunValue(rkVal);
+              const verMeta = pendingRunKeyVer;
+              pendingRunKeyVer = null;
+              checkAndRepairAutoStartRunValue(rkVal, verMeta);
             }
           }
         } else if (line.startsWith('NPP_MB:')) {
@@ -3953,7 +4024,14 @@ ipcMain.on('request-browser-tabs', () => {
 });
 
 ipcMain.handle('get-config', () => {
-  return { ...config, isWin10, stripAutoSize };
+  return {
+    ...config,
+    isWin10,
+    stripAutoSize,
+    appVersion: app.getVersion(),
+    runMode: getUpdateMode(),
+    autoStartNotice
+  };
 });
 
 ipcMain.handle('get-metrics-history', () => {
@@ -4223,25 +4301,6 @@ const UPDATE_CHECK_TICK_MS = 60 * 60 * 1000;
 let lastUpdateSuccessAt = 0;
 const notifiedUpdateTags = new Set();
 let updateNotification = null; // kept referenced so that its click handler is not garbage collected
-
-function compareSemver(a, b) {
-  const pa = String(a || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
-  const pb = String(b || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
-  for (let i = 0; i < 3; i++) {
-    const va = pa[i] || 0;
-    const vb = pb[i] || 0;
-    if (va > vb) return 1;
-    if (va < vb) return -1;
-  }
-  return 0;
-}
-
-function isNewerVersion(tag, currentVersion) {
-  const diff = compareSemver(tag, currentVersion);
-  if (diff !== 0) return diff > 0;
-  // Same numbers: a final release is newer than its own beta
-  return String(currentVersion).includes('-') && !String(tag).includes('-');
-}
 
 function getUpdateNotificationText(tag) {
   const isEn = config.lang === 'en';

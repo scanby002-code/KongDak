@@ -1944,9 +1944,68 @@ bgModeBtns.forEach((btn) => {
 
 // Auto-Start with Windows Toggle
 const chkAutoStart = document.getElementById('chk-autostart');
+const autoStartNoticeEl = document.getElementById('autostart-notice');
+const gearAppMetaEl = document.getElementById('gear-app-meta');
+let currentAutoStartNotice = null;
+let currentAppVersion = '';
+let currentRunMode = '';
 
 function updateAutoStartUI(active) {
   if (chkAutoStart) chkAutoStart.checked = !!active;
+}
+
+function renderAutoStartNotice() {
+  if (!autoStartNoticeEl) return;
+  const notice = currentAutoStartNotice;
+  if (!notice || !notice.kind) {
+    autoStartNoticeEl.hidden = true;
+    autoStartNoticeEl.classList.remove('is-info');
+    autoStartNoticeEl.replaceChildren();
+    return;
+  }
+  autoStartNoticeEl.hidden = false;
+  if (notice.kind === 'took-over') {
+    autoStartNoticeEl.classList.add('is-info');
+    autoStartNoticeEl.textContent = typeof window.t === 'function'
+      ? window.t('gearAutoStartTookOver')
+      : '자동 실행을 이 버전으로 바꿨습니다.';
+    return;
+  }
+  autoStartNoticeEl.classList.remove('is-info');
+  const cleanVer = String(notice.version || '').trim().replace(/^v/i, '');
+  const msgSpan = document.createElement('span');
+  msgSpan.textContent = typeof window.t === 'function'
+    ? (cleanVer ? window.t('gearAutoStartOtherVer', { ver: cleanVer }) : window.t('gearAutoStartOther'))
+    : (cleanVer ? `다른 콩닥(v${cleanVer})이 자동 실행됩니다.` : '다른 콩닥이 자동 실행됩니다.');
+  const switchBtn = document.createElement('button');
+  switchBtn.type = 'button';
+  switchBtn.className = 'gear-autostart-switch-btn';
+  switchBtn.textContent = typeof window.t === 'function'
+    ? window.t('gearAutoStartSwitchBtn')
+    : '이 버전으로 바꾸기';
+  switchBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    currentAutoStartNotice = null;
+    renderAutoStartNotice();
+    updateAutoStartUI(true);
+    if (window.api && window.api.setAutoStart) {
+      window.api.setAutoStart(true);
+    }
+  });
+  autoStartNoticeEl.replaceChildren(msgSpan, switchBtn);
+}
+
+function renderGearAppMeta() {
+  if (!gearAppMetaEl || !currentAppVersion) return;
+  const modeKey = currentRunMode === 'installed'
+    ? 'runModeInstalled'
+    : (currentRunMode === 'portable' ? 'runModePortable' : 'runModePage');
+  const modeFallback = currentRunMode === 'installed'
+    ? '설치 버전'
+    : (currentRunMode === 'portable' ? '포터블' : '압축 버전');
+  const modeLabel = typeof window.t === 'function' ? window.t(modeKey) : modeFallback;
+  const cleanVer = String(currentAppVersion).trim().replace(/^v/i, '');
+  gearAppMetaEl.textContent = `v${cleanVer} · ${modeLabel}`;
 }
 
 if (chkAutoStart) {
@@ -1963,6 +2022,13 @@ if (window.api && window.api.onAutoStartChanged) {
   });
 }
 
+if (window.api && window.api.onAutoStartNoticeChanged) {
+  window.api.onAutoStartNoticeChanged((notice) => {
+    currentAutoStartNotice = notice || null;
+    renderAutoStartNotice();
+  });
+}
+
 // Language Switcher (KO / EN)
 const langBtns = document.querySelectorAll('.lang-btn');
 langBtns.forEach((btn) => {
@@ -1972,6 +2038,8 @@ langBtns.forEach((btn) => {
     if (typeof applyLanguage === 'function') {
       applyLanguage(lang);
       renderUpdateUI();
+      renderAutoStartNotice();
+      renderGearAppMeta();
       if (typeof renderProcessListTable === 'function' && displayedProcesses.length > 0) renderProcessListTable();
       if (typeof redrawWeatherDisplay === 'function') redrawWeatherDisplay();
       if (latestDiskData) renderDiskCardText(latestDiskData, false);
@@ -1985,6 +2053,8 @@ if (window.api && window.api.onSetLangFromMain) {
     if (typeof applyLanguage === 'function') {
       applyLanguage(lang);
       renderUpdateUI();
+      renderAutoStartNotice();
+      renderGearAppMeta();
       if (typeof renderProcessListTable === 'function' && displayedProcesses.length > 0) renderProcessListTable();
       if (typeof redrawWeatherDisplay === 'function') redrawWeatherDisplay();
       if (latestDiskData) renderDiskCardText(latestDiskData, false);
@@ -2302,6 +2372,8 @@ if (window.api) {
       if (cfg.lang && cfg.lang !== 'auto' && !initialSavedLang) {
         if (typeof applyLanguage === 'function') applyLanguage(cfg.lang);
         renderUpdateUI();
+        renderAutoStartNotice();
+        renderGearAppMeta();
       }
       updateBodyClasses();
       if (cfg.alwaysOnTop !== undefined) {
@@ -2942,6 +3014,11 @@ if (window.api) {
       if (cfg && cfg.isWin10 === true) {
         if (win10TraySection) win10TraySection.style.display = '';
       }
+      if (cfg && cfg.appVersion) currentAppVersion = cfg.appVersion;
+      if (cfg && cfg.runMode) currentRunMode = cfg.runMode;
+      renderGearAppMeta();
+      currentAutoStartNotice = (cfg && cfg.autoStartNotice) ? cfg.autoStartNotice : null;
+      renderAutoStartNotice();
     }).catch(() => {}).then(markStripConfigLoaded);
   }
   win10TrayEdgeBtns.forEach(btn => {

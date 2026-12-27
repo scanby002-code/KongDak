@@ -1045,6 +1045,46 @@ class FullscreenWatcher
     static uint lastDriveMask = 0;
     static readonly string[] runKeyTargetNames = new string[] { "KongDak", "PulseDock", "wStat", "wStats", "electron.app.PulseDock", "electron.app.KongDak" };
 
+    static string ParseRunKeyExecutablePath(string rawVal)
+    {
+        string s = (rawVal ?? "").Trim();
+        if (s.Length == 0) return "";
+        if (s.StartsWith("\""))
+        {
+            int endQuote = s.IndexOf('"', 1);
+            return (endQuote > 1 ? s.Substring(1, endQuote - 1) : s.Substring(1)).Trim();
+        }
+        int exeIdx = s.ToLowerInvariant().IndexOf(".exe");
+        if (exeIdx >= 0)
+        {
+            return s.Substring(0, exeIdx + 4).Trim();
+        }
+        string[] parts = s.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length > 0 ? parts[0].Trim() : "";
+    }
+
+    static void ReadRunKeyExeVersionInfo(string rawVal, out string ver, out string prod)
+    {
+        ver = "";
+        prod = "";
+        try
+        {
+            string exePath = ParseRunKeyExecutablePath(rawVal);
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return;
+            FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(exePath);
+            if (fvi == null) return;
+            string rawVer = !string.IsNullOrEmpty(fvi.FileVersion) ? fvi.FileVersion : (fvi.ProductVersion ?? "");
+            string rawProd = fvi.ProductName ?? "";
+            ver = rawVer.Replace("|", " ").Replace("\r", "").Replace("\n", "").Trim();
+            prod = rawProd.Replace("|", " ").Replace("\r", "").Replace("\n", "").Trim();
+        }
+        catch
+        {
+            ver = "";
+            prod = "";
+        }
+    }
+
     static void CleanRunRegistryKeys(bool keepElectronEntry)
     {
         try
@@ -8762,6 +8802,10 @@ class FullscreenWatcher
                             }
                         }
                         catch { }
+                        string regVer;
+                        string regProd;
+                        ReadRunKeyExeVersionInfo(regVal, out regVer, out regProd);
+                        WriteStdoutLine("RUNKEY_VER:" + valName + "|" + regVer + "|" + regProd);
                         WriteStdoutLine("RUNKEY_VAL:" + valName + "|" + regVal);
                     }
                     else if (line == "TABS_SCAN")
