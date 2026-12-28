@@ -22,6 +22,14 @@ const {
   formatUpdateMenuLabel,
   executeUpdateFlow
 } = require('./updateFlow');
+const {
+  INSTALL_DELAY_MS,
+  versionTo,
+  versionSubject,
+  decideLaunchNotice,
+  getUpdateMessage,
+  extractHeadline
+} = require('./updateNotice');
 
 // App identity & clean custom data directory
 if (process.platform === 'win32') {
@@ -175,8 +183,50 @@ function runElevatedSetupViaHelper(hwndStr, filePath) {
   });
 }
 
-let portableUpdatedNotice = false;
-let portableUpdatedNotification = null;
+let updateNoticeSeen = false;
+let updateStatusNotification = null; // kept referenced so that its click handler is not garbage collected
+
+// Result of the last update, shown in the gear menu until the KongDak window has been opened once
+function getUpdateNoticeForUI() {
+  const n = config.updateNotice;
+  if (!n || (n.kind !== 'updated' && n.kind !== 'failed')) return null;
+  return { ...n, versionTo: versionTo(n.version) };
+}
+
+function clearUpdateNotice() {
+  updateNoticeSeen = false;
+  if (!config.updateNotice) return;
+  config.updateNotice = null;
+  saveConfig();
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-notice-cleared');
+}
+
+function showUpdateNotification(kind, details = {}) {
+  const isEn = config.lang === 'en' || (config.lang === 'auto' && !(app.getLocale() || '').toLowerCase().startsWith('ko'));
+  const { title, body } = getUpdateMessage(kind, details, isEn);
+  try {
+    if (Notification && Notification.isSupported && Notification.isSupported()) {
+      updateStatusNotification = new Notification({ title, body });
+      updateStatusNotification.on('click', () => { openFlyoutWithGear({ runCheck: false }); });
+      updateStatusNotification.show();
+      logDebug(`UPDATE_NOTIFY:${kind}|${body}`);
+      setTimeout(() => { repairStartMenuShortcut(); }, 2500);
+    }
+  } catch (_) {}
+}
+
+// Always leaves the user time to read why KongDak is about to disappear
+async function announceInstall({ version, elevated }) {
+  showUpdateNotification('installing', { version, elevated });
+  await new Promise((resolve) => setTimeout(resolve, INSTALL_DELAY_MS));
+}
+
+function setPendingUpdate(version) {
+  const next = version ? { version: String(version).replace(/^v/i, ''), at: new Date().toISOString() } : null;
+  if (!next && !config.pendingUpdate) return;
+  config.pendingUpdate = next;
+  saveConfig();
+}
 
 function openFlyoutWithGear({ runCheck = false } = {}) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -252,8 +302,10 @@ function setFlyoutState(open, source = 'strip', anchorBounds = null) {
     if (driveTypes.size > 0 && Date.now() - lastDiskRefresh >= 60000) {
       refreshDiskAsync(selMount, { reason: 'flyout', allowNetwork: false });
     }
+    if (config.updateNotice) updateNoticeSeen = true;
   } else {
     lastFlyoutClosedTime = Date.now();
+    if (updateNoticeSeen) clearUpdateNotice();
     flyoutOpenSource = 'strip';
     trayClickAnchor = null;
     liveDragStripPos = null;
@@ -372,8 +424,12 @@ let config = {
   activeWeatherIndex: 0,
   weatherHideAuto: false,
   weatherHideAutoSource: '', // '' | 'ip' | 'windows' | 'legacy' | 'limit'
-  weatherHomeOverride: null
+  weatherHomeOverride: null,
+  lastRunVersion: '', // highest version that has run with this config
+  pendingUpdate: null, // { version, at } while an installer that was started has not been confirmed
+  updateNotice: null // { kind: 'updated' | 'failed', version, portable }
 };
+const hadConfigAtLaunch = fs.existsSync(configPath);
 let weatherAutoUnhideNotice = false;
 
 // Load config
@@ -3953,6 +4009,10 @@ function getUpdateMode() {
 }
 
 function sendUpdateState(state) {
+  if (state && state.version) {
+    const version = String(state.version).replace(/^v/i, '');
+    state = { ...state, version, versionTo: versionTo(version) };
+  }
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('update-state', state);
   }
@@ -4030,6 +4090,9 @@ async function startUpdate() {
         app.quit();
       },
       sendState: sendUpdateState,
+      announceInstall,
+      setPendingUpdate,
+      notifyResult: (kind) => showUpdateNotification(kind),
       openGearUI: (opts) => openFlyoutWithGear(opts),
       log: logDebug
     });
@@ -4046,9 +4109,7 @@ async function startUpdate() {
 }
 
 ipcMain.handle('download-and-install-update', () => startUpdate());
-ipcMain.on('dismiss-portable-updated-notice', () => {
-  portableUpdatedNotice = false;
-});
+ipcMain.on('dismiss-update-notice', () => clearUpdateNotice());
 
 ipcMain.on('set-theme', (event, theme) => {
   if (['cyber-neon', 'sapphire', 'emerald', 'stealth-dark'].includes(theme)) {
@@ -4234,7 +4295,7 @@ ipcMain.handle('get-config', () => {
     appVersion: app.getVersion(),
     runMode: getUpdateMode(),
     autoStartNotice,
-    portableUpdatedNotice
+    updateNotice: getUpdateNoticeForUI()
   };
 });
 
@@ -4507,7 +4568,7 @@ let lastUpdateSuccessAt = 0;
 const notifiedUpdateTags = new Set();
 let updateNotification = null; // kept referenced so that its click handler is not garbage collected
 
-function getUpdateNotificationText(tag) {
+function getUpdateNotificationText(tag, headline = '') {
   const isEn = config.lang === 'en';
   const title = isEn ? `KongDak ${tag} Available` : `콩닥 (KongDak) ${tag} 출시`;
   const bodies = {
@@ -4521,19 +4582,19 @@ function getUpdateNotificationText(tag) {
       ? 'Click to open GitHub Releases and download.'
       : '클릭하면 GitHub 릴리즈 다운로드 페이지가 열립니다.'
   };
-  return { title, body: bodies[getUpdateMode()] };
+  const why = headline ? `${isEn ? `${tag} is available.` : `${versionSubject(tag)} 나왔습니다.`} ${headline} ` : '';
+  return { title, body: why + bodies[getUpdateMode()] };
 }
 
 async function checkForUpdates({ manual = false } = {}) {
   const currentVersion = process.env.PULSEDOCK_TEST_CURRENT_VERSION || app.getVersion();
-  if (manual) portableUpdatedNotice = false;
+  if (manual) clearUpdateNotice();
   const testTag = process.env.PULSEDOCK_TEST_LATEST_TAG;
   if (testTag && typeof testTag === 'string') {
     const hasUpdate = isNewerVersion(testTag, currentVersion);
     const tagUrl = `${GITHUB_RELEASES_PAGE}/tag/${encodeURIComponent(testTag)}`;
     latestUpdateInfo = { ok: true, error: false, hasUpdate, currentVersion, latestTag: testTag, url: tagUrl, updateMode: getUpdateMode() };
     if (hasUpdate) {
-      portableUpdatedNotice = false;
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('update-available', latestUpdateInfo);
       }
@@ -4592,6 +4653,7 @@ async function checkForUpdates({ manual = false } = {}) {
       hasUpdate,
       currentVersion,
       latestTag: tag,
+      headline: extractHeadline(data && data.body),
       url: htmlUrl,
       isPortable,
       updateMode: getUpdateMode(),
@@ -4602,14 +4664,13 @@ async function checkForUpdates({ manual = false } = {}) {
       try { updateTrayContextMenu(); } catch (_) {}
     }
     if (hasUpdate) {
-      portableUpdatedNotice = false;
       logDebug(`UPDATE_AVAILABLE:${tag} (current=${currentVersion})`);
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('update-available', latestUpdateInfo);
       }
       if (!manual && !notifiedUpdateTags.has(tag)) {
         notifiedUpdateTags.add(tag);
-        const { title: nTitle, body: nBody } = getUpdateNotificationText(tag);
+        const { title: nTitle, body: nBody } = getUpdateNotificationText(tag, latestUpdateInfo.headline);
         let shown = false;
         try {
           if (Notification && Notification.isSupported && Notification.isSupported()) {
@@ -4778,27 +4839,24 @@ async function collectMetrics() {
 }
 
 app.whenReady().then(() => {
-  portableUpdatedNotice = (getUpdateMode() === 'portable' && process.argv.includes('--updated'));
+  const launch = decideLaunchNotice({
+    hadConfig: hadConfigAtLaunch,
+    lastRunVersion: config.lastRunVersion,
+    pendingUpdate: config.pendingUpdate,
+    currentVersion: app.getVersion(),
+    isPortable: getUpdateMode() === 'portable'
+  });
+  if (launch.notice || config.pendingUpdate || launch.lastRunVersion !== config.lastRunVersion) {
+    config.lastRunVersion = launch.lastRunVersion;
+    config.pendingUpdate = null;
+    if (launch.notice) config.updateNotice = launch.notice;
+    saveConfig();
+  }
   createWindow();
   repairStartMenuShortcut();
 
-  if (portableUpdatedNotice) {
-    setTimeout(() => {
-      try {
-        if (Notification && Notification.isSupported && Notification.isSupported()) {
-          const isEn = config.lang === 'en';
-          portableUpdatedNotification = new Notification({
-            title: isEn ? 'KongDak Updated' : '콩닥 (KongDak) 업데이트 완료',
-            body: isEn
-              ? 'Updated to the new version. You can delete the old file.'
-              : '새 버전으로 바뀌었습니다. 예전 파일은 지우셔도 됩니다.'
-          });
-          portableUpdatedNotification.on('click', () => { openFlyoutWithGear({ runCheck: false }); });
-          portableUpdatedNotification.show();
-          setTimeout(() => { repairStartMenuShortcut(); }, 3000);
-        }
-      } catch (_) {}
-    }, 4000);
+  if (launch.notice) {
+    setTimeout(() => showUpdateNotification(launch.notice.kind, launch.notice), 4000);
   }
 
   // Check GitHub releases silently 10s after startup, then hourly; checkForUpdates skips

@@ -1537,6 +1537,10 @@ body.bg-light .gear-update-btn:hover {
   cursor: default;
 }
 
+.update-headline {
+  margin-top: 3px;
+}
+
 .update-changelog-link {
   display: inline;
   padding: 0;

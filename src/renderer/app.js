@@ -3019,8 +3019,8 @@ if (window.api) {
       }
       if (cfg && cfg.appVersion) currentAppVersion = cfg.appVersion;
       if (cfg && cfg.runMode) currentRunMode = cfg.runMode;
-      if (cfg && cfg.portableUpdatedNotice) {
-        portableUpdatedNotice = true;
+      if (cfg && cfg.updateNotice) {
+        updateNotice = cfg.updateNotice;
         renderUpdateUI();
       }
       renderGearAppMeta();
@@ -3582,7 +3582,8 @@ const btnUpdateManual = document.getElementById('btn-update-manual');
 let latestUpdateInfo = null;
 let updatePhase = 'idle'; // 'idle' | 'downloading' | 'installing' | 'portable-ready' | 'cancelled' | 'page-manual' | 'failed'
 let updatePercent = 0;
-let portableUpdatedNotice = false;
+let updateNotice = null; // result of the last update: { kind: 'updated' | 'failed', version, versionTo, portable }
+let updateTarget = { version: '', elevated: false };
 let isManualCheckingUpdate = false;
 
 function isUpdateBusy() {
@@ -3633,12 +3634,19 @@ function renderUpdateStatusText() {
     });
     const after = document.createTextNode(window.t('gearUpdateFoundAfter'));
     updateStatusText.replaceChildren(before, linkBtn, after);
+    if (info.headline) {
+      const why = document.createElement('div');
+      why.className = 'update-headline';
+      why.textContent = info.headline;
+      updateStatusText.appendChild(why);
+    }
     return;
   }
 
   const texts = {
     downloading: () => window.t('gearUpdateDownloading', { pct: updatePercent }),
-    installing: () => window.t('gearUpdateInstalling'),
+    installing: () => window.t('gearUpdateInstalling', { ver: updateTarget.version, verTo: updateTarget.versionTo }) +
+      (updateTarget.elevated ? ` ${window.t('gearUpdateAllowHint')}` : ''),
     'portable-ready': () => window.t('gearUpdatePortableReady'),
     cancelled: () => window.t('gearUpdateCancelled'),
     'page-manual': () => window.t('gearUpdatePageManual'),
@@ -3648,8 +3656,13 @@ function renderUpdateStatusText() {
     updateStatusText.textContent = texts[updatePhase]();
     return;
   }
-  if (portableUpdatedNotice) {
-    updateStatusText.textContent = window.t('gearUpdatePortableUpdated');
+  if (updateNotice && updateNotice.kind === 'failed') {
+    updateStatusText.textContent = window.t('gearUpdateDownloadFail');
+  } else if (updateNotice) {
+    updateStatusText.textContent = window.t('gearUpdateDone', { ver: updateNotice.version, verTo: updateNotice.versionTo }) +
+      (updateNotice.portable ? ` ${window.t('gearUpdateOldFileHint')}` : '');
+  } else {
+    updateStatusText.textContent = '';
   }
 }
 
@@ -3673,7 +3686,7 @@ function renderUpdateUI() {
     if (btnUpdate) btnUpdate.style.display = 'none';
     if (brandTagEl) brandTagEl.style.display = '';
     if (btnDownloadUpdate) btnDownloadUpdate.style.display = 'none';
-    if (portableUpdatedNotice || updatePhase !== 'idle') {
+    if (updateNotice || updatePhase !== 'idle') {
       renderUpdateStatusText();
     }
   }
@@ -3684,7 +3697,6 @@ function applyUpdateInfoUI(info) {
   // A check that finishes during a download must not replace the progress display
   if (!info || isUpdateBusy()) return;
   if (!latestUpdateInfo || info.latestTag !== latestUpdateInfo.latestTag) updatePhase = 'idle';
-  if (info.hasUpdate) portableUpdatedNotice = false;
   latestUpdateInfo = info;
   renderUpdateUI();
 }
@@ -3705,9 +3717,9 @@ function openGearPopoverAndScrollBottom() {
 async function triggerManualUpdateCheck() {
   if (isUpdateBusy() || isManualCheckingUpdate) return;
   isManualCheckingUpdate = true;
-  portableUpdatedNotice = false;
-  if (window.api && window.api.dismissPortableUpdatedNotice) {
-    window.api.dismissPortableUpdatedNotice();
+  updateNotice = null;
+  if (window.api && window.api.dismissUpdateNotice) {
+    window.api.dismissUpdateNotice();
   }
   if (updateStatusText && typeof window.t === 'function') {
     updateStatusText.textContent = window.t('gearUpdateChecking');
@@ -3747,8 +3759,17 @@ if (window.api && window.api.onUpdateState) {
     if (state.phase === 'page-manual' || state.phase === 'failed' || state.phase === 'cancelled' || state.phase === 'portable-ready' || latestUpdateInfo) {
       updatePhase = state.phase;
       updatePercent = state.percent || 0;
+      if (state.version) updateTarget = { version: state.version, versionTo: state.versionTo || state.version, elevated: !!state.elevated };
       renderUpdateUI();
     }
+  });
+}
+
+if (window.api && window.api.onUpdateNoticeCleared) {
+  window.api.onUpdateNoticeCleared(() => {
+    if (!updateNotice) return;
+    updateNotice = null;
+    if (updatePhase === 'idle' && !(latestUpdateInfo && latestUpdateInfo.hasUpdate)) renderUpdateStatusText();
   });
 }
 

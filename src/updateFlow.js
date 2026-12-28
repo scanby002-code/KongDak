@@ -79,6 +79,9 @@ async function executeUpdateFlow(deps) {
     requestSingleInstanceLock = () => {},
     spawnPortable,
     quitForUpdate,
+    announceInstall = async () => {},
+    setPendingUpdate = () => {},
+    notifyResult = () => {},
     sendState = () => {},
     openGearUI = () => {},
     log = () => {},
@@ -182,13 +185,17 @@ async function executeUpdateFlow(deps) {
         }
       }
 
+      openGearUI({ runCheck: false });
+      sendState({ phase: 'installing', version: info.latestTag, elevated: false });
+      await announceInstall({ version: info.latestTag, elevated: false });
+
       const finalHash = await sha256OfFile(targetPath);
       if (finalHash !== expectedSha) {
         throw new Error(`SHA256 mismatch before launch (${finalHash})`);
       }
 
-      sendState({ phase: 'installing' });
       log(`UPDATE_PORTABLE_LAUNCH:${targetPath}`);
+      setPendingUpdate(info.latestTag);
       beforePortableSpawn();
       releaseSingleInstanceLock();
       try {
@@ -245,6 +252,11 @@ async function executeUpdateFlow(deps) {
 
     log(`UPDATE_DOWNLOADED:${destPath}|mode=installed|reused=${!needDownload}`);
 
+    const installWritable = Boolean(canWriteDir(path.dirname(execPath)));
+    openGearUI({ runCheck: false });
+    sendState({ phase: 'installing', version: info.latestTag, elevated: !installWritable });
+    await announceInstall({ version: info.latestTag, elevated: !installWritable });
+
     // Re-verify SHA256 immediately before executing installer
     const execHash = await sha256OfFile(destPath);
     if (execHash !== expectedSha) {
@@ -252,9 +264,8 @@ async function executeUpdateFlow(deps) {
       throw new Error(`SHA256 mismatch before install (${execHash})`);
     }
 
-    const installDir = path.dirname(execPath);
-    const installWritable = Boolean(canWriteDir(installDir));
-    sendState({ phase: 'installing' });
+    // Remembered on disk: if the installer fails after KongDak has closed, the next launch can say so
+    setPendingUpdate(info.latestTag);
 
     if (installWritable) {
       await launchSilentInstaller(destPath);
@@ -264,7 +275,6 @@ async function executeUpdateFlow(deps) {
     }
 
     // Elevated path via fullscreen_watcher.exe (no timeout while UAC prompt is open)
-    openGearUI({ runCheck: false });
     const hwndStr = getMainHwnd() || '0';
     const elevRes = await runElevatedSetup(hwndStr, destPath);
     if (elevRes && elevRes.status === 'ok') {
@@ -275,22 +285,28 @@ async function executeUpdateFlow(deps) {
     if (elevRes && elevRes.status === 'cancelled') {
       log('UPDATE_INSTALLER_CANCELLED:1223');
       // Keep verified destPath so retrying only re-verifies SHA256 and installs immediately
+      setPendingUpdate('');
       sendState({ phase: 'cancelled' });
       openGearUI({ runCheck: false });
+      notifyResult('cancelled');
       return { ok: false, mode: 'installed', elevated: true, cancelled: true, code: 1223, launched: false, path: destPath };
     }
 
     const reason = elevRes ? `${elevRes.status}|${elevRes.code}` : 'unknown';
     log(`UPDATE_INSTALLER_ELEVATED_ERR:${reason}`);
+    setPendingUpdate('');
     sendState({ phase: 'failed' });
     openGearUI({ runCheck: false });
+    notifyResult('failed');
     return { ok: false, mode: 'installed', elevated: true, error: reason, launched: false };
   } catch (err) {
     safeUnlink(fsOps, tmpDownloadPath);
     const message = err && err.message ? err.message : String(err);
     log(`UPDATE_ERR:${message}`);
+    setPendingUpdate('');
     sendState({ phase: 'failed' });
     openGearUI({ runCheck: false });
+    notifyResult('failed');
     return { ok: false, error: message, launched: false };
   }
 }

@@ -73,7 +73,10 @@ contextBridge.exposeInMainWorld('api', {
   onOpenGearPanel: (callback) => {
     ipcRenderer.on('open-gear-panel', (event, opts) => callback(opts || {}));
   },
-  dismissPortableUpdatedNotice: () => ipcRenderer.send('dismiss-portable-updated-notice'),
+  dismissUpdateNotice: () => ipcRenderer.send('dismiss-update-notice'),
+  onUpdateNoticeCleared: (callback) => {
+    ipcRenderer.on('update-notice-cleared', () => callback());
+  },
   onUpdateAvailable: (callback) => {
     ipcRenderer.on('update-available', (event, info) => callback(info));
   },
