@@ -4944,6 +4944,11 @@ class FullscreenWatcher
             diskCtx,
             stripTargetMonitorIndex,
             stripActiveOrderKey ?? "");
+        if (kind == "weather" && !string.Equals(stripStyleMode, "text-only", StringComparison.Ordinal))
+        {
+            // A new weather word gets its own width, so the slot can also become narrower again
+            ctxKey += "|" + (stripWeatherCondStr ?? "");
+        }
         SlotWidthState st;
         if (!slotWidthStates.TryGetValue(kind, out st))
         {
@@ -6316,7 +6321,7 @@ class FullscreenWatcher
                         bool[] tryRamSubs = (!tryD && canDiskIo)
                             ? new bool[] { false }
                             : (hasRamUsedCfg ? new bool[] { true, false } : new bool[] { false });
-                        bool[] tryUniforms = new bool[] { true, false };
+                        bool[] tryUniforms = new bool[] { false }; // every slot is only as wide as its own text
                         foreach (bool tryR in tryRamSubs)
                         {
                             foreach (bool tryU in tryUniforms)
@@ -6330,7 +6335,7 @@ class FullscreenWatcher
             else if (t == 1)
             {
                 bool[] tryRamSubs = hasRamUsedCfg ? new bool[] { true, false } : new bool[] { false };
-                bool[] tryUniforms = !isTextOnlyLayout ? new bool[] { true, false } : new bool[] { false };
+                bool[] tryUniforms = new bool[] { false };
                 foreach (bool tryR in tryRamSubs)
                 {
                     foreach (bool tryU in tryUniforms)
