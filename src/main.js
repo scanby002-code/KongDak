@@ -2208,6 +2208,16 @@ function setStripAutoSize(size) {
   }
 }
 
+// true while the taskbar strip is hidden because it would cover the taskbar icons
+let stripNoRoom = false;
+function setStripNoRoom(noRoom) {
+  if (stripNoRoom === noRoom) return;
+  stripNoRoom = noRoom;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('strip-no-room-changed', stripNoRoom);
+  }
+}
+
 function startFullscreenWatcher() {
   if (app.isQuitting || fullscreenWatcherProcess) return;
   if (watcherRestartTimer) {
@@ -2230,6 +2240,7 @@ function startFullscreenWatcher() {
       stdio: ['pipe', 'pipe', 'ignore']
     });
     setStripAutoSize(null);
+    setStripNoRoom(false);
     resetWatcherReadyPromise();
     watcherStartedAt = Date.now();
     if (fullscreenWatcherProcess.stdin) {
@@ -2509,6 +2520,9 @@ function startFullscreenWatcher() {
           logDebug(line.trim());
           const sizeMatch = /^STRIP_SIZE:configured=(\w+)\|effective=(\w+)$/.exec(line.trim());
           if (sizeMatch) setStripAutoSize(sizeMatch[1] === sizeMatch[2] ? null : sizeMatch[2]);
+        } else if (line.startsWith('STRIP_ROOM:')) {
+          logDebug(line.trim());
+          setStripNoRoom(line.trim() === 'STRIP_ROOM:0');
         } else if (line.startsWith('STRIP_ERROR:') || line.startsWith('STRIP_SIBLINGS:') || line.startsWith('STRIP_RAISED_CHILD:') || line.startsWith('STRIP_INFO:') || line.startsWith('STRIP_ORDER:') || line.startsWith('STRIP_GAP:') || line.startsWith('STRIP_TRACE:') || line.startsWith('SLIDE_IN:') || line.startsWith('SLIDE_OUT:') || line.startsWith('APPBAR_') || line.startsWith('ADL_INIT:') || line.startsWith('GPU_TEMP_SRC:')) {
           logDebug(line.trim());
         } else if (line.startsWith('FULLSCREEN_WHY:')) {
@@ -4216,6 +4230,7 @@ ipcMain.handle('get-config', () => {
     ...config,
     isWin10,
     stripAutoSize,
+    stripNoRoom,
     appVersion: app.getVersion(),
     runMode: getUpdateMode(),
     autoStartNotice,

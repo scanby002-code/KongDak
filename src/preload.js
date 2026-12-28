@@ -31,6 +31,9 @@ contextBridge.exposeInMainWorld('api', {
   setBgMode: (mode) => ipcRenderer.send('set-bg-mode', mode),
   setStripPosition: (pos) => ipcRenderer.send('set-strip-position', pos),
   setStripSize: (size) => ipcRenderer.send('set-strip-size', size),
+  onStripNoRoomChanged: (callback) => {
+    ipcRenderer.on('strip-no-room-changed', (event, noRoom) => callback(noRoom));
+  },
   onStripAutoSizeChanged: (callback) => {
     ipcRenderer.on('strip-auto-size-changed', (event, size) => callback(size));
   },

@@ -542,6 +542,12 @@ class FullscreenWatcher
     public static extern uint RegisterWindowMessageW(string lpString);
 
     [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool RegisterShellHookWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool DeregisterShellHookWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SetTimer(IntPtr hWnd, IntPtr nIDEvent, uint uElapse, IntPtr lpTimerFunc);
 
     [DllImport("user32.dll")]
@@ -3413,6 +3419,10 @@ class FullscreenWatcher
     const uint WM_APP_STRIP_FS = 0x8004;
     const uint WM_APP_STRIP_FREEZE = 0x8005;
     const uint WM_APP_SLIDE_PEEK = 0x8007;
+    const int HSHELL_WINDOWCREATED = 1;
+    const int HSHELL_WINDOWDESTROYED = 2;
+    const int HSHELL_REDRAW = 6;
+    const int HSHELL_WINDOWREPLACED = 13;
     const uint WM_NULL = 0x0000;
     const uint SMTO_ABORTIFHUNG = 0x0002;
     const int SW_HIDE = 0;
@@ -3594,6 +3604,24 @@ class FullscreenWatcher
     static readonly AutoResetEvent uiaWakeEvent = new AutoResetEvent(false);
     static volatile bool uiaWorkerStarted = false;
     static volatile bool uiaStopRequested = false;
+    // Real extent of the taskbar icons, read by the UIA worker (tray-local px, -1 = not known yet)
+    static int cachedIconL = -1;
+    static int cachedIconR = -1;
+    static IntPtr cachedIconTrayHwnd = IntPtr.Zero;
+    static int cachedIconTrayW = 0;
+    static int cachedIconAl = -1;
+    static int uiaTargetAl = -1;
+    static long iconShrinkSinceMs = 0;          // worker thread only
+    static volatile bool uiaIconEvent = false;
+    static volatile bool iconLabelsShown = false;
+    static long lastIconRedrawWakeMs = 0;
+    static uint wmShellHook = 0;
+    static bool shellHookRegistered = false;
+    static DateTime iconWaitSinceUtc = DateTime.MinValue;
+    static bool stripAwaitingIcons = false;
+    static bool stripNoRoom = false;
+    static bool stripNoRoomShown = false;
+    static string stripDeferredReason = null;
     static int stripHungConsecutiveCount = 0;
     static long stripWatchdogGraceUntilTicks = 0;
     static string stripCacheSize = "";
@@ -5690,9 +5718,53 @@ class FullscreenWatcher
         return false;
     }
 
-    static int ScanTaskbarUiaObstacleWithCache(IntPtr hTray, RECT trayRc, int trayW, int minAllowedX)
+    // True for the buttons that belong to the icon side of the taskbar (Start, Search, Task view, Widgets, apps)
+    static bool IsTaskbarIconButton(bool isButton, string cls, string aid, double left, double right, int trayW, int taskbarAl)
     {
+        if (!isButton || right <= left) return false;
+        if (cls.StartsWith("SystemTray.", StringComparison.OrdinalIgnoreCase)) return false;
+        if (aid.IndexOf("Widgets", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            // Next to the tray (left-aligned icons) or alone on the far left (centered icons) it is not part of the row
+            return taskbarAl == 0 && (left + right) * 0.5 < trayW * 0.5;
+        }
+        if (aid.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase) ||
+            cls.IndexOf("TaskListButton", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            aid == "StartButton" || aid == "SearchButton" || aid == "TaskViewButton" ||
+            aid.IndexOf("Overflow", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            return true;
+        }
+        return taskbarAl == 0 && right < trayW * 0.68;
+    }
+
+    // Moves the published icon extent toward a new reading. Growing toward the strip applies at once,
+    // freed room only after it stayed free for a second. Returns true when the published value changed.
+    static bool StepIconExtent(ref int curL, ref int curR, int newL, int newR, ref long shrinkSinceMs, long nowMs)
+    {
+        if (newL == curL && newR == curR)
+        {
+            shrinkSinceMs = 0;
+            return false;
+        }
+        bool encroaches = curR < 0 || newR > curR || newL < curL;
+        if (!encroaches)
+        {
+            if (shrinkSinceMs == 0) shrinkSinceMs = nowMs;
+            if (nowMs - shrinkSinceMs < 1000) return false;
+        }
+        curL = newL;
+        curR = newR;
+        shrinkSinceMs = 0;
+        return true;
+    }
+
+    static int ScanTaskbarUiaObstacleWithCache(IntPtr hTray, RECT trayRc, int trayW, int minAllowedX, int taskbarAl, out int iconL, out int iconR)
+    {
+        iconL = -1;
+        iconR = -1;
         int uiaBest = int.MaxValue;
+        bool labels = false;
         try
         {
             RECT taskListRc;
@@ -5709,6 +5781,7 @@ class FullscreenWatcher
                 cr.TreeScope = TreeScope.Element;
                 cr.Add(AutomationElement.IsOffscreenProperty);
                 cr.Add(AutomationElement.BoundingRectangleProperty);
+                cr.Add(AutomationElement.ControlTypeProperty);
                 cr.Add(AutomationElement.ClassNameProperty);
                 cr.Add(AutomationElement.AutomationIdProperty);
                 using (cr.Activate())
@@ -5722,6 +5795,17 @@ class FullscreenWatcher
                             System.Windows.Rect br = el.Cached.BoundingRectangle;
                             if (br.IsEmpty || br.Width <= 4 || br.Height <= 4) continue;
                             if (br.Width >= trayW * 0.35) continue;
+                            string iconCls = el.Cached.ClassName ?? "";
+                            string iconAid = el.Cached.AutomationId ?? "";
+                            if (IsTaskbarIconButton(el.Cached.ControlType == ControlType.Button, iconCls, iconAid, br.Left - trayRc.Left, br.Right - trayRc.Left, trayW, taskbarAl))
+                            {
+                                int il = (int)Math.Floor(br.Left - trayRc.Left);
+                                int ir = (int)Math.Ceiling(br.Right - trayRc.Left);
+                                if (iconL < 0 || il < iconL) iconL = Math.Max(0, il);
+                                if (ir > iconR) iconR = ir;
+                                if (iconAid.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase) && br.Width > br.Height * 1.6) labels = true;
+                                continue;
+                            }
                             if (hasTaskListRc)
                             {
                                 double cx = (br.Left + br.Right) * 0.5;
@@ -5753,7 +5837,38 @@ class FullscreenWatcher
             }
         }
         catch { }
+        if (iconR >= 0) iconLabelsShown = labels;
         return uiaBest;
+    }
+
+    // Asks the UIA worker to look at the icons again (window opened or closed)
+    static void WakeIconScan()
+    {
+        uiaIconEvent = true;
+        uiaWakeEvent.Set();
+    }
+
+    static void PublishIconExtent(IntPtr hTray, int trayW, int taskbarAl, int iconL, int iconR)
+    {
+        if (iconR < 0) return; // nothing readable (e.g. auto-hidden taskbar): keep the last reading
+        bool changed;
+        lock (uiaLock)
+        {
+            if (cachedIconTrayHwnd != hTray || cachedIconTrayW != trayW || cachedIconAl != taskbarAl)
+            {
+                cachedIconTrayHwnd = hTray;
+                cachedIconTrayW = trayW;
+                cachedIconAl = taskbarAl;
+                cachedIconL = -1;
+                cachedIconR = -1;
+                iconShrinkSinceMs = 0;
+            }
+            changed = StepIconExtent(ref cachedIconL, ref cachedIconR, iconL, iconR, ref iconShrinkSinceMs, DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond);
+        }
+        if (changed && stripHostHwnd != IntPtr.Zero)
+        {
+            PostMessageW(stripHostHwnd, WM_APP_STRIP_TEXT, IntPtr.Zero, IntPtr.Zero);
+        }
     }
 
     static void EnsureUiaWorkerStarted()
@@ -5762,23 +5877,28 @@ class FullscreenWatcher
         uiaWorkerStarted = true;
         Thread t = new Thread(delegate()
         {
+            int settleScans = 0;
+            DateTime lastScanUtc = DateTime.MinValue;
             while (!uiaStopRequested)
             {
                 try
                 {
                     IntPtr hTray;
                     RECT trayRc;
-                    int trayW, minX;
+                    int trayW, minX, al;
                     lock (uiaLock)
                     {
                         hTray = uiaTargetTrayHwnd;
                         trayRc = uiaTargetTrayRc;
                         trayW = uiaTargetTrayW;
                         minX = uiaMinAllowedX;
+                        al = uiaTargetAl;
                     }
                     if (hTray != IntPtr.Zero && trayW > 0 && IsWindow(hTray))
                     {
-                        int nextBest = ScanTaskbarUiaObstacleWithCache(hTray, trayRc, trayW, minX);
+                        int iconL, iconR;
+                        int nextBest = ScanTaskbarUiaObstacleWithCache(hTray, trayRc, trayW, minX, al, out iconL, out iconR);
+                        PublishIconExtent(hTray, trayW, al, iconL, iconR);
                         if (nextBest != cachedUiaRightObstacleX)
                         {
                             cachedUiaRightObstacleX = nextBest;
@@ -5791,7 +5911,23 @@ class FullscreenWatcher
                     }
                 }
                 catch { }
-                uiaWakeEvent.WaitOne(45000);
+                lastScanUtc = DateTime.UtcNow;
+                int waitMs = 45000;
+                if (settleScans > 0) waitMs = 600;
+                if (iconShrinkSinceMs > 0) waitMs = Math.Min(waitMs, 1010);
+                bool woken = uiaWakeEvent.WaitOne(waitMs);
+                if (uiaIconEvent)
+                {
+                    // Coalesce a burst of window events, then follow the taskbar's own icon animation
+                    int sinceScanMs = (int)Math.Min(500, Math.Max(0, (DateTime.UtcNow - lastScanUtc).TotalMilliseconds));
+                    Thread.Sleep(Math.Max(150, 500 - sinceScanMs));
+                    uiaIconEvent = false;
+                    settleScans = 2;
+                }
+                else if (!woken && settleScans > 0)
+                {
+                    settleScans--;
+                }
             }
         });
         t.IsBackground = true;
@@ -5800,7 +5936,7 @@ class FullscreenWatcher
         t.Start();
     }
 
-    static int DetectRightTaskbarObstacleX(IntPtr hTray, RECT trayRc, int trayW, int initialAnchorX)
+    static int DetectRightTaskbarObstacleX(IntPtr hTray, RECT trayRc, int trayW, int initialAnchorX, int taskbarAl)
     {
         int rightObstacleL = initialAnchorX;
         int minAllowedX = (int)(trayW * 0.68);
@@ -5866,15 +6002,18 @@ class FullscreenWatcher
             lastUiaTrayHwnd = hTray;
             cachedUiaRightObstacleX = int.MaxValue;
         }
+        bool targetChanged;
         lock (uiaLock)
         {
+            targetChanged = uiaTargetTrayW != trayW || uiaTargetAl != taskbarAl || uiaTargetTrayRc.Left != trayRc.Left;
             uiaTargetTrayHwnd = hTray;
             uiaTargetTrayRc = trayRc;
             uiaTargetTrayW = trayW;
             uiaMinAllowedX = minAllowedX;
+            uiaTargetAl = taskbarAl;
         }
         EnsureUiaWorkerStarted();
-        if (trayChanged)
+        if (trayChanged || targetChanged)
         {
             uiaWakeEvent.Set();
         }
@@ -5906,6 +6045,37 @@ class FullscreenWatcher
             return (trayMidY < waMidY) ? "top" : "bottom";
         }
         return (trayW < trayH) ? "left" : "bottom";
+    }
+
+    // Free room for the strip on the main Windows 11 taskbar, given the real icon extent (tray-local px).
+    // iconR < 0 means the icons could not be read; legacyGuardX is what the hidden classic task list reports,
+    // which can end hundreds of pixels before the last icon, so it is only used as a lower bound.
+    // Returns true when lo..hi is certain (the strip must stay inside or not be shown at all).
+    static bool ResolveStripRoom(int taskbarAl, string wantedSide, int iconL, int iconR, int legacyGuardX, int centeredLeftX, int anchorX, int rightMargin, out string side, out int lo, out int hi)
+    {
+        side = string.Equals(wantedSide, "left", StringComparison.OrdinalIgnoreCase) ? "left" : "right";
+        hi = anchorX - rightMargin;
+        if (iconR < 0)
+        {
+            if (taskbarAl == 0) side = "right";
+            lo = (side == "left") ? centeredLeftX : legacyGuardX;
+            return false;
+        }
+        if (side == "left" && taskbarAl != 0)
+        {
+            lo = centeredLeftX;
+            hi = Math.Min(hi, iconL - 8);
+        }
+        else
+        {
+            lo = iconR + 8;
+        }
+        return true;
+    }
+
+    static int PlaceStripInRoom(string side, int lo, int hi, int w)
+    {
+        return (side == "left") ? lo : Math.Max(lo, hi - w);
     }
 
     static bool ComputeStripRect(IntPtr hTray, out int x, out int y, out int w, out int h, out string detectedEdge)
@@ -5954,6 +6124,8 @@ class FullscreenWatcher
 
         stripIsNarrowTrayMode = false;
         stripIsDesktopCardMode = false;
+        stripNoRoom = false;
+        stripAwaitingIcons = false;
 
         double scale = Math.Max(1.0, trayH / 48.0);
         stripCurrentScale = scale;
@@ -5979,7 +6151,9 @@ class FullscreenWatcher
                 }
             }
         }
-        anchorX = DetectRightTaskbarObstacleX(hTray, rTrayScreen, trayW, anchorX);
+        int taskbarAlNow, taskbarDaNow;
+        ReadTaskbarAlignmentAndWidgets(out taskbarAlNow, out taskbarDaNow);
+        anchorX = DetectRightTaskbarObstacleX(hTray, rTrayScreen, trayW, anchorX, taskbarAlNow);
 
         int maxW = Math.Max(minW, (int)Math.Floor(trayW * 0.35));
         int rebarGuardX = 4;
@@ -6022,8 +6196,6 @@ class FullscreenWatcher
                 }
             }
         }
-        int taskbarAlNow, taskbarDaNow;
-        ReadTaskbarAlignmentAndWidgets(out taskbarAlNow, out taskbarDaNow);
         string effPos = ResolveEffectiveStripPosition(taskbarAlNow);
         if (string.Equals(effPos, "left", StringComparison.OrdinalIgnoreCase) && taskbarAlNow == 0)
         {
@@ -6032,7 +6204,43 @@ class FullscreenWatcher
                 rebarGuardX = (int)Math.Round(160.0 * scale);
             }
         }
-        if (rebarGuardX > 4)
+        int padLeft = Math.Max(6, (int)Math.Round(6.0 * scale));
+        // Centered Start button: left side of taskbar is open; leave room for Widgets if enabled
+        int centeredLeftX = ((taskbarDaNow == 1) ? (int)Math.Round(160.0 * scale) : 0) + padLeft;
+        bool iconAware = Environment.OSVersion.Version.Build >= 22000 && hTray == FindWindow("Shell_TrayWnd", null);
+        SyncShellHook(iconAware && taskbarAlNow == 0);
+        bool roomKnown = false;
+        string roomSide = effPos;
+        int roomLo = 0, roomHi = 0;
+        if (iconAware)
+        {
+            int iconL = -1, iconR = -1;
+            lock (uiaLock)
+            {
+                if (cachedIconTrayHwnd == hTray && cachedIconTrayW == trayW && cachedIconAl == taskbarAlNow)
+                {
+                    iconL = cachedIconL;
+                    iconR = cachedIconR;
+                }
+            }
+            if (iconR < 0)
+            {
+                // First reading takes a moment: do not show the strip in one place and move it right after
+                if (iconWaitSinceUtc == DateTime.MinValue) iconWaitSinceUtc = DateTime.UtcNow;
+                stripAwaitingIcons = (taskbarAlNow == 0) && (DateTime.UtcNow - iconWaitSinceUtc).TotalMilliseconds < 2500.0;
+            }
+            else
+            {
+                iconWaitSinceUtc = DateTime.MinValue;
+            }
+            roomKnown = ResolveStripRoom(taskbarAlNow, effPos, iconL, iconR, rebarGuardX, centeredLeftX, anchorX, rightMargin, out roomSide, out roomLo, out roomHi);
+        }
+        if (roomKnown)
+        {
+            maxW = Math.Min(maxW, Math.Max(1, roomHi - roomLo));
+            if (maxW < minW) minW = maxW;
+        }
+        else if (rebarGuardX > 4)
         {
             int availGap = anchorX - rebarGuardX - rightMargin;
             if (availGap >= 120)
@@ -6165,6 +6373,8 @@ class FullscreenWatcher
             ? candTotalW
             : ((candTotalW > maxW && worstCapW < maxW) ? maxW : worstCapW);
         int targetW = Math.Max(minW, Math.Min(Math.Min(maxW, effCapW), candTotalW));
+        // Even the smallest layout does not fit between the icons and the tray: hide instead of covering icons
+        stripNoRoom = roomKnown && candTotalW > roomHi - roomLo;
         int gpuTempLayoutTier = (stripGpuTempVal >= 100) ? 2 : ((stripGpuTempVal >= 0) ? 1 : 0);
         bool isPctLayoutDisk = string.Equals(stripDiskDisplayMode, "percent", StringComparison.Ordinal);
         StripDiskSnapshot dsLayout = stripDiskSnap;
@@ -6209,9 +6419,14 @@ class FullscreenWatcher
         }
 
         w = stripFixedW;
-        if (string.Equals(effPos, "left", StringComparison.OrdinalIgnoreCase))
+        if (roomKnown || (iconAware && taskbarAlNow == 0))
         {
-            int padLeft = Math.Max(6, (int)Math.Round(6.0 * scale));
+            x = PlaceStripInRoom(roomSide, roomLo, roomHi, w);
+            stripLastAnchorX = (roomSide == "left") ? x : anchorX;
+            stripLastGapPx = (roomSide == "left") ? x - roomLo : anchorX - (x + w);
+        }
+        else if (string.Equals(effPos, "left", StringComparison.OrdinalIgnoreCase))
+        {
             int startRight = 0;
             IntPtr hStart = FindWindowEx(hTray, IntPtr.Zero, "Start", null);
             if (hStart != IntPtr.Zero)
@@ -6228,9 +6443,7 @@ class FullscreenWatcher
             int desiredX;
             if (taskbarAlNow == 1)
             {
-                // Centered Start button: left side of taskbar is open; leave room for Widgets if enabled
-                int widgetReserve = (taskbarDaNow == 1) ? (int)Math.Round(160.0 * scale) : 0;
-                desiredX = widgetReserve + padLeft;
+                desiredX = centeredLeftX;
             }
             else
             {
@@ -6258,6 +6471,37 @@ class FullscreenWatcher
             stripLastGapPx = anchorX - (x + w);
         }
         return true;
+    }
+
+    // Windows tells this window when an app window opens or closes; needed only next to left-aligned icons
+    static void SyncShellHook(bool want)
+    {
+        if (want == shellHookRegistered || stripHostHwnd == IntPtr.Zero) return;
+        try
+        {
+            if (wmShellHook == 0) wmShellHook = RegisterWindowMessageW("SHELLHOOK");
+            if (want) RegisterShellHookWindow(stripHostHwnd);
+            else DeregisterShellHookWindow(stripHostHwnd);
+        }
+        catch { }
+        shellHookRegistered = want;
+    }
+
+    static void OnShellHook(int code)
+    {
+        if (!shellHookRegistered || !stripEnabled || stripFullscreen) return;
+        if (code == HSHELL_WINDOWCREATED || code == HSHELL_WINDOWDESTROYED || code == HSHELL_WINDOWREPLACED)
+        {
+            WakeIconScan();
+        }
+        else if (code == HSHELL_REDRAW && iconLabelsShown)
+        {
+            // Only taskbars that show window titles change width here
+            long nowMs = DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond;
+            if (nowMs - lastIconRedrawWakeMs < 5000) return;
+            lastIconRedrawWakeMs = nowMs;
+            WakeIconScan();
+        }
     }
 
     static void EmitStripScreenBounds()
@@ -7803,6 +8047,44 @@ class FullscreenWatcher
 
         ClearStripError();
 
+        if (isDesktop || detectedEdge == "left" || detectedEdge == "right")
+        {
+            stripNoRoom = false;
+            stripAwaitingIcons = false;
+            SyncShellHook(false);
+        }
+        bool noStripYet = (stripHwnd == IntPtr.Zero || !IsWindow(stripHwnd));
+        if (noStripYet && stripAwaitingIcons)
+        {
+            if (stripDeferredReason == null) stripDeferredReason = reason;
+            return; // the icon scan posts a refresh, and the 200 ms timer retries
+        }
+        if (noStripYet && stripDeferredReason != null)
+        {
+            reason = stripDeferredReason;
+            stripDeferredReason = null;
+        }
+        if (stripNoRoom != stripNoRoomShown)
+        {
+            stripNoRoomShown = stripNoRoom;
+            StripLog("STRIP_ROOM:" + (stripNoRoom ? "0" : "1"));
+            if (!noStripYet && !stripFullscreen && !isDesktop)
+            {
+                if (stripNoRoom)
+                {
+                    ShowWindow(stripHwnd, SW_HIDE);
+                }
+                else
+                {
+                    SetWindowPos(stripHwnd, IntPtr.Zero, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    lastStripX = x; lastStripY = y; lastStripW = w; lastStripH = h;
+                    RenderStripAndPresent(true, x, y, w, h);
+                    EmitStripScreenBounds();
+                }
+            }
+        }
+        if (stripNoRoom && !noStripYet && stripTrayHwnd == hTray) return;
+
         bool usePopup = isDesktop || hasTestEdge;
         bool wantCardBg = isDesktop || (hasTestEdge && (detectedEdge == "left" || detectedEdge == "right" || detectedEdge == "top"));
         bool wantNarrowTray = stripIsNarrowTrayMode;
@@ -7821,7 +8103,7 @@ class FullscreenWatcher
             SyncSlideHoverTimer(isDesktop);
             IntPtr hInst = GetModuleHandleW(null);
             uint exStyle = usePopup ? (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST) : WS_EX_LAYERED;
-            bool startVisible = isDesktop ? ((testSlideOpen || stripSidePinned) && !stripFullscreen) : !stripFullscreen;
+            bool startVisible = isDesktop ? ((testSlideOpen || stripSidePinned) && !stripFullscreen) : (!stripFullscreen && !stripNoRoom);
             uint style = usePopup
                 ? (WS_POPUP | (startVisible ? WS_VISIBLE : 0u))
                 : (WS_CHILD | WS_CLIPSIBLINGS | (startVisible ? WS_VISIBLE : 0u));
@@ -8346,6 +8628,11 @@ class FullscreenWatcher
             if (stripEnabled) CreateOrSyncStrip("TaskbarCreated");
             return IntPtr.Zero;
         }
+        if (wmShellHook != 0 && msg == wmShellHook)
+        {
+            OnShellHook((int)(wParam.ToInt64() & 0x7FFF));
+            return IntPtr.Zero;
+        }
 
         switch (msg)
         {
@@ -8403,6 +8690,7 @@ class FullscreenWatcher
                     KillTimer(hWnd, TIMER_NET_ANIM);
                     stripNetAnimRunning = false;
                 }
+                SyncShellHook(false);
                 DestroyStripWindowOnly();
                 return IntPtr.Zero;
             case WM_APP_STRIP_TEXT:
@@ -8422,6 +8710,7 @@ class FullscreenWatcher
                 }
                 return IntPtr.Zero;
             case WM_APP_STRIP_FS:
+                if (wParam == IntPtr.Zero && shellHookRegistered) WakeIconScan();
                 if (stripHwnd != IntPtr.Zero && IsWindow(stripHwnd))
                 {
                     if (wParam != IntPtr.Zero)
@@ -8436,7 +8725,7 @@ class FullscreenWatcher
                             CreateOrSyncStrip("fs_exit");
                             if (testSlideOpen || stripSidePinned) StartSlideIn(stripSidePinned ? "pinned" : "test_hook");
                         }
-                        else
+                        else if (!stripNoRoom)
                         {
                             ShowWindow(stripHwnd, SW_SHOWNOACTIVATE);
                             SetWindowPos(stripHwnd, stripIsPopupMode ? HWND_TOPMOST : IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -8652,7 +8941,7 @@ class FullscreenWatcher
                     {
                         CreateOrSyncStrip("timer");
                     }
-                    else if (!stripFullscreen && !stripIsPopupMode)
+                    else if (!stripFullscreen && !stripIsPopupMode && !stripNoRoom)
                     {
                         IntPtr topChild = GetTopWindow(stripTrayHwnd);
                         if (topChild != stripHwnd)

@@ -2776,10 +2776,12 @@ let currentSideOpacity = 95;
 
 // Size the taskbar strip was shrunk to because of missing room (null = shown at the chosen size)
 let currentStripAutoSize = null;
+let currentStripNoRoom = false;
 const stripSizeNotice = document.getElementById('strip-size-notice');
 
 function getStripSizeNoticeKey() {
   if (currentStripPos === 'desktop-left' || currentStripPos === 'desktop-right') return null;
+  if (currentStripNoRoom) return 'stripHiddenNoRoom';
   if (currentStripSize === 'compact') return null;
   if (currentStripAutoSize === 'compact') return 'stripSizeShownSmall';
   if (currentStripSize === 'large' && (currentStripAutoSize === 'normal' || currentStripAutoSize === 'tight')) return 'stripSizeShownNormal';
@@ -3001,6 +3003,7 @@ if (window.api) {
       if (chkShowRamUsed) chkShowRamUsed.checked = showRamUsedEnabled;
       currentStripSize = (cfg && ['compact', 'large'].includes(cfg.stripSize)) ? cfg.stripSize : 'normal';
       currentStripAutoSize = (cfg && cfg.stripAutoSize) || null;
+      currentStripNoRoom = !!(cfg && cfg.stripNoRoom);
       updateStripSizeUI();
       currentStripStyle = (cfg && cfg.stripStyle === 'text-only') ? 'text-only' : 'default';
       updateStripStyleUI();
@@ -3034,6 +3037,12 @@ if (window.api) {
       }
     });
   });
+  if (window.api.onStripNoRoomChanged) {
+    window.api.onStripNoRoomChanged((noRoom) => {
+      currentStripNoRoom = !!noRoom;
+      updateStripSizeNotice();
+    });
+  }
   if (window.api.onStripAutoSizeChanged) {
     window.api.onStripAutoSizeChanged((size) => {
       currentStripAutoSize = size || null;
